@@ -1,6 +1,7 @@
 // English message catalog. Keys are shared with the other locale; {name} marks a parameter.
 // Parity between locales is enforced by tests/i18n.test.mjs.
 export default Object.freeze({
+  "worker.fsStalled": "Worker file operations are stalled; new work and file requests are paused",
   "worker.preparationPending": "A previous launch file request still has not returned: {stage} {path} (run {runId}).",
   "worker.preparationTimeout": "Launch preparation exceeded {ms} ms. Last request: {request}.",
   "worker.preparationSlow": "Waiting for launch preparation: {request}",

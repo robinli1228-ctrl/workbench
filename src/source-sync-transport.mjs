@@ -164,7 +164,7 @@ export class SourceSyncHome {
       const currentBatch=this.db.get('sourceSyncBatches',c.batchId);if(!currentBatch)continue;
       if(CHANGE_BATCH_DONE.has(currentBatch.status)&&currentBatch.status!=='blocked'&&!(c.detection==='metadata'&&c.action==='cleanup'))continue;
       if(c.afterCommandId&&!['blocked','cancelling','cancelled'].includes(currentBatch.status)&&!['completed','partial_conflict'].includes(this.db.get('sourceSyncCommands',c.afterCommandId)?.result?.status))continue;
-      const socket=this.socket(c.nodeId);if(!socket?.workerReady||socket.readyState!==1)continue;
+      const socket=this.socket(c.nodeId);if(!socket?.workerReady||socket.readyState!==1||['stalled','restart_pending'].includes(socket.fsHealth?.state))continue;
       if(c.lastSentAt&&Date.now()-Date.parse(c.lastSentAt)<5000)continue;
       // Cleanup uses frozen batch credentials and private paths, even after reconfiguration/cancellation.
       if(c.detection==='metadata'&&c.action==='cleanup'){
@@ -222,7 +222,7 @@ export class SourceSyncHome {
     // A paused project is left out: its devices stop watching and no batch is made from their notices until it resumes.
     const configs=this.db.list('sourceSyncConfigs').filter(c=>c.enabled&&!c.paused&&c.scopeKind==='directory'&&c.mode==='continuous');
     for(const worker of this.db.list('workers').filter(w=>w.capabilities?.sourceSyncDirectory===1)){
-      const socket=this.socket(worker.id);if(!socket?.workerReady||socket.readyState!==1)continue;
+      const socket=this.socket(worker.id);if(!socket?.workerReady||socket.readyState!==1||['stalled','restart_pending'].includes(socket.fsHealth?.state))continue;
       // A device that (re)connected may have missed changes: its projects' next watch batch covers every directory.
       if(this.watchSockets.get(worker.id)!==socket){this.watchSockets.set(worker.id,socket);for(const c of configs.filter(c=>c.nodeIds.includes(worker.id)))this.sweepDue(c.projectId);}
       const supported=configs.filter(c=>(c.contentMode!=='source-and-outputs'||worker.capabilities.sourceSyncOutputs===1)&&(c.detection!=='metadata'||worker.capabilities.sourceSyncMetadataMode===1));
@@ -497,7 +497,7 @@ export class SourceSyncHome {
 
 /** Network replay carries metadata receipts, not full manifests or source bytes on the event outbox. */
 export class SourceSyncClient {
-  constructor({db,data,home,send,resolveBinding,activeRuns,takeoverState,paused,withFolderAccess=(message,command,fn)=>fn(),pace=null}){
+  constructor({db,data,home,send,resolveBinding,activeRuns,takeoverState,paused=()=>false,withFolderAccess=(message,command,fn)=>fn(),pace=null}){
     Object.assign(this,{db,home,send,paused,withFolderAccess,pace});this.blobRoot=join(data,'source-sync-blobs');this.inFlight=new Set();this.sent=new Map();
     // Resource hints never grant apply permission. Refresh at most once per second, not once per file.
     let loadAt=-Infinity,loaded=new Set();const terminals=new Map();
@@ -666,6 +666,6 @@ export class SourceSyncClient {
       this.send(receiptEnvelope(receipt.id,receipt.result));this.sent.set(receipt.id,at);
     }
     // Recover a lost upload response from saved bytes, one command at a time; never recapture or reapply.
-    if(!this.inFlight.size)for(const transport of this.db.sourceReceiptTransports({ready:false,at,limit:1}))void this.execute(transport.message);
+    if(!this.paused()&&!this.inFlight.size)for(const transport of this.db.sourceReceiptTransports({ready:false,at,limit:1}))void this.execute(transport.message);
   }
 }

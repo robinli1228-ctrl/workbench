@@ -1,6 +1,7 @@
 // Simplified Chinese message catalog. Keys are shared with the other locale; {name} marks a parameter.
 // Parity between locales is enforced by tests/i18n.test.mjs.
 export default Object.freeze({
+  "worker.fsStalled": "设备文件读写卡住，已暂停派发新任务和文件请求",
   "worker.preparationPending": "上一次启动的文件请求仍未返回：{stage} {path}（运行 {runId}）。",
   "worker.preparationTimeout": "启动准备超过 {ms} 毫秒。最后的请求：{request}。",
   "worker.preparationSlow": "正在等待启动准备：{request}",

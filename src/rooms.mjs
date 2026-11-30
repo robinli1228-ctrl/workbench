@@ -561,6 +561,7 @@ export class Rooms {
         // (device capacity and the project work window below still apply).
         : active.some(r => r.roleId === role.id && conversationIdOf(r) === conversationIdOf(task)) ? tr('rooms.waitingForRoleFinishIts')
         : executionConflict({...task,nodeId:role.nodeId},active,{concurrent:concurrentWritesAllowed(this.db.get('projects',task.projectId),worker)}) ? (task.execution?.exclusive ? tr('rooms.waitingForExclusiveOperationWindow') : tr('rooms.waitingForProjectWorkspaceExclusive'))
+        : this.fsFenced?.(role.nodeId) ? tr('worker.fsStalled')
         : active.some(r => r.nodeId === role.nodeId && r.status === 'reconciling') ? tr('rooms.nodeHasRunsAwaitingReconciliation')
         : active.filter(r => r.nodeId === role.nodeId).length+reservedTerminalSlots(this.db,role.nodeId)+(worker.capabilities.cliCapacity!==1&&worker.capabilities.summaryBatches===1?0:worker.organizerBusy||0) >= (worker.capacity || 1) ? tr('rooms.waitingForNodeBecomeIdle')
         : discussion ? null : this.nativeRecoveryReason?.(task,recoveryChecks);

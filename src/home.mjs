@@ -1,6 +1,7 @@
 import {compactRunInputs} from './run-input-archive.mjs';
 import {ProjectSyncSetup} from './project-sync-setup.mjs';
 import {SlowOperations,cooperativeSlice,coalescedScheduler,httpOperation} from './home-performance.mjs';
+import {fsFenced as fencedHealth,fileQuery as isFileQuery,updateFsHealth} from './worker-fs-health.mjs';
 import {createHomeNativeTurns} from './native-turns-home.mjs';
 import {DeviceTransportHome} from './device-transport-home.mjs';
 import {mergeReportedRuntimes,expireRuntimeQuota} from './runtime-quota.mjs';
@@ -153,7 +154,8 @@ function syncSupervisorInstructions() {
     if (role.systemSupervisor && !role.platformAssistant && !role.copyOperationId && role.instructions !== rules) db.put('roles', { ...role, instructions: rules });
   }
 }
-const rooms = new Rooms(db);
+const fsFenced=nodeId=>fencedHealth(sockets.get(nodeId)?.fsHealth);
+const rooms = new Rooms(db);rooms.fsFenced=fsFenced;
 // A device link that drops while roles work there, and its recovery, are told in the group chat (no automatic retries).
 const connectionNotices=new ConnectionNotices({db,change:()=>change(),online:id=>online(id)});
 const projectTeamCopy=new ProjectTeamCopy({db,query:workerQuery,online:id=>online(id),change:()=>change()});
@@ -200,7 +202,7 @@ for (const run of db.activeRuns().filter(r => !terminal.has(r.status))) db.put('
 const sockets = new Map();
 const reconnectingNodes = new Set();
 /** Sessions-page takeover hook (src/native-turns-home.mjs). */
-const nativeTurns=createHomeNativeTurns({db,dataDir:data,send:(nodeId,payload)=>{if(!reconnectingNodes.has(nodeId))send(sockets.get(nodeId),{...payload,language:getLanguage()});},online:id=>sockets.get(id)?.readyState===1&&!reconnectingNodes.has(id),change:()=>change(),busy:(projectId,nodeId)=>sourceSync.busy(projectId,nodeId),sessionRecord:ownedNativeSession,
+const nativeTurns=createHomeNativeTurns({db,fsFenced,dataDir:data,send:(nodeId,payload)=>{if(!reconnectingNodes.has(nodeId))send(sockets.get(nodeId),{...payload,language:getLanguage()});},online:id=>sockets.get(id)?.readyState===1&&!reconnectingNodes.has(id),change:()=>change(),busy:(projectId,nodeId)=>sourceSync.busy(projectId,nodeId),sessionRecord:ownedNativeSession,
   // A hosting account becomes the Basic-auth header for the session's own repository only: the account picked for the session,
   // or else the one whose space owns the folder's HTTPS remote. SSH remotes keep the device's key, a repository in nobody's
   // space gets no token, and a session set to the device's own credentials stays that way.
@@ -406,6 +408,7 @@ async function dispatch(nodeId) {
   dispatching.add(nodeId);
   try {
   for (const c of db.pendingCommands().filter(c => c.nodeId === nodeId)) {
+    if(fsFenced(nodeId)&&['launch','delivery_publish'].includes(c.type))continue;
     if(c.lastSentAt&&Date.now()-Date.parse(c.lastSentAt)<5000)continue;
     let run = db.get('runs', c.runId);
     if (!run) continue;
@@ -626,7 +629,7 @@ async function scheduleChatTurn() {
     await phase('organizers',()=>{
       const settings=normalizePlatformSettings(db.get('settings','main')),memoryConfig=settings.memoryOrganizer;
       // An organizer slot: the device is ready, offers the capability and has room beside running work and other organizers.
-      const organizerSlot=(nodeId,capability)=>online(nodeId) && sockets.get(nodeId).workerReady && db.get('workers',nodeId)?.capabilities?.[capability]===1
+      const organizerSlot=(nodeId,capability)=>!fsFenced(nodeId)&&online(nodeId) && sockets.get(nodeId).workerReady && db.get('workers',nodeId)?.capabilities?.[capability]===1
         && db.activeRuns(nodeId).length+reservedTerminalSlots(db,nodeId)+(db.get('workers',nodeId)?.organizerBusy||0)<(db.get('workers',nodeId)?.capacity||1);
       void conversationContext.drainOne({
         config:settings.conversationOrganizer,
@@ -740,6 +743,7 @@ async function staticFingerprint(files) {
 function json(res, data, status = 200) { res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(data)); }
 /** Path checks and file reads are both done by the target Worker; Home does not probe the remote filesystem. */
 function workerQuery(run, action, path, timeout = 10000) {
+  if(fsFenced(run.nodeId)&&isFileQuery(action))throw Object.assign(new Error(tr('worker.fsStalled')),{code:'worker_fs_stalled'});
   if (!online(run.nodeId)) throw new Error(tr('home.executionNodeOfflineUnableRead'));
   if(action==='execution_receive')for(const delivery of path?.deliveries||[]){
     const issue=reviewDeliveryIssue(db.get('workers',run.nodeId),delivery);if(issue)throw new Error(issue);
@@ -1995,7 +1999,9 @@ wss.on('connection', ws => {
       }
       if (m.type === 'ready') { ws.workerReady = true; void reconcileTerminals(nodeId); dispatch(nodeId); scheduleChat(); collectUsage(nodeId); nativeTurns.switches.resume(nodeId); }
       if (m.type === 'queue_reservation') { if(queuePump.onReservation(nodeId,m)){change();dispatch(nodeId);} return; }
-      if (m.type === 'heartbeat') {ws.lastHeartbeatAt=Date.now();db.put('workers', { ...db.get('workers', nodeId), lastSeen: new Date().toISOString() });void deviceTransport?.retry(nodeId);}
+      if (m.type === 'heartbeat') {
+        updateFsHealth(ws,m.fsHealth,{persist:health=>db.put('workers',{...db.get('workers',nodeId),fsHealth:health}),changed:change,dispatch:()=>dispatch(nodeId),schedule:scheduleChat,capacity:()=>nativeTurns.turns.capacityChanged(nodeId)});
+        ws.lastHeartbeatAt=Date.now();db.put('workers', { ...db.get('workers', nodeId), lastSeen: new Date().toISOString() });void deviceTransport?.retry(nodeId);}
       if(m.type==='launch_deferred') {
         const c=db.get('commands',m.id);
         if(c?.nodeId===nodeId&&c.type==='launch'&&c.runId===m.runId&&!c.acked)db.put('commands',{...c,capacityDeferred:true});
@@ -2004,8 +2010,8 @@ wss.on('connection', ws => {
         const appliedCapacity=validateCliCapacity(m.capacity),worker=db.get('workers',nodeId),desiredCapacity=db.get('workerConfigs',nodeId)?.capacity??appliedCapacity;
         const usage={};for(const key of ['active','retained','organizer','terminal'])usage[key]=Math.max(0,Math.min(128,Number(m.usage?.[key])||0));
         db.put('workers',{...worker,appliedCapacity,desiredCapacity,capacity:Math.min(desiredCapacity,appliedCapacity),cliUsage:usage,capacityReportedAt:new Date().toISOString()});
-        if(usage.active+usage.organizer+usage.terminal<Math.min(desiredCapacity,appliedCapacity))for(const c of db.list('commands').filter(c=>c.nodeId===nodeId&&!c.acked&&c.capacityDeferred))db.put('commands',{...c,lastSentAt:null});
-        dispatch(nodeId);scheduleChat();nativeTurns.turns.capacityChanged(nodeId);change();
+        if(!fsFenced(nodeId)&&usage.active+usage.organizer+usage.terminal<Math.min(desiredCapacity,appliedCapacity))for(const c of db.list('commands').filter(c=>c.nodeId===nodeId&&!c.acked&&c.capacityDeferred))db.put('commands',{...c,lastSentAt:null});
+        if(!fsFenced(nodeId)){dispatch(nodeId);scheduleChat();nativeTurns.turns.capacityChanged(nodeId);}change();
       }
       if(m.type==='role_session_compacted'){if(recordRoleCompaction(db,nodeId,m))change();}
       if(m.type==='warm_sessions') {
