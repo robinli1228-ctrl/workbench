@@ -56,3 +56,10 @@ export function boundedShutdown({refuse,cleanup,exit,code=0,setTimer=setTimeout,
  refuse();const timer=setTimer(()=>exit(code),15000);
  return Promise.resolve().then(cleanup).catch(()=>{}).then(()=>{clearTimer(timer);exit(code);});
 }
+/** process.exit joins libuv workers and can block forever on a stuck filesystem call. */
+export function createWorkerExit({close,blocked,kill=(pid,signal)=>process.kill(pid,signal),exit=code=>process.exit(code),log=value=>console.error(JSON.stringify(value)),pid=process.pid}){
+ let closed=false;
+ const closeOnce=()=>{if(closed)return;closed=true;close();};
+ const finish=code=>{if(code===75||blocked()){log({event:'worker_forced_exit',code,signal:'SIGKILL'});try{closeOnce();}finally{kill(pid,'SIGKILL');}}else exit(code);};
+ finish.close=closeOnce;return finish;
+}

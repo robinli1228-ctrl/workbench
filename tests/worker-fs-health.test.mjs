@@ -80,3 +80,10 @@ test('folder device migration updates receipt without activating preview',async 
 test('helper stat uses argument array even for shell metacharacters',async t=>{
  const dir=await mkdtemp(join(tmpdir(),'fs-helper-'));t.after(()=>rm(dir,{recursive:true,force:true}));const path=join(dir,'; echo unwanted');await mkdir(path);const result=await runHealthChild(['stat',path]);assert.equal(typeof result.helperStatMs,'number');assert.equal(result.error,undefined);
 });
+import {createWorkerExit} from '../src/worker-fs-health.mjs';
+test('stalled and controlled restart kill self after closing once; healthy stop exits normally',()=>{
+ for(const [code,blocked,forced] of [[75,false,true],[0,true,true],[0,false,false]]){
+  const calls=[];const finish=createWorkerExit({close:()=>calls.push('close'),blocked:()=>blocked,kill:(...args)=>calls.push(args),exit:n=>calls.push(['exit',n]),log:v=>calls.push(v),pid:123});
+  finish.close();finish(code);assert.equal(calls.filter(v=>v==='close').length,1);assert.deepEqual(calls.at(-1),forced?[123,'SIGKILL']:['exit',code]);
+ }
+});
