@@ -648,7 +648,6 @@ async function command(m) {
     return;
   }
   if (c.type === 'delivery_publish') {
-    if(fsBlocked()||quitting)return;
     const done=traceFileWait(c.id,'delivery_publish',m.run?.workspace);
     let payload;
     try {

@@ -104,7 +104,7 @@ export function platformAdminUI({api,getData,refreshState,create}) {
   /** The edit form is hosted by the device dialog; list refreshes do not overwrite what is being typed. */
   function deviceDetails({worker,device:registered}) {
     const detail=create('div','device-detail');
-    if(worker?.online&&['stalled','restart_pending'].includes(worker.fsHealth?.state)){const h=worker.fsHealth;detail.append(create('p','form-feedback',t('File operations stalled since {time}; new work paused',{time:new Date(h.since).toLocaleTimeString()})));if(h.evidence?.path)detail.append(create('p','hint',h.evidence.path));if(h.restart?.reason)detail.append(create('p','hint',h.restart.reason));}
+    if(worker?.online&&['stalled','restart_pending'].includes(worker.fsHealth?.state)){const h=worker.fsHealth;detail.append(create('p','form-feedback',t('File operations stalled since {time}; new work paused',{time:new Date(h.since).toLocaleTimeString()})));if(h.evidence?.path)detail.append(create('p','hint',h.evidence.path));if(h.restart?.reason)detail.append(create('p','hint',t(({unmanaged:'Automatic restart requires a managed service',restart_limit:'Automatic restart limit reached',disabled:'Automatic restart disabled'})[h.restart.reason]||h.restart.reason)));}
     if(registered){const routes=create('button','secondary compact','Transport routes');routes.type='button';routes.addEventListener('click',()=>void transport.open(registered.id,worker?.name||registered.name));detail.append(routes);}
     const feedback=create('p','form-feedback');feedback.hidden=true;feedback.setAttribute('role','status');
     if(worker){

@@ -4,6 +4,9 @@
  * Brand and product names (Codex, Gitee, GitHub, Windows App, iTerm, ...) are intentionally left as they are inside sentences.
  */
 export default {
+  'Automatic restart requires a managed service':'自动重启需要受管服务',
+  'Automatic restart limit reached':'已达自动重启次数上限',
+  'Automatic restart disabled':'自动重启已停用',
   "Worker file operations are stalled; new work is paused": "设备文件读写卡住，已暂停派发新任务",
   "File operations stalled since {time}; new work paused": "文件读写卡住（自 {time}），已暂停派发新任务",
   "Recent slow operations": "最近慢操作",
