@@ -1,5 +1,5 @@
 import {WorkerLink,workerSocketOptions,currentSocketCallback,closeWorkerSocket} from './link-liveness.mjs';
-import {WorkerFsHealth,fsFenced,fileQuery as isFileQuery,restartAllowed,restartIdle,collectFsEvidence,runHealthChild,boundedShutdown} from './worker-fs-health.mjs';
+import {WorkerFsHealth,fsFenced,fileQuery as isFileQuery,restartAllowed,restartIdle,collectFsEvidence,runHealthChild,boundedShutdown,createWorkerExit} from './worker-fs-health.mjs';
 import {pendingFileWaits} from './worker-coordinator.mjs';
 import { WebSocket } from 'ws';
 import { randomUUID, createHash } from 'node:crypto';
@@ -1416,16 +1416,17 @@ const heartbeat = setInterval(() => {if(ws?.readyState===1)ws.ping();send({ type
 const runtimeTimer = setInterval(() => { if (ws?.readyState === 1) void refreshRuntimes({ periodic: true }); }, 300000);
 await nativeTurns.recover();
 connect();
+const finishWorkerExit=createWorkerExit({close:()=>db.close(),blocked:fsBlocked});
 async function shutdownWorker(exitCode=0) {
  if(quitting)return;
- return boundedShutdown({code:exitCode,refuse:()=>{quitting=true;},exit:code=>process.exit(code),cleanup:async()=>{
+ return boundedShutdown({code:exitCode,refuse:()=>{quitting=true;},exit:finishWorkerExit,cleanup:async()=>{
   fsHealth.close();clearInterval(fsRestartTimer);clearInterval(heartbeat);clearInterval(runtimeTimer);clearInterval(outboxTimer);clearTimeout(reconnectCleanup);
   clearInterval(sourceSyncTimer);sourceSync.watch.close();
   const closingWarm=warmSessions.closeAll();
   for(const controller of organizerControllers)controller.abort();
   for(const s of sessions.values())if(typeof s.stop==='function')void s.stop();
   await Promise.all([closingWarm,nativeTurns.stopAll()]);
-  await new Promise(resolve=>setTimeout(resolve,1500));ws?.close();db.close();
+  await new Promise(resolve=>setTimeout(resolve,1500));ws?.close();finishWorkerExit.close();
  }});
 }
 for(const signal of ['SIGINT','SIGTERM'])process.on(signal,()=>void shutdownWorker());
