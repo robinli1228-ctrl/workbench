@@ -23,7 +23,7 @@ export class HomeLinkRecovery {
  beat(){const now=this.clock();if(now-this.lastBeat>30000)this.suppressedUntil=now+60000;this.lastBeat=now;}
  suppressed(){if(this.clock()-this.lastBeat>30000)this.suppressedUntil=this.clock()+60000;return this.clock()<this.suppressedUntil;}
  repair(nodeId,socket,reason){
-  const id=this.deviceFor(nodeId),child=id&&this.admin.tunnels.get(id);if(!child||!(socket.connectedAt>child.startedAt))return;
+  const id=this.deviceFor(nodeId),child=id&&this.admin.tunnels.get(id);if(!child||(reason==='disconnected'?this.clock()-child.startedAt<60000:!(socket.connectedAt>child.startedAt)))return;
   if(reason!=='disconnected'&&this.suppressed())return;
   return this.admin.repairTunnel(id,{reason,child,needed:()=>{const current=this.connection(nodeId);return !current||current===socket&&(current.readyState!==1||this.clock()-current.lastInboundAt>=45000);}}).catch(error=>console.error('Tunnel repair:',error.message));
  }
@@ -32,7 +32,7 @@ export class HomeLinkRecovery {
   this.clearTimer(this.stable.get(nodeId));this.stable.delete(nodeId);
   if([4000,4001].includes(code))void this.repair(nodeId,socket,`worker_${code}`);
   this.clearTimer(this.offline.get(nodeId));
-  const retry=()=>{this.offline.delete(nodeId);if(this.connection(nodeId))return;const child=this.admin.tunnels.get(this.deviceFor(nodeId));if(!child)return;if(this.clock()-child.startedAt<60000){schedule();return;}void this.repair(nodeId,socket,'disconnected');};
+  const retry=()=>{this.offline.delete(nodeId);if(this.connection(nodeId))return;const child=this.admin.tunnels.get(this.deviceFor(nodeId));if(!child)return;if(this.clock()-child.startedAt<60000){schedule();return;}void this.repair(nodeId,socket,'disconnected');schedule();};
   const schedule=()=>{const timer=this.setTimer(retry,60000);timer.unref?.();this.offline.set(nodeId,timer);};schedule();
  }
  close(){for(const map of [this.offline,this.stable]){for(const timer of map.values())this.clearTimer(timer);map.clear();}}
