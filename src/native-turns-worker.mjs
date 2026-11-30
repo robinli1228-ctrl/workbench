@@ -38,7 +38,7 @@ export async function receiveTurnFiles({items=[],turnId,root,home,token,fetchImp
 }
 
 /** The Worker's only takeover entry: worker.mjs passes its state accessors and routes four message types here. */
-export function createWorkerNativeTurns({db,send,data,homeHttp,token,projectRoot,isDisconnected,runtimes,capacity,occupiedSlots,nodeId,changed=()=>{},trim=async()=>{},onQuota=()=>{}}) {
+export function createWorkerNativeTurns({db,send,data,homeHttp,token,projectRoot,isDisconnected,fsBlocked=()=>false,runtimes,capacity,occupiedSlots,nodeId,changed=()=>{},trim=async()=>{},onQuota=()=>{}}) {
   const dbPath=join(data,'worker.sqlite'),retiring=new Map(),observed=new WeakSet();let runner;
   const held=s=>s&&!['released','cancelled'].includes(s.status);
   const report=s=>{send({type:'native_takeover_lease',leaseId:s.id,runtime:s.runtime,sessionId:s.sessionId,projectId:s.projectId,workspace:s.workspace,status:s.status});changed();};
@@ -86,6 +86,7 @@ export function createWorkerNativeTurns({db,send,data,homeHttp,token,projectRoot
   runner=new NativeTurnRunner({
     send,leases,onQuota,
     canStart:(m,{reusing})=>{
+      if(fsBlocked())throw Object.assign(Error('Worker file operations are stalled'),{code:'fs_stalled'});
       if(isDisconnected())throw Error('This device is not connected to Home');
       if(!runtimes().some(r=>r.type===m.runtime&&r.available&&r.supported!==false))throw Error('CLI is not available on this device');
       if(!reusing&&occupiedSlots()>=capacity())throw Object.assign(Error('Device CLI capacity is full'),{code:'capacity_full'});

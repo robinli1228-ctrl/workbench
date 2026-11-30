@@ -25,7 +25,9 @@ export function launchPreparation(report, {timeoutMs = 60_000} = {}) {
       signal.addEventListener('abort', cancel, {once:true});
     });
     try {
-      const pending = Promise.resolve(operation()).finally(() => {
+      const finishTrace=traceFileWait(String(id),stage,path);
+      const pending = Promise.resolve().then(operation).finally(() => {
+        finishTrace();
         if (signal.aborted) report(tr('worker.preparationSettled', {request:detail()}));
       });
       return await Promise.race([pending, stopped]);
@@ -64,17 +66,21 @@ export function launchDirectoryReads() {
   },path);
 }
 
+const fileWaits=new Map();
+export function pendingFileWaits(){return [...fileWaits.values()].sort((a,b)=>a.start-b.start).slice(0,5).map(({action,path,start})=>({action,path:path?.slice(0,200),waitMs:Math.round(performance.now()-start)}));}
+
 /** Pair a slow filesystem request with its actual completion, even if its HTTP caller has already left. */
 export function traceFileWait(id, action, path, report = line => console.warn(line)) {
   const start = performance.now();
   const fields = {id, action, path:typeof path==='string' ? path.slice(0,1024) : undefined, submittedAt:new Date().toISOString()};
+  const key=Symbol();fileWaits.set(key,{action,path:fields.path,start});
   let warned = false;
   function log(state) {
     report('Worker file request: ' + JSON.stringify({...fields, state, elapsedMs:Math.round(performance.now()-start)}));
   }
   const timer = setTimeout(() => { warned=true; log('pending'); },5000);
   timer.unref();
-  return () => { clearTimeout(timer); if (warned) log('settled'); };
+  return () => { fileWaits.delete(key);clearTimeout(timer); if (warned) log('settled'); };
 }
 
 /** Deterministic gate of the node supervisor; communication may be forwarded, but the role binding and the designated commit cannot be changed. */

@@ -4,6 +4,7 @@ export default Object.freeze({
 "runMonitor.linkLostAt": "Connection interrupted; execution state unconfirmed (last data {time}); no automatic redispatch",
 "runMonitor.linkLost": "Connection interrupted; execution state unconfirmed; no automatic redispatch",
 
+  "worker.fsStalled": "Worker file operations are stalled; new work and file requests are paused",
   "worker.preparationPending": "A previous launch file request still has not returned: {stage} {path} (run {runId}).",
   "worker.preparationTimeout": "Launch preparation exceeded {ms} ms. Last request: {request}.",
   "worker.preparationSlow": "Waiting for launch preparation: {request}",

@@ -7,7 +7,7 @@ const children = [];
 let stopping = false;
 /** The dev command runs two truly independent processes; it does not stand in for cross-machine acceptance testing. */
 function start(file) {
-  const p = spawn(process.execPath, [file], { cwd: root, stdio: 'inherit', env: process.env });
+  const p = spawn(process.execPath, [file], { cwd: root, stdio: 'inherit', env: {...process.env,WORKER_FS_STALL_RESTART:'0'} });
   children.push(p); p.on('exit', code => { if (!stopping) stop(code || 0); });
 }
 function stop(code = 0) { stopping = true; for (const p of children) p.kill('SIGTERM'); setTimeout(() => process.exit(code), 2000); }

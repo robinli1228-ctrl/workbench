@@ -1,4 +1,6 @@
 import {WorkerLink,workerSocketOptions,currentSocketCallback,closeWorkerSocket} from './link-liveness.mjs';
+import {WorkerFsHealth,fsFenced,fileQuery as isFileQuery,restartAllowed,restartIdle,collectFsEvidence,runHealthChild,boundedShutdown} from './worker-fs-health.mjs';
+import {pendingFileWaits} from './worker-coordinator.mjs';
 import { WebSocket } from 'ws';
 import { randomUUID, createHash } from 'node:crypto';
 import { WarmSessions, warmSessionFingerprint } from './warm-sessions.mjs';
@@ -115,6 +117,8 @@ let capacity = validateCliCapacity(db.get('settings','cli-capacity')?.capacity??
 // True until Home accepts this Worker's registration and again once the connection drops; the guards below refuse work in between.
 let ws, homeDisconnected = true, quitting = false, registered = false, readySent = false, reconnectCleanup,cliRecoveryEnabled=false;
 const eventSent = new Map();
+const fsHealth=new WorkerFsHealth({directory:data,pending:pendingFileWaits,changed:health=>send({type:'heartbeat',fsHealth:health}),diagnose:()=>collectFsEvidence(data,pendingFileWaits())});
+const fsBlocked=()=>fsFenced(fsHealth.snapshot());
 useQuotaIdentitySalt((db.get('settings','quota-identity')||db.put('settings',{id:'quota-identity',salt:randomUUID()})).salt);
 let runtimes = await inspectRuntimes(), probing, runtimeFailures = {}, runtimeRetry = null, runtimeRetryDue = false;
 { const first = mergeRuntimeReports([], runtimes, {}); runtimes = first.runtimes; runtimeFailures = first.failures; if (first.retryMs) scheduleRuntimeRetry(first.retryMs); }
@@ -178,7 +182,7 @@ function occupiedSlots(){return sessions.size+organizerRunning+reservedTerminalS
 const compacting=new Map();
 function compactRoleSession(m) {
   const key=m.roleSessionId;
-  if(typeof key!=='string'||!key||compacting.has(key)||homeDisconnected||quitting)return;
+  if(typeof key!=='string'||!key||compacting.has(key)||homeDisconnected||quitting||fsBlocked())return;
   // Register maintenance before borrow() reports capacity, so Home never observes a false idle gap.
   const job=Promise.resolve().then(async()=>{
     const entry=warmSessions.borrow(key);
@@ -204,7 +208,7 @@ function compactRoleSession(m) {
 }
 /** Session-page takeover hook (src/native-turns-worker.mjs); idle unless a native session is taken over. */
 nativeTurns=createWorkerNativeTurns({db,send:m=>send(m),data,homeHttp:homeUrl.replace(/^ws/i,'http').replace(/\/worker\/?$/,''),token,projectRoot:path=>projectRoot(path),
-  isDisconnected:()=>homeDisconnected||quitting,runtimes:()=>runtimes,capacity:()=>capacity,occupiedSlots:()=>occupiedSlots(),nodeId:identity.nodeId,changed:()=>reportCapacity(),trim:()=>warmSessions.trim(occupiedSlots()),onQuota:receiveRuntimeQuota});
+  fsBlocked,isDisconnected:()=>homeDisconnected||quitting,runtimes:()=>runtimes,capacity:()=>capacity,occupiedSlots:()=>occupiedSlots(),nodeId:identity.nodeId,changed:()=>reportCapacity(),trim:()=>warmSessions.trim(occupiedSlots()),onQuota:receiveRuntimeQuota});
 const nativeAgentSwitches=createWorkerNativeAgentSwitch({db,nodeId:identity.nodeId,data,projectRoot,runtimes:()=>runtimes,isDisconnected:()=>homeDisconnected||quitting,
  // Only a side question about this session holds its switch; one about another session on the device does not.
  sourceBusy:source=>nativeAgentSourceBusy({db,runner:nativeTurns,source,sideBusy:Boolean(sideAsks?.busyFor(source.runtime,source.sessionId))}),
@@ -229,7 +233,7 @@ const inside = (root, path) => { const rel = relative(root, path); return !rel |
 const sourceSync=new SourceSyncClient({db,data,pace:mediaPace,home:homeUrl.replace(/^ws/i,'http').replace(/\/worker\/?$/,''),send,
   withFolderAccess:(message,command,fn)=>folderAccess.run(message.folderAccess?{...message.folderAccess,scope:`project:${command.projectId}`}:null,fn),
   // Source sync keeps its wire reason code 'paused' for a Worker that is disconnected from Home or quitting.
-  paused:()=>homeDisconnected||quitting,
+  paused:()=>homeDisconnected||quitting||fsBlocked(),
   activeRuns:()=>[...db.activeRuns(),...db.list('sourceSyncOperations')],
   takeoverState:projectId=>Boolean(projectTerminalLock(db,projectId,identity.nodeId)),
   resolveBinding:command=>folderAccess.run(command.folderAccess?{...command.folderAccess,scope:`project:${command.projectId}`}:folderAccess.context.getStore(),async()=>{
@@ -280,6 +284,8 @@ function folderEnvelope(m){
 }
 async function command(m) {
   const c = m.command;
+  if(quitting&&['launch','delivery_publish'].includes(c?.type))return;
+  if(fsBlocked()&&c?.type==='delivery_publish')return;
   if (!c?.id || !m.run?.id) throw new Error(tr('worker.commandFieldsIncomplete'));
   const signature = JSON.stringify({ type: c.type, runId: c.runId, decision: c.decision, approvalId: c.approvalId, ...(c.type==='question_answer'?{answers:c.answers,skip:c.skip}:{}), task: c.type === 'launch' ? m.task : null, projectRoot: c.type === 'launch' ? m.run.projectRoot : undefined,
     roleSnapshot: c.type === 'launch' ? m.run.roleSnapshot : undefined, sourceRunId: c.type === 'launch' ? m.run.sourceRunId : undefined,
@@ -303,9 +309,9 @@ async function command(m) {
   // Admission and the starting Run below are synchronous: either a sync owns its lease, or this Run blocks apply.
   // Keep the same command/session pinned while capacity or the actual file-operation lease is occupied.
   const syncBusy=c.type==='launch'&&!sourceSync.worker.canStart(m.run.projectId);
-  if(c.type==='launch'&&!db.get('runs',c.runId)&&(occupiedSlots()>=capacity||syncBusy)) {
+  if(c.type==='launch'&&!db.get('runs',c.runId)&&(occupiedSlots()>=capacity||syncBusy||fsBlocked()||quitting)) {
     db.put('commands',{id:c.id,signature,runId:c.runId,type:c.type,deferred:true});
-    send({type:'launch_deferred',id:c.id,runId:c.runId,...(syncBusy?{reason:'sync_busy'}:{})});return;
+    send({type:'launch_deferred',id:c.id,runId:c.runId,...(fsBlocked()?{reason:'fs_stalled'}:syncBusy?{reason:'sync_busy'}:{})});return;
   }
   db.put('commands', { id: c.id, signature, runId: c.runId, type: c.type, deliveryId: c.deliveryId });
   if (c.type === 'launch') {
@@ -643,6 +649,7 @@ async function command(m) {
     return;
   }
   if (c.type === 'delivery_publish') {
+    const done=traceFileWait(c.id,'delivery_publish',m.run?.workspace);
     let payload;
     try {
       const source = db.get('runs', c.runId);
@@ -660,7 +667,7 @@ async function command(m) {
           runId: source.workspaceRunId || c.runId, repoUrl: m.delivery.repoUrl, commit: m.delivery.commit, ref: m.delivery.ref, projectScope:source.projectScope });
       payload = { deliveryId: c.deliveryId, ...result };
     } catch (error) { payload = { deliveryId: c.deliveryId, status: 'blocked', error: error.message }; }
-    finally {db.remove('sourceSyncOperations',c.id);}
+    finally {done();db.remove('sourceSyncOperations',c.id);}
     const event = recordDeliveryResult(db, c.id, payload);
     if (event) send({ type: 'event', event });
   }
@@ -709,6 +716,7 @@ async function command(m) {
 /** Only serves plain text files inside registered workspaces and does not follow symlinks that escape them. */
 async function query(m,emit=send) {
   const send=emit;
+  if(quitting||fsBlocked()&&isFileQuery(m.action)){send({type:'reply',id:m.id,error:tr('worker.fsStalled'),code:'worker_fs_stalled'});return;}
   // The Data page: what this Worker's store holds and what the policy lets go; cleanup runs the same pass as the daily one.
   if(m.action==='data_stats'||m.action==='data_cleanup'){
     try{if(m.path?.policy)retention=normalizeRetention(m.path.policy);
@@ -720,7 +728,7 @@ async function query(m,emit=send) {
   }
   const modifies=['repository_setup','repository_align','execution_receive','execution_baseline_advance','terminal_prepare','terminal_new','native_terminal_prepare','native_agents_md_write','native_session_branch','native_session_delete'].includes(m.action)&&!(m.action==='native_session_delete'&&m.path?.dryRun===true);
   const guarded=['source_inspect','source_read','read_query','project_file','file','document','artifact_source','collaboration_documents','device_read'].includes(m.action);
-  const fileQuery=['directories','workspace_check','device_read','native_file','project_files','project_file','source_read','source_inspect','read_query','file','files','document','artifact_files','artifact_source'].includes(m.action);
+  const fileQuery=isFileQuery(m.action);
   const filePath=typeof m.path==='string'?m.path:m.path?.path||m.path?.input?.path||m.path?.source?.root||m.path?.root||m.path?.workspace;
   const queryDone=fileQuery?traceFileWait(m.id,m.action,filePath):null;
   const reply=result=>send(guarded?budgetReadReply({id:m.id,result}).message:{type:'reply',id:m.id,result});
@@ -1313,12 +1321,13 @@ function connect() {
     if(socket!==ws)return;link.inbound();
     try {
       const m = JSON.parse(bytes);
+      if(quitting&&['native_turn','side_ask','compact_role_session','source_sync_command','source_sync_watch_config'].includes(m.type))return;
       if(m.type==='execution_config') {
         const query=configurationQueries.get(m.id);if(!query)return;
         configurationQueries.delete(m.id);clearTimeout(query.timer);m.error?query.reject(new Error(m.error)):query.resolve(m.result);return;
       }
-      if(m.type==='source_sync_command'){void sourceSync.execute(m);return;}
-      if(m.type==='source_sync_watch_config'){await sourceSync.watch.configure(m);return;}
+      if(m.type==='source_sync_command'){if(fsBlocked()||quitting)return;const done=traceFileWait(m.commandId,'source_sync',m.projectId);void sourceSync.execute(m).finally(done);return;}
+      if(m.type==='source_sync_watch_config'){if(!fsBlocked()&&!quitting)await sourceSync.watch.configure(m);return;}
       if(m.type==='source_sync_dirty_ack'){sourceSync.watch.acknowledge(m.noticeId);return;}
       if(m.type==='source_sync_cancel'){sourceSync.cancel(m.commandId);return;}
       if(m.type==='source_sync_receipt_ack'){sourceSync.acknowledge(m.commandId,m);return;}
@@ -1379,6 +1388,7 @@ const outboxTimer=setInterval(flushOutbox,1000);outboxTimer.unref();
 sideAsks=new SideAsks({db,send,data,env:process.env,
   canStart:m=>{
     if(homeDisconnected||quitting)throw new Error(tr('worker.homeNotConnected'));
+    if(fsBlocked())throw Object.assign(new Error(tr('worker.fsStalled')),{code:'worker_fs_stalled'});
     const source=registeredNativeSession(db,m.runtime,m.sessionId);assertNativeSwitchAccess(db,{runtime:m.runtime,sessionId:m.sessionId,workspace:source?.workspace});
     if(!runtimes.some(r=>r.type===m.runtime&&r.available&&r.supported!==false))throw new Error('CLI is not available on this device');
     if(occupiedSlots()>=capacity)throw new Error('Device CLI capacity is full; try the side question again shortly');
@@ -1401,18 +1411,32 @@ async function runMaintenance(){
   catch(e){console.error('Data: cleanup failed',e.message);return {error:e.message};}
 }
 function startMaintenance(){if(maintenanceStarted)return;maintenanceStarted=true;const first=setTimeout(()=>void runMaintenance(),60000);first.unref();const daily=setInterval(()=>void runMaintenance(),24*3600000);daily.unref();}
-const sourceSyncTimer=setInterval(()=>{if(registered)sourceSync.flush();void sourceSync.watch.tick().catch(e=>console.error('Source sync observation failed:',e.code||e.message));},500);sourceSyncTimer.unref();
-const heartbeat = setInterval(() => {if(ws?.readyState===1)ws.ping();send({ type: 'heartbeat',link:linkView() });}, 15000);
+const sourceSyncTimer=setInterval(()=>{if(registered)sourceSync.flush();if(!fsBlocked()&&!quitting)void sourceSync.watch.tick().catch(e=>console.error('Source sync observation failed:',e.code||e.message));},500);sourceSyncTimer.unref();
+const heartbeat = setInterval(() => {if(ws?.readyState===1)ws.ping();send({ type: 'heartbeat',link:linkView(),fsHealth:fsHealth.snapshot() });}, 15000);
 const runtimeTimer = setInterval(() => { if (ws?.readyState === 1) void refreshRuntimes({ periodic: true }); }, 300000);
 await nativeTurns.recover();
 connect();
-for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, async () => {
-  if(quitting)return;
-  quitting = true; clearInterval(heartbeat); clearInterval(runtimeTimer);clearInterval(outboxTimer);clearTimeout(reconnectCleanup);
+async function shutdownWorker(exitCode=0) {
+ if(quitting)return;
+ return boundedShutdown({code:exitCode,refuse:()=>{quitting=true;},exit:code=>process.exit(code),cleanup:async()=>{
+  fsHealth.close();clearInterval(fsRestartTimer);clearInterval(heartbeat);clearInterval(runtimeTimer);clearInterval(outboxTimer);clearTimeout(reconnectCleanup);
   clearInterval(sourceSyncTimer);sourceSync.watch.close();
-  void warmSessions.closeAll();
+  const closingWarm=warmSessions.closeAll();
   for(const controller of organizerControllers)controller.abort();
-  for (const s of sessions.values()) { if (typeof s.stop === 'function') void s.stop(); }
-  await nativeTurns.stopAll();
-  setTimeout(() => { ws?.close(); db.close(); process.exit(0); }, 1500);
-});
+  for(const s of sessions.values())if(typeof s.stop==='function')void s.stop();
+  await Promise.all([closingWarm,nativeTurns.stopAll()]);
+  await new Promise(resolve=>setTimeout(resolve,1500));ws?.close();db.close();
+ }});
+}
+for(const signal of ['SIGINT','SIGTERM'])process.on(signal,()=>void shutdownWorker());
+fsHealth.start();
+void runHealthChild(['cleanup',join(data,'diagnostics')]);
+const fsRestartTimer=setInterval(()=>{
+ if(quitting||fsHealth.state!=='restart_pending')return;
+ const history=db.get('settings','fs-restarts')?.times||[],policy=restartAllowed({history});
+ if(fsHealth.restart?.reason!==policy.reason){fsHealth.restart={reason:policy.reason};fsHealth.notify();}
+ if(!policy.allowed)return;
+ const idle=restartIdle({sessions:sessions.size,compacting:compacting.size,native:nativeTurns.turns.size+nativeTurns.closing.size,nativeOutbox:nativeTurns.outbox?.length||0,organizers:organizerRunning,sideAsks:sideAsks?.size||0,terminals:db.list('terminalSessions').filter(s=>!['released','cancelled'].includes(s.status)&&s.kind!=='native-turn').length,operations:sourceSync.inFlight.size+db.list('sourceSyncOperations').length,connected:!homeDisconnected,outbox:db.list('outbox').length,outboxWaitMs:performance.now()-fsHealth.restartAt});
+ if(!idle)return;
+ db.put('settings',{id:'fs-restarts',times:[...policy.recent,Date.now()]});void shutdownWorker(75);
+},1000);fsRestartTimer.unref();

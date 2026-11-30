@@ -4,6 +4,7 @@ export default Object.freeze({
 "runMonitor.linkLostAt": "连接中断，执行状态未确认（最后收到数据 {time}）；不会自动重派",
 "runMonitor.linkLost": "连接中断，执行状态未确认；不会自动重派",
 
+  "worker.fsStalled": "设备文件读写卡住，已暂停派发新任务和文件请求",
   "worker.preparationPending": "上一次启动的文件请求仍未返回：{stage} {path}（运行 {runId}）。",
   "worker.preparationTimeout": "启动准备超过 {ms} 毫秒。最后的请求：{request}。",
   "worker.preparationSlow": "正在等待启动准备：{request}",

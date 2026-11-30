@@ -16,7 +16,7 @@ import {NativeAgentSwitches} from './native-agent-switch.mjs';
  * Takeover files reuse the Attachments storage/validation code but live in their own directory and record kind,
  * while project/native ownership and capacity use the existing shared terminal leases.
  */
-export function createHomeNativeTurns({db,dataDir,send,online,change,busy=()=>false,sessionRecord,workerQuery,gitCredential=async()=>null}) {
+export function createHomeNativeTurns({db,dataDir,send,online,change,busy=()=>false,sessionRecord,workerQuery,gitCredential=async()=>null,fsFenced=()=>false}) {
   const ownDb=Object.create(db,{
     get:{value:(kind,id)=>kind==='projects'&&String(id).startsWith('native:')?{id}:db.get(kind==='attachments'?'nativeTurnAttachments':kind,id)},
     put:{value:(kind,value)=>db.put(kind==='attachments'?'nativeTurnAttachments':kind,value)}
@@ -47,7 +47,7 @@ export function createHomeNativeTurns({db,dataDir,send,online,change,busy=()=>fa
     },
     closed(nodeId,m){const s=db.get('terminalSessions',m.leaseId);if(s&&s.nodeId===nodeId){db.put('terminalSessions',{...s,status:'released',processState:'released',releasedAt:new Date().toISOString()});finishTurns(nodeId,m.runtime,m.sessionId);}}
   };
-  const turns=new NativeTurnsHome({db,attachments,send,online,change,leases,gitCredential});
+  const turns=new NativeTurnsHome({db,attachments,send,online,change,leases,gitCredential,fsFenced});
   /** User sends and steers refresh live ownership, never infer that a process exited from an old failed turn. */
   async function refresh(nodeId,runtime,sessionId){
     const key=`${nodeId}/${runtime}/${sessionId}`,previous=db.get('nativeTakeovers',key);
