@@ -1,3 +1,4 @@
+import {WorkerLink,workerSocketOptions,currentSocketCallback,closeWorkerSocket} from './link-liveness.mjs';
 import { WebSocket } from 'ws';
 import { randomUUID, createHash } from 'node:crypto';
 import { WarmSessions, warmSessionFingerprint } from './warm-sessions.mjs';
@@ -157,7 +158,7 @@ function flushOutbox() {
   if(!registered||ws?.readyState!==1)return;
   const events=db.list('outbox'),now=Date.now();
   for(const event of outboxBatch(events,eventSent,now,{bufferedAmount:ws.bufferedAmount})) {
-    send({type:'event',event});eventSent.set(event.id,now);
+    send({type:'event',event});eventSent.set(event.id,now);ws.link?.outbound(eventSent.size);
   }
   if(!events.length&&!readySent){readySent=true;send({type:'ready'});}
 }
@@ -1291,17 +1292,25 @@ for (const r of db.activeRuns()) {
     ...(exited?{pid:null,previousPid:r.pid||null,processSettled:true,driverState:'exited'}:{}),
     error: exited ? tr('worker.workerRestartedOriginalManagedProcess') : tr('worker.leftoverProcessFoundAwaitingManual') });
 }
+const linkLimits={lastAckClose:-Infinity};let reconnects=0,lastCloseReason=null;
+function linkView(){const view=ws?.link?.view(eventSent.size)||{},events=db.list('outbox'),now=Date.now(),oldest=events.reduce((value,event)=>Math.min(value,Date.parse(event.createdAt)||now),now);return {...view,outbox:{count:events.length,oldestUnackedMs:events.length?Math.max(0,now-oldest):0},reconnects,lastCloseReason};}
 function connect() {
   if (quitting) return;
-  ws = new WebSocket(homeUrl, { headers: { Authorization: `Bearer ${token}` }, maxPayload: 1024 * 1024 });
-  ws.on('open', () => {
+  const socket = new WebSocket(homeUrl, workerSocketOptions(token));
+  ws=socket;let killTimer,closed=false;
+  const link=socket.link=new WorkerLink({limits:linkLimits,close:(code,reason)=>{if(socket!==ws)return;socket.closeReason=reason;lastCloseReason=reason;killTimer=closeWorkerSocket(socket,code,reason);},log:reason=>console.warn(JSON.stringify({event:'worker_link',reason}))});
+  const linkTimer=setInterval(()=>{if(socket===ws)link.tick(eventSent.size);},1000);linkTimer.unref();
+  const inbound=currentSocketCallback(socket,()=>ws,()=>link.inbound());socket.on('pong',inbound);socket.on('ping',inbound);
+  socket.on('open', () => {
+    if(socket!==ws)return;link.open();
     const systemPlatform = platform();
-    send({ type: 'register', nativeTurns: nativeTurns?.activeIds?.() || [], node: { id: identity.nodeId, name: process.env.NODE_NAME || hostname(), platform: systemPlatform,organizerBusy:organizerRunning,
+    send({ type: 'register', nativeTurns: nativeTurns?.activeIds?.() || [], node: { id: identity.nodeId, name: process.env.NODE_NAME || hostname(), platform: systemPlatform,link:linkView(),organizerBusy:organizerRunning,
       nodeKind: resolveNodeKind(process.env.NODE_KIND, systemPlatform),softwareVersion,
       remoteDesktopUrl: normalizeRemoteDesktopUrl(process.env.REMOTE_DESKTOP_URL),
       workspaceRoot:defaultRoot,warmSessions:warmSessions.snapshot(), capabilities: { repositoryAlign:1,deviceRead:3,concurrentWrites:1,recordedArtifacts:1,nativeToolDetails:1,reviewDeliveries:1,localFolderSelection:folderAccess.local?1:0,permissionScopes:workerPermissionScopes(systemPlatform),permissionContract:PERMISSION_CONTRACT_VERSION,nativeDefaultFolder:1,nativeProjectFolder:1,nativeAgentsMd:1,groupConversations:1,projectTeamCopy:1,nativeSessions:2,nativeSessionOwnership:1,nativeHistoryPages:1,dataRetention:1,nativeSideAsk:1,groupSideAsk:1,groupSideAskPrevious:1,nativePageInstructions:1,nativeSupplement:1,groupSupplement:1,roleCompaction:1,nativeAgentSwitch:1,nativeTakeover:1,nativeTakeoverRefresh:1,nativePageOpen:1,nativeFiles:1,nativeControls:1,nativeTurns:3,cliRecovery:1,minimalInstructions:1,terminalFresh:1,terminalControl:['darwin','linux'].includes(systemPlatform)?1:0,terminalAutoReturn:1,cliCapacity:1,roleSwitch:1,sourceSync:1,syncLaunchDeferral:1,sourceSyncBatching:1,sourceSyncDirectory:1,sourceSyncMetadataMode:1,sourceSyncOutputs:1,sourceSyncTools:1,sourceSyncChanges:1,projectFiles:1,openProjectFolder:systemPlatform==='darwin'&&resolveNodeKind(process.env.NODE_KIND,systemPlatform)==='local'?1:0,peerStatus:1,...discussionCapabilities(),summaryBatches:1,memoryOrganizer:1,stableInstructions:1,warmSessions:1,gitVersions:1,attachmentTransfer:1,mediaStream:1,mediaPace:1,workspaceGit:1,nativeSessionTitle:1,nativeBranch:1,managedResume:1,sessionTools:1,timerTools:1,terminalResume:1,collaborationTools:2,sessionQueue:2,executionScheduling:1,attachments:1, projectSpace:1, workspaceBindings: true, roomRoles: true, projectBrowser: true, directoryCreate:1, runtimeDiscovery: true, tokenUsage:1, coordinationVersion: 1, projectSetup: 1 }, allowedRoots: roots, runtimes, capacity } });
   });
-  ws.on('message', async bytes => {
+  socket.on('message', async bytes => {
+    if(socket!==ws)return;link.inbound();
     try {
       const m = JSON.parse(bytes);
       if(m.type==='execution_config') {
@@ -1314,6 +1323,7 @@ function connect() {
       if(m.type==='source_sync_cancel'){sourceSync.cancel(m.commandId);return;}
       if(m.type==='source_sync_receipt_ack'){sourceSync.acknowledge(m.commandId,m);return;}
       if (m.type === 'registered') {
+        link.registered();
         folderAccess.reconcile(Array.isArray(m.folderGrantIds)?m.folderGrantIds:[]);
         cliRecoveryEnabled=m.cliRecovery===1;
         homeDisconnected = false;
@@ -1331,7 +1341,7 @@ function connect() {
       }
       if (m.type === 'settings') {if(m.retention)retention=normalizeRetention(m.retention);}
       if (m.type === 'language') { try { setLanguage(m.language); } catch { /* ignore unsupported values */ } }
-      if (m.type === 'ack') {db.remove('outbox', m.id);eventSent.delete(m.id);flushOutbox();}
+      if (m.type === 'ack') {link.ack();db.remove('outbox', m.id);eventSent.delete(m.id);link.outbound(eventSent.size);flushOutbox();}
       // Each command/query runs under the language Home put on the message, so prompts and errors built on this Worker match it.
       if (m.type === 'command') void runWithLanguage(m.language, () => folderAccess.run(folderEnvelope(m),()=>command(m))).catch(e => console.error(tr('worker.commandRejected'), e.message));
       if (m.type === 'queue_reserve') {
@@ -1353,8 +1363,9 @@ function connect() {
       if (m.type === 'error') console.error(tr('worker.rejectedByHome'), m.error);
     } catch (e) { console.error(tr('worker.protocolError'), e.message); }
   });
-  ws.on('error', e => console.error(tr('worker.connectionError'), e.message));
-  ws.on('close', () => {
+  socket.on('error',currentSocketCallback(socket,()=>ws,e=>console.error(tr('worker.connectionError'),e.message)));
+  socket.on('close', code => {
+    clearInterval(linkTimer);clearTimeout(killTimer);if(socket!==ws||closed)return;closed=true;reconnects++;lastCloseReason=link.closing?lastCloseReason:`close_${code}`;console.warn(JSON.stringify({event:'worker_link_closed',reason:lastCloseReason}));
     for(const query of configurationQueries.values()){clearTimeout(query.timer);query.reject(new Error('Home disconnected during execution configuration query.'));}configurationQueries.clear();
     homeDisconnected=true;registered=false;readySent=false;eventSent.clear();
     // Running turns outlive a connection blip: they continue for a grace period and report what happened once Home is back.
@@ -1391,7 +1402,7 @@ async function runMaintenance(){
 }
 function startMaintenance(){if(maintenanceStarted)return;maintenanceStarted=true;const first=setTimeout(()=>void runMaintenance(),60000);first.unref();const daily=setInterval(()=>void runMaintenance(),24*3600000);daily.unref();}
 const sourceSyncTimer=setInterval(()=>{if(registered)sourceSync.flush();void sourceSync.watch.tick().catch(e=>console.error('Source sync observation failed:',e.code||e.message));},500);sourceSyncTimer.unref();
-const heartbeat = setInterval(() => send({ type: 'heartbeat' }), 15000);
+const heartbeat = setInterval(() => {if(ws?.readyState===1)ws.ping();send({ type: 'heartbeat',link:linkView() });}, 15000);
 const runtimeTimer = setInterval(() => { if (ws?.readyState === 1) void refreshRuntimes({ periodic: true }); }, 300000);
 await nativeTurns.recover();
 connect();

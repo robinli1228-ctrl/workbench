@@ -4,6 +4,7 @@
  * Brand and product names (Codex, Gitee, GitHub, Windows App, iTerm, ...) are intentionally left as they are inside sentences.
  */
 export default {
+  "Connection diagnostics": "连接诊断",
   "Recent slow operations": "最近慢操作",
   "Home operations taking at least 200 ms; the latest 100 are kept until Home restarts. Refresh to read current observations.": "记录 Home 耗时至少 200 毫秒的操作，保留最近 100 条，Home 重启后清空。点击刷新读取最新记录。",
   "Scheduling rests between work units; one blocking step cannot be interrupted. HTTP durations include transfer and waiting time, starting when Home receives the request.": "调度会在工作单元之间让出执行时间，单个阻塞步骤无法中断。HTTP 耗时从 Home 收到请求开始，包含传输与等待时间。",

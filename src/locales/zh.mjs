@@ -1,6 +1,9 @@
 // Simplified Chinese message catalog. Keys are shared with the other locale; {name} marks a parameter.
 // Parity between locales is enforced by tests/i18n.test.mjs.
 export default Object.freeze({
+"runMonitor.linkLostAt": "连接中断，执行状态未确认（最后收到数据 {time}）；不会自动重派",
+"runMonitor.linkLost": "连接中断，执行状态未确认；不会自动重派",
+
   "worker.preparationPending": "上一次启动的文件请求仍未返回：{stage} {path}（运行 {runId}）。",
   "worker.preparationTimeout": "启动准备超过 {ms} 毫秒。最后的请求：{request}。",
   "worker.preparationSlow": "正在等待启动准备：{request}",
@@ -1995,7 +1998,7 @@ wb 表示这个完整前缀；每次调用都使用本轮前缀，不复用历�
   'home.runReconciling': '主控正在重启后对账这次执行，本次请求未执行。请稍后用同一请求编号重试',
   'home.runStopping': '这次执行正在停止，本次请求未执行。本轮不要再重试',
   'agentBridge.homeDisconnected': '本设备与主控的连接已断开，请求没有发出。不要自己循环重试或设后台重试；说明卡在哪一步后直接结束本轮。连接恢复后群里会提醒用户，用户让你继续时，用同一请求编号再发一次。',
-  'connection.lost': '设备 {device} 与主控的连接中断，{roles} 的请求暂时发不出去，恢复后会在这里提醒你。',
+  'connection.lost': '设备 {device} 与主控的连接中断，{roles} 的执行状态暂未确认，恢复后会在这里提醒你。',
   'connection.restored': '设备 {device} 已恢复连接。',
   'connection.restoredStopped': '设备 {device} 已恢复连接。{roles} 因为断线停下了，可以让它继续。',
   'connection.separator': '、',

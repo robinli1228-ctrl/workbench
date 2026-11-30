@@ -7,8 +7,9 @@ const fail=(message,status=400)=>{throw Object.assign(new Error(message),{status
 /** Home owns settings, probes and its own SSH route. Backup endpoints are loopback SOCKS listeners, never global selectors. */
 export class DeviceTransportHome {
   constructor({db,admin,credentials,change,probe=probeTransport,portOpen=localTransportPort}) {
-    Object.assign(this,{db,admin,credentials,change,probe,portOpen});this.controllers=new Map();this.routes=new Map();this.tests=new Map();this.fallbacks=new Map();
+    Object.assign(this,{db,admin,credentials,change,probe,portOpen});this.controllers=new Map();this.routes=new Map();this.tests=new Map();this.fallbacks=new Map();this.cooldowns=new Map();
   }
+  cooling(id,route){return (this.cooldowns.get(`${id}:${route}`)||0)>Date.now();}
   settings(id){return this.db.get('deviceTransportSettings',id)||{id,revision:0,enabled:false,candidates:[]};}
   device(id){const device=this.db.get('devices',id);if(!device)fail(tr('deviceAdmin.deviceNotFound'),404);return device;}
   controller(id) {
@@ -17,7 +18,7 @@ export class DeviceTransportHome {
     const config={devices:[{deviceId:id,nodeId:device.nodeId,defaultNode:'DIRECT',candidates:[{name:'DIRECT',probePort:null},...settings.candidates.map(c=>({name:c.name,probePort:c.port}))]}]};
     validateTransportConfig(config);
     const controller=new DeviceTransport({config,enabled:settings.enabled,
-      probe:async(_,candidate)=>{const key=await this.credentials.get(id);return this.probe(this.device(id),key?.keyPath,candidate.probePort);},
+      probe:async(_,candidate)=>{if(this.cooling(id,candidate.name))throw Error('transport_cooldown');const key=await this.credentials.get(id);return this.probe(this.device(id),key?.keyPath,candidate.probePort);},
       select:async(_,name)=>{this.routes.set(id,name);},
       reconnect:async(_,hooks)=>{
         // Automatic deferral must not publish a failed human reconnect; the formal reconnect still repeats both idle checks.
@@ -45,7 +46,7 @@ export class DeviceTransportHome {
   async options(id) {
     if(!this.db.get('devices',id))return {args:[],route:'DIRECT'};
     const route=this.routes.get(id)||'DIRECT',candidate=this.settings(id).candidates.find(c=>c.name===route);
-    if(route==='DIRECT'||!candidate||!await this.portOpen(candidate.port))return {args:[],route:'DIRECT'};
+    if(route==='DIRECT'||this.cooling(id,route)||!candidate||!await this.portOpen(candidate.port))return {args:[],route:'DIRECT'};
     return {args:this.controller(id).sshOptions(id,route),route};
   }
   /** Record creation of an actual tunnel, including direct fallback after the local proxy has stopped. */
@@ -59,7 +60,7 @@ export class DeviceTransportHome {
   /** Only a spontaneously lost owned backup tunnel requests direct rebuilding; existing work is never stopped here. */
   failed(id,route) {
     if(this.routes.get(id)!==route)return;
-    this.routes.set(id,'DIRECT');this.fallbacks.set(id,{route,at:new Date().toISOString()});this.change();
+    const until=Date.now()+600000;this.cooldowns.set(`${id}:${route}`,until);this.routes.set(id,'DIRECT');this.fallbacks.set(id,{route,at:new Date().toISOString(),until});console.info(JSON.stringify({event:'transport_cooldown',id,route,until}));this.change();
   }
   stalled(nodeId,reason){const device=this.db.list('devices').find(d=>d.nodeId===nodeId);if(!device||this.admin.running?.has(device.id)||this.tests.get(device.id)?.status==='running')return;return this.controller(device.id).stalled(nodeId,reason);}
   retry(nodeId){const device=this.db.list('devices').find(d=>d.nodeId===nodeId);if(device&&!this.admin.running?.has(device.id)&&this.tests.get(device.id)?.status!=='running')return this.controller(device.id).retryPending(nodeId);}

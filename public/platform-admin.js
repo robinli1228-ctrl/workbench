@@ -104,6 +104,7 @@ export function platformAdminUI({api,getData,refreshState,create}) {
   /** The edit form is hosted by the device dialog; list refreshes do not overwrite what is being typed. */
   function deviceDetails({worker,device:registered}) {
     const detail=create('div','device-detail');
+    if(worker?.link||registered?.tunnel){detail.append(create('h4','',t('Connection diagnostics')));const diagnostics={...(worker?.link||{}),...(registered?.tunnel||{}),cooldown:registered?.cooldown||null};for(const [key,value] of Object.entries(diagnostics))detail.append(create('p','hint',`${key}: ${typeof value==='object'?JSON.stringify(value):value??'—'}`));}
     if(registered){const routes=create('button','secondary compact','Transport routes');routes.type='button';routes.addEventListener('click',()=>void transport.open(registered.id,worker?.name||registered.name));detail.append(routes);}
     const feedback=create('p','form-feedback');feedback.hidden=true;feedback.setAttribute('role','status');
     if(worker){
@@ -157,7 +158,7 @@ export function platformAdminUI({api,getData,refreshState,create}) {
     return detail;
   }
   function refresh(){
-    const data=getData(),next=JSON.stringify([data.devices,data.hostingAccounts,data.settings?.hostingAccountId,(data.workers||[]).map(w=>[w.id,w.name,w.online,w.workspaceRoot,w.capacity,w.desiredCapacity]),getLanguage()]);
+    const data=getData(),next=JSON.stringify([data.devices,data.hostingAccounts,data.settings?.hostingAccountId,(data.workers||[]).map(w=>[w.id,w.name,w.online,w.workspaceRoot,w.capacity,w.desiredCapacity,w.link?.lastCloseReason]),getLanguage()]);
     if(next!==signature){signature=next;
       const accounts=$('#hosting-account-list');accounts.replaceChildren();
       for(const [provider,label] of [['gitee','Gitee'],['github','GitHub']]){

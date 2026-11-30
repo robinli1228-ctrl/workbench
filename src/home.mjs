@@ -1,3 +1,4 @@
+import {registrationDecision,closeType,HomeLinkRecovery} from './link-liveness.mjs';
 import {compactRunInputs} from './run-input-archive.mjs';
 import {ProjectSyncSetup} from './project-sync-setup.mjs';
 import {SlowOperations,cooperativeSlice,coalescedScheduler,httpOperation} from './home-performance.mjs';
@@ -315,6 +316,7 @@ const devicesAdmin = new DeviceAdmin({ db, credentials, base, data, workerToken,
 // Settings opt in only Home-owned reverse SSH routes; an unconfigured device keeps its original direct connection.
 deviceTransport=new DeviceTransportHome({db,admin:devicesAdmin,credentials,change:()=>change()});
 devicesAdmin.transport={options:id=>deviceTransport.options(id),started:(id,route)=>deviceTransport.started(id,route),failed:(id,route)=>deviceTransport.failed(id,route)};
+const linkRecovery=new HomeLinkRecovery({admin:devicesAdmin,deviceFor:nodeId=>db.list('devices').find(d=>d.nodeId===nodeId)?.id,connection:nodeId=>sockets.get(nodeId)});
 void devicesAdmin.startTunnels();
 process.once('exit', () => devicesAdmin.stopTunnels());
 setup.projectsAdmin = projectsAdmin;
@@ -537,7 +539,7 @@ function snapshot(scope=null) {
     sourceSyncSummaries:db.list('projects').map(p=>{const conflicts=db.listProject('sourceSyncConflicts',p.id);return {id:p.id,projectId:p.id,enabled:sourceSync.sync.config(p.id).enabled,conflicts:conflicts.filter(c=>!['resolved','cancelled'].includes(c.status)).length,indicator:syncIndicator(db,p.id,{online,conflicts})};}),
     terminalSessions: db.list('terminalSessions').filter(s=>!['released','cancelled'].includes(s.status)).map(s=>terminalLaunchView({...s,roleId:s.roleId||(s.runId?db.get('runs',s.runId)?.roleId:null)})),
     attachmentTransfers:db.list('attachmentTransfers').slice(-200).map(({fingerprint,...t})=>t),
-    hostingAccounts: db.list('hostingAccounts'), devices: db.list('devices').map(d => ({ ...d, status: online(d.nodeId) ? 'online' : d.status })), repositoryOperations: db.list('repositoryOperations'),
+    hostingAccounts: db.list('hostingAccounts'), devices: db.list('devices').map(d => ({ ...d, tunnel:devicesAdmin.tunnelView(d.id),cooldown:deviceTransport?.fallbacks.get(d.id)||null,status: online(d.nodeId) ? 'online' : d.status })), repositoryOperations: db.list('repositoryOperations'),
     repositories: db.list('repositories'), repositoryWorkspaces: db.list('repositoryWorkspaces'), setupProposals: db.list('setupProposals'), projectGitVersions:db.list('projectGitVersions'),
     approvals: db.list('approvals'), settings: normalizePlatformSettings(db.get('settings', 'main')),
     promptDefaults: { platformPrompt: defaultPlatformPrompt(), supervisorPrompt: defaultSupervisorPrompt() },
@@ -1971,22 +1973,25 @@ wss.on('connection', ws => {
   ws.on('error',error=>console.error('Worker WebSocket rejected',JSON.stringify({nodeId:nodeId||null,code:error.code||'socket_error'})));
   const registerTimer = setTimeout(() => { if (!nodeId) ws.close(); }, 10000);
   // Any frame proves the connection; a Worker whose pong queues behind a large reply on a slow tunnel is not dead.
-  ws.alive = true; ws.missed = 0; ws.on('pong', () => { ws.alive = true; });
+  ws.connectedAt=Date.now();ws.lastInboundAt=ws.connectedAt;ws.alive = true; ws.missed = 0;
+  const inbound=()=>{ws.alive=true;ws.lastInboundAt=Date.now();};ws.on('pong',inbound);ws.on('ping',inbound);
   ws.on('message', data => {
-    ws.alive = true;
+    inbound();
     try {
       const m = JSON.parse(data);
       if (m.type === 'register') {
         if (nodeId || typeof m.node?.id !== 'string') throw new Error(tr('home.invalidNodeRegistration'));
         nodeId = m.node.id;
         if (db.get('removedDevices',nodeId)) { ws.close(1008, 'Device registration was deleted'); nodeId = null; return; }
-        if (sockets.get(nodeId)?.readyState===1) { ws.close(1008, tr('home.workerAlreadyConnected')); nodeId = null; return; }
-        sockets.set(nodeId, ws); clearTimeout(registerTimer);connectionNotices.connected(nodeId);
+        const old=sockets.get(nodeId),decision=registrationDecision(old);
+        if(decision){if(decision===1013&&old.readyState!==2){old.closeReason='replaced';old.terminate();}ws.close(decision,tr('home.workerAlreadyConnected'));nodeId=null;return;}
+        sockets.set(nodeId, ws);ws.nodeId=nodeId;clearTimeout(registerTimer);connectionNotices.connected(nodeId);linkRecovery.connected(nodeId,ws);
         const config=db.get('workerConfigs',nodeId),limits=registrationCapacity(m.node,config);
         // A restarted Worker reports a fresh probe; the saved quota of the same account survives it.
         db.put('workers', { ...m.node, ...config,...limits,id:nodeId,runtimes:mergeReportedRuntimes(db.get('workers',nodeId)?.runtimes,m.node.runtimes), lastSeen: new Date().toISOString() });
         // Turns the Worker kept running through the disconnect continue; the ones it no longer has ended while it was away.
         nativeTurns.reconnected(nodeId, Array.isArray(m.nativeTurns) ? m.nativeTurns.filter(id => typeof id === 'string').slice(0, 200) : []);
+        inspectRunProgress(db,online);
         send(ws, { type: 'registered', retention:retentionPolicy(), folderGrantIds:db.list('folderGrants').filter(g=>g.nodeId===m.node.id&&folderAccessFor(db,g.nodeId,g.scope)).map(g=>g.grant.id), language: getLanguage(),cliRecovery:1,readTools:0,...(m.node.capabilities?.cliCapacity===1?{capacity:limits.desiredCapacity}:{}) }); change(); return;
       }
       if (!nodeId || sockets.get(nodeId) !== ws) throw new Error(tr('home.nodeNotRegisteredYet'));
@@ -1995,7 +2000,7 @@ wss.on('connection', ws => {
       }
       if (m.type === 'ready') { ws.workerReady = true; void reconcileTerminals(nodeId); dispatch(nodeId); scheduleChat(); collectUsage(nodeId); nativeTurns.switches.resume(nodeId); }
       if (m.type === 'queue_reservation') { if(queuePump.onReservation(nodeId,m)){change();dispatch(nodeId);} return; }
-      if (m.type === 'heartbeat') {ws.lastHeartbeatAt=Date.now();db.put('workers', { ...db.get('workers', nodeId), lastSeen: new Date().toISOString() });void deviceTransport?.retry(nodeId);}
+      if (m.type === 'heartbeat') {ws.lastHeartbeatAt=Date.now();const prior=db.get('workers',nodeId);db.put('workers', { ...prior,...(m.link?{link:m.link}:{}), lastSeen: new Date().toISOString() });if(m.link&&m.link.lastCloseReason!==prior?.link?.lastCloseReason)change();void deviceTransport?.retry(nodeId);}
       if(m.type==='launch_deferred') {
         const c=db.get('commands',m.id);
         if(c?.nodeId===nodeId&&c.type==='launch'&&c.runId===m.runId&&!c.acked)db.put('commands',{...c,capacityDeferred:true});
@@ -2063,19 +2068,21 @@ wss.on('connection', ws => {
       } }
     } catch (e) { send(ws, { type: 'error', error: e.message }); }
   });
-  ws.on('close', () => {
+  ws.on('close', code => {
     clearTimeout(registerTimer);
     if (nodeId && sockets.get(nodeId) === ws) {
       sockets.delete(nodeId);
+      db.put('workers',{...db.get('workers',nodeId),lastDisconnectType:closeType(code,ws.closeReason),lastInboundAt:ws.lastInboundAt});linkRecovery.disconnected(nodeId,ws,code);
       nativeTurns.disconnected(nodeId);
       for (const [id, q] of queries) if (q.nodeId === nodeId) { queries.delete(id); q.reject(new Error(tr('home.executionNodeDisconnectedTryAgain'))); }
       for (const r of db.activeRuns().filter(r => r.nodeId === nodeId && !terminal.has(r.status))) db.put('runs', { ...r, status: r.status === 'stopping' ? 'stopping' : 'reconciling', updatedAt: new Date().toISOString() });
       connectionNotices.disconnected(nodeId);
-      change();
+      inspectRunProgress(db,online);change();
     }
   });
 });
 const heartbeat = setInterval(() => {
+  linkRecovery.beat();
   let quotaChanged=false;
   for(const worker of db.list('workers')) {
     const runtimes=(worker.runtimes||[]).map(r=>expireRuntimeQuota(r));
@@ -2083,7 +2090,7 @@ const heartbeat = setInterval(() => {
   }
   if(quotaChanged)change();
   // Three silent intervals (45 s) end a connection, not one: on a 170 ms, lossy tunnel one pong is easily late.
-  for (const ws of wss.clients) { if (!ws.alive && ++ws.missed >= 3) { ws.terminate(); continue; } if (ws.alive) ws.missed = 0; ws.alive = false; ws.ping(); }
+  for (const ws of wss.clients) { if (!ws.alive && ++ws.missed >= 3) { ws.closeReason='silent';console.warn(JSON.stringify({event:'worker_socket_closed',nodeId:ws.nodeId,reason:'silent'}));if(ws.nodeId)void linkRecovery.repair(ws.nodeId,ws,'silent');ws.terminate();continue; } if (ws.alive) ws.missed = 0; ws.alive = false; ws.ping(); }
   for (const r of viewers) r.write(': keepalive\n\n');
 }, 15000);
 const chatScheduler = setInterval(scheduleChat, 1000);
@@ -2107,4 +2114,4 @@ const sourceSyncTimer=setInterval(()=>{void sourceSync.tick().catch(e=>console.e
 const progressMonitor=setInterval(()=>{const flagged=inspectRunProgress(db,online),checked=dispatchStallChecks(db,rooms);if(flagged||checked)change();},60000);progressMonitor.unref();
 const usageCollector = setInterval(() => { for(const nodeId of sockets.keys())collectUsage(nodeId); }, 6*60*60*1000);
 server.listen(port, host, () => console.log(tr('home.agentWorkbenchHttpData', { host, port, data })));
-for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => { chatScheduling.close(); clearInterval(heartbeat); clearInterval(chatScheduler); clearInterval(terminalMonitor); clearInterval(usageCollector); usageRetry.stop(); for (const ws of wss.clients) ws.terminate(); for (const r of viewers) r.end(); server.close(() => { db.close(); process.exit(0); }); });
+for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => { chatScheduling.close();linkRecovery.close();clearInterval(heartbeat); clearInterval(chatScheduler); clearInterval(terminalMonitor); clearInterval(usageCollector); usageRetry.stop(); for (const ws of wss.clients) ws.terminate(); for (const r of viewers) r.end(); server.close(() => { db.close(); process.exit(0); }); });

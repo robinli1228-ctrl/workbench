@@ -34,6 +34,7 @@ export class DeviceAdmin {
     this.reconnectContext = reconnect;
     this.reconnections = new Map();
     this.transport = transport;
+    this.tunnelLocks=new Map();this.repairs=new Map();this.repairTimers=new Map();this.repairState=new Map();this.tunnelStats=new Map();this.fastExits=new Map();
   }
 
   /** A loopback Home address means the Worker relies on reverse SSH forwarding; other directly reachable addresses are not taken over. */
@@ -51,7 +52,7 @@ export class DeviceAdmin {
         '-o', 'ControlMaster=no', '-o', 'ControlPath=none',
         '-NT', '-p', String(device.port), '-i', credential.keyPath,
         '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=accept-new',
-        '-o', 'ExitOnForwardFailure=yes', '-o', 'ServerAliveInterval=30',
+        '-o', 'ExitOnForwardFailure=yes', '-o', 'ServerAliveInterval=10',
         '-o', 'ServerAliveCountMax=3', '-o', 'ConnectTimeout=10',
         '-R', `${url.hostname}:${remotePort}:127.0.0.1:${this.homePort}`,
         `${device.user}@${device.host}`,
@@ -59,7 +60,12 @@ export class DeviceAdmin {
     };
   }
 
-  async ensureTunnel(id) {
+  #locked(id,operation){
+    const previous=this.tunnelLocks.get(id)||Promise.resolve(),next=previous.catch(()=>{}).then(operation);
+    this.tunnelLocks.set(id,next);void next.finally(()=>{if(this.tunnelLocks.get(id)===next)this.tunnelLocks.delete(id);}).catch(()=>{});return next;
+  }
+  ensureTunnel(id){return this.#locked(id,()=>this.#spawnTunnelLocked(id));}
+  async #spawnTunnelLocked(id) {
     if (this.stoppingTunnels || this.tunnels.has(id)) return false;
     const device = this.db.get('devices', id);
     if (!device) return false;
@@ -69,20 +75,24 @@ export class DeviceAdmin {
     const timer = this.tunnelTimers.get(id);
     if (timer) { clearTimeout(timer); this.tunnelTimers.delete(id); }
     const child = this.spawnProcess(spec.command, spec.args, { env: process.env, stdio: 'ignore' });
+    child.route=route?.route||'DIRECT';child.startedAt=Date.now();child.intentional=false;
     this.tunnels.set(id, child);
+    console.info(JSON.stringify({event:'tunnel_started',id,route:child.route,pid:child.pid}));this.change();
     this.transport?.started(id,route?.route || 'DIRECT');
-    const restart = () => {
+    let exited=false;
+    const restart = (code,signal) => {
+      if(exited)return;exited=true;
+      const stats=this.tunnelStats.get(id)||{};this.tunnelStats.set(id,{...stats,exitCount:(stats.exitCount||0)+1,lastExit:{code:typeof code==='number'?code:null,signal:signal||null,at:Date.now()}});
+      console.info(JSON.stringify({event:'tunnel_exit',id,route:child.route,intentional:child.intentional}));this.change();
+      if(!child.intentional&&child.route!=='DIRECT')this.transport?.failed?.(id,child.route);
       if (this.tunnels.get(id) !== child) return;
       this.tunnels.delete(id);
-      // A backup's own exit rebuilds through direct SSH, even if its local SOCKS listener still accepts connections.
-      if ((route?.route || 'DIRECT') !== 'DIRECT') this.transport?.failed?.(id, route.route);
-      if (this.stoppingTunnels) return;
-      const next = setTimeout(() => {
-        this.tunnelTimers.delete(id);
-        void this.ensureTunnel(id);
-      }, this.tunnelRestartMs);
-      next.unref?.();
-      this.tunnelTimers.set(id, next);
+      if (this.stoppingTunnels||child.intentional) return;
+      const age=Date.now()-child.startedAt,previous=this.fastExits.get(id)||0;
+      const count=age<20000?previous+1:age>60000?0:previous;this.fastExits.set(id,count);
+      const delay=this.tunnelRestartMs*Math.min(6,2**Math.max(0,count-1));
+      const next=setTimeout(()=>{this.tunnelTimers.delete(id);void this.ensureTunnel(id).catch(error=>console.error('Tunnel restart:',error.message));},delay);
+      next.unref?.();this.tunnelTimers.set(id,next);
     };
     child.once('error', restart);
     child.once('close', restart);
@@ -95,7 +105,8 @@ export class DeviceAdmin {
   }
 
   /** Forget only a disconnected, settled device. A tombstone prevents its old Worker from silently registering again. */
-  async remove({deviceId, nodeId}) {
+  remove(input){const id=input.deviceId||this.db.list('devices').find(d=>d.nodeId===input.nodeId)?.id||input.nodeId;return this.#locked(id,()=>this.#removeLocked(input));}
+  async #removeLocked({deviceId, nodeId}) {
     const device=deviceId?this.db.get('devices',deviceId):this.db.list('devices').find(d=>d.nodeId===nodeId);
     const prior=this.db.list('removedDevices').find(d=>deviceId?d.device?.id===deviceId:d.id===nodeId);
     nodeId=device?.nodeId||nodeId||prior?.id;
@@ -116,15 +127,15 @@ export class DeviceAdmin {
       ||Object.values(worker?.cliUsage||{}).some(v=>typeof v==='number'&&v>0);
     if(busy)throw new Error(tr('deviceAdmin.unfinishedWorkBeforeDelete'));
     if(device&&this.desktopTunnels.has(device.id))throw new Error(tr('deviceAdmin.desktopBeforeDelete'));
+    if(device){
+      const timer=this.tunnelTimers.get(device.id);if(timer)clearTimeout(timer);this.tunnelTimers.delete(device.id);
+      const tunnel=this.tunnels.get(device.id);this.tunnels.delete(device.id);if(tunnel){tunnel.intentional=true;try{await this.#stopTunnelChildLocked(tunnel);}catch(error){tunnel.intentional=false;this.tunnels.set(device.id,tunnel);throw error;}}
+    }
     this.db.transaction(()=>{
       this.db.put('removedDevices',{id:nodeId,deletedAt:new Date().toISOString(),device:device||null,worker:worker||null,config:this.db.get('workerConfigs',nodeId)||null});
       if(device)this.db.remove('devices',device.id);
       this.db.remove('workers',nodeId);this.db.remove('workerConfigs',nodeId);
     });
-    if(device){
-      const timer=this.tunnelTimers.get(device.id);if(timer)clearTimeout(timer);this.tunnelTimers.delete(device.id);
-      const tunnel=this.tunnels.get(device.id);this.tunnels.delete(device.id);try{tunnel?.kill('SIGTERM');}catch{}
-    }
     this.change();
     if(device)await this.credentials.remove(device.id);
     return {deleted:true,nodeId};
@@ -141,14 +152,45 @@ export class DeviceAdmin {
     return {deleted:true,nodeId,runtime:runtimeType};
   }
 
-  restartTunnel(id) {
-    const child = this.tunnels.get(id);
-    this.tunnels.delete(id);
-    try { child?.kill('SIGTERM'); } catch {}
-    const timer = this.tunnelTimers.get(id);
-    if (timer) clearTimeout(timer);
-    this.tunnelTimers.delete(id);
-    if (!this.stoppingTunnels) void this.ensureTunnel(id);
+  async #stopTunnelChildLocked(child){
+    if(!child||child.exitCode!=null||child.signalCode!=null)return;
+    const wait=(signal,ms)=>new Promise(resolve=>{let timer;const done=()=>{clearTimeout(timer);child.removeListener('close',done);resolve(true);};child.once('close',done);timer=setTimeout(()=>{child.removeListener('close',done);resolve(false);},ms);try{child.kill(signal);}catch{clearTimeout(timer);child.removeListener('close',done);resolve(false);}});
+    if(await wait('SIGTERM',this.stopTermMs??5000))return;
+    if(await wait('SIGKILL',this.stopKillMs??2000))return;
+    throw new Error(tr('deviceAdmin.reconnectExitTimeout'));
+  }
+  restartTunnel(id){return this.#locked(id,async()=>{
+    const child=this.tunnels.get(id);this.tunnels.delete(id);
+    if(child){child.intentional=true;try{await this.#stopTunnelChildLocked(child);}catch(error){child.intentional=false;this.tunnels.set(id,child);throw error;}}
+    clearTimeout(this.tunnelTimers.get(id));this.tunnelTimers.delete(id);
+    if(!this.stoppingTunnels)return this.#spawnTunnelLocked(id);
+  });}
+  #retryUnavailable(id){
+    if(this.stoppingTunnels||!this.db.get('devices',id)||this.tunnelTimers.has(id))return;
+    const timer=setTimeout(()=>{this.tunnelTimers.delete(id);void this.ensureTunnel(id).then(()=>{if(!this.tunnels.has(id))this.#retryUnavailable(id);},()=>this.#retryUnavailable(id));},300000);
+    timer.unref?.();this.tunnelTimers.set(id,timer);
+  }
+  resetRepairs(id){const state=this.repairState.get(id);if(state){this.repairState.set(id,{...state,count:0,nextAllowedAt:0});this.change();}}
+  tunnelView(id){const child=this.tunnels.get(id);return {route:child?.route||null,pid:child?.pid||null,startedAt:child?.startedAt||null,...this.tunnelStats.get(id),...this.repairState.get(id)};}
+  repairTunnel(id,{reason,child=this.tunnels.get(id),needed=()=>true}={}){
+    if(this.repairs.has(id))return this.repairs.get(id);
+    if(!child||this.running.has(id)||this.stoppingTunnels)return Promise.resolve(false);
+    const state=this.repairState.get(id)||{count:0,nextAllowedAt:0};
+    if(Date.now()<state.nextAllowedAt){
+      if(!this.repairTimers.has(id)){const timer=setTimeout(()=>{this.repairTimers.delete(id);if(this.tunnels.get(id)===child&&needed())void this.repairTunnel(id,{reason,child,needed}).catch(error=>console.error('Tunnel repair:',error.message));},state.nextAllowedAt-Date.now());timer.unref?.();this.repairTimers.set(id,timer);}return Promise.resolve(false);
+    }
+    const repair=this.#locked(id,async()=>{
+      if(this.tunnels.get(id)!==child||this.running.has(id)||this.stoppingTunnels||!needed())return false;
+      const count=state.count+1,delay=[30000,60000,120000,300000][Math.min(count-1,3)]*(0.8+Math.random()*0.4);
+      this.repairState.set(id,{count,nextAllowedAt:Date.now()+delay,lastReason:reason,lastRepairAt:Date.now()});
+      const stats=this.tunnelStats.get(id)||{};this.tunnelStats.set(id,{...stats,repairCount:(stats.repairCount||0)+1});
+      console.info(JSON.stringify({event:'tunnel_repair',id,reason,route:child.route}));this.change();
+      if(child.route!=='DIRECT')this.transport?.failed?.(id,child.route);
+      this.tunnels.delete(id);child.intentional=true;
+      try{await this.#stopTunnelChildLocked(child);}catch(error){child.intentional=false;this.tunnels.set(id,child);throw error;}
+      try{const started=await this.#spawnTunnelLocked(id);if(!started)this.#retryUnavailable(id);return started;}catch(error){this.#retryUnavailable(id);throw error;}
+    });
+    this.repairs.set(id,repair);void repair.finally(()=>this.repairs.delete(id)).catch(()=>{});return repair;
   }
 
   reconnectStatus(id) {
@@ -174,22 +216,16 @@ export class DeviceAdmin {
       const result=await this.ssh(d,`console.log(JSON.stringify(await (${remoteReconnectProbe.toString()})(${JSON.stringify(d.nodeId)})));`,15000);
       if(result?.idle!==true||result.nodeId!==d.nodeId)throw new Error(tr('deviceAdmin.reconnectUnverified'));
       unchanged();context.assertIdle(d.nodeId);
-      // A route may change only after both idle proofs, while admission is fenced. Busy devices keep their live route.
-      if(before){prepared=true;await before();unchanged();context.assertIdle(d.nodeId);}
-      const previous=context.connection(d.nodeId),started=Date.now(),child=this.tunnels.get(id);
-      update('reconnecting');
-      const scheduled=this.tunnelTimers.get(id);if(scheduled)clearTimeout(scheduled);this.tunnelTimers.delete(id);
-      if(child&&child.exitCode===null&&child.signalCode===null) {
-        // Remove ownership before signalling so the normal reconnect timer cannot race this explicit operation.
+      let previous,started;
+      await this.#locked(id,async()=>{
+        unchanged();context.assertIdle(d.nodeId);
+        if(before){prepared=true;await before();unchanged();context.assertIdle(d.nodeId);}
+        previous=context.connection(d.nodeId);started=Date.now();const child=this.tunnels.get(id);
+        update('reconnecting');clearTimeout(this.tunnelTimers.get(id));this.tunnelTimers.delete(id);
         this.tunnels.delete(id);
-        try { await new Promise((resolve,reject)=>{
-          const done=()=>{clearTimeout(timer);resolve();};
-          const timer=setTimeout(()=>{child.removeListener('close',done);reject(new Error(tr('deviceAdmin.reconnectExitTimeout')));},5000);
-          child.once('close',done);
-          if(!child.kill('SIGTERM')){clearTimeout(timer);child.removeListener('close',done);reject(new Error(tr('deviceAdmin.reconnectExitTimeout')));}
-        }); } catch(error) {if(child.exitCode===null&&child.signalCode===null)this.tunnels.set(id,child);throw error;}
-      } else this.tunnels.delete(id);
-      unchanged();await this.ensureTunnel(id);update('waiting');
+        if(child){child.intentional=true;try{await this.#stopTunnelChildLocked(child);}catch(error){child.intentional=false;this.tunnels.set(id,child);throw error;}}
+        unchanged();await this.#spawnTunnelLocked(id);update('waiting');
+      });
       const deadline=Date.now()+(context.timeoutMs??45000);
       while(Date.now()<deadline) {
         unchanged();const next=context.connection(d.nodeId);
@@ -200,10 +236,12 @@ export class DeviceAdmin {
     } catch(error) {
       if(prepared&&rollback){
         try {
-          await rollback();
-          const replacement=this.tunnels.get(id);
-          if(replacement&&replacement!==originalTunnel){this.tunnels.delete(id);try{replacement.kill('SIGTERM');}catch{}}
-          if(!this.stoppingTunnels&&!this.tunnels.has(id))await this.ensureTunnel(id);
+          await this.#locked(id,async()=>{
+            await rollback();
+            const replacement=this.tunnels.get(id);
+            if(replacement&&replacement!==originalTunnel){this.tunnels.delete(id);replacement.intentional=true;try{await this.#stopTunnelChildLocked(replacement);}catch(error){replacement.intentional=false;this.tunnels.set(id,replacement);throw error;}}
+            if(!this.stoppingTunnels&&!this.tunnels.has(id))await this.#spawnTunnelLocked(id);
+          });
         } catch {update('failed','transport_rollback_failed');throw new Error('transport_rollback_failed');}
       }
       update('failed',error.message);throw error;
@@ -213,11 +251,12 @@ export class DeviceAdmin {
 
   stopTunnels() {
     this.stoppingTunnels = true;
+    for(const timer of this.repairTimers.values())clearTimeout(timer);this.repairTimers.clear();
     for (const timer of this.tunnelTimers.values()) clearTimeout(timer);
     this.tunnelTimers.clear();
     const children = [...this.tunnels.values()];
     this.tunnels.clear();
-    for (const child of children) { try { child.kill('SIGTERM'); } catch {} }
+    for (const child of children) { child.intentional=true;try { child.kill('SIGTERM'); } catch {} }
     for (const child of this.desktopTunnels.values()) { if (!child.external) try { child.kill('SIGTERM'); } catch {} }
     this.desktopTunnels.clear();
   }
@@ -318,7 +357,7 @@ socket.setTimeout(3000);socket.once('connect',()=>finish(true));socket.once('err
       homeUrl: url.href, nodeId: old?.nodeId || `device-${id}`, status: old?.status || 'saved',
       desktopUser: desktop?.desktopUser || '', desktopPort: desktop?.desktopPort || null, desktopLocalPort: desktop?.desktopLocalPort || null };
     this.db.put('devices', value);
-    if (!old || ['host','port','user','homeUrl'].some(key => old[key] !== value[key]) || input.password || input.keyPath) this.restartTunnel(id);
+    if (!old || ['host','port','user','homeUrl'].some(key => old[key] !== value[key]) || input.password || input.keyPath) await this.restartTunnel(id);
     if (old && ['desktopUser','desktopPort','desktopLocalPort','host','port','user'].some(key => old[key] !== value[key])) {
       const tunnel = this.desktopTunnels.get(id); this.desktopTunnels.delete(id);
       if (!tunnel?.external) try { tunnel?.kill('SIGTERM'); } catch {}
