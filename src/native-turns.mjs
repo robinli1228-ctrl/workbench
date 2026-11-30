@@ -149,14 +149,14 @@ export function nativeReplyRanges(turn) {
 }
 
 export function nativeTurnView(turn){
- const {prompt,text,status,error,id,runtime,sessionId,nodeId,createdAt,endedAt,clientTurnId,events,phase,toolName,attachments,resident,control,contextUsage,steer,queueRank,withdrawn,question,disconnectedAt,tasks,waitingReason,supplementOf,mergedInto}=turn;
+ const {prompt,text,status,error,id,runtime,sessionId,nodeId,createdAt,endedAt,clientTurnId,events,phase,toolName,attachments,resident,control,contextUsage,steer,queueRank,withdrawn,question,disconnectedAt,tasks,waitingReason,deferReason,supplementOf,mergedInto}=turn;
  return {id,clientTurnId,nodeId,runtime,sessionId,prompt,text:text||'',replyRanges:nativeReplyRanges(turn),status,phase:phase||null,toolName:toolName||null,error:error||null,createdAt,endedAt:endedAt||null,events:events||[],
-  attachments:(attachments||[]).map(({id,name,mime,size})=>({id,name,mime,size})),resident:Boolean(resident),control:control||null,contextUsage:contextUsage||null,steer:Boolean(steer),...(Number.isFinite(queueRank)?{queueRank}:{}),...(withdrawn?{withdrawn:true}:{}),...(question?{question}:{}),...(disconnectedAt?{disconnectedAt}:{}),...(tasks?.length?{tasks}:{}),...(waitingReason?{waitingReason}:{}),...(supplementOf?{supplementing:true}:{}),...(supplementOf&&turn.withdrawing?{withdrawing:true}:{}),...(mergedInto?{mergedInto}:{})};
+  attachments:(attachments||[]).map(({id,name,mime,size})=>({id,name,mime,size})),resident:Boolean(resident),control:control||null,contextUsage:contextUsage||null,steer:Boolean(steer),...(Number.isFinite(queueRank)?{queueRank}:{}),...(withdrawn?{withdrawn:true}:{}),...(question?{question}:{}),...(disconnectedAt?{disconnectedAt}:{}),...(tasks?.length?{tasks}:{}),...(waitingReason?{waitingReason}:{}),...(deferReason?{deferReason}:{}),...(supplementOf?{supplementing:true}:{}),...(supplementOf&&turn.withdrawing?{withdrawing:true}:{}),...(mergedInto?{mergedInto}:{})};
 }
 
 /** Home side: validation, idempotent creation, occupancy checks, attachment binding and event intake. */
 export class NativeTurnsHome{
- constructor({db,send,online,change,assertIdle,attachments=null,leases=null,gitCredential=null}){Object.assign(this,{db,send,online,change,assertIdle,attachments,leases,gitCredential});db.db.exec("CREATE INDEX IF NOT EXISTS native_turn_session ON records(json_extract(data,'$.nodeId'),json_extract(data,'$.runtime'),json_extract(data,'$.sessionId')) WHERE kind='nativeTurns'; CREATE INDEX IF NOT EXISTS native_turn_client ON records(json_extract(data,'$.clientTurnId')) WHERE kind='nativeTurns';");
+ constructor({db,send,online,change,assertIdle,attachments=null,leases=null,gitCredential=null,fsFenced=()=>false}){Object.assign(this,{db,send,online,change,assertIdle,attachments,leases,gitCredential,fsFenced});db.db.exec("CREATE INDEX IF NOT EXISTS native_turn_session ON records(json_extract(data,'$.nodeId'),json_extract(data,'$.runtime'),json_extract(data,'$.sessionId')) WHERE kind='nativeTurns'; CREATE INDEX IF NOT EXISTS native_turn_client ON records(json_extract(data,'$.clientTurnId')) WHERE kind='nativeTurns';");
   // Sidebar reads must not parse finished turns' event bodies on every workspace refresh.
   db.db.exec("CREATE INDEX IF NOT EXISTS native_turn_active ON records(id) WHERE kind='nativeTurns' AND json_extract(data,'$.status') IN ('starting','running','stopping')");
   // The left list also marks a session whose turn waits for the user's answer.
@@ -246,13 +246,14 @@ export class NativeTurnsHome{
  }
  /** Reserve the resident process and hand the turn to the Worker; the only place a turn leaves the queue. */
  dispatch(turn,{gitCredential=null}={}){
+  if(this.fsFenced(turn.nodeId)){const waiting={...turn,status:'waiting',waitingReason:'device_capacity',deferReason:'fs_stalled'};this.db.put('nativeTurns',waiting);this.change();return waiting;}
   const {nodeId,runtime,sessionId}=turn,key=sessionKey(nodeId,runtime,sessionId),previous=this.db.get('nativeTakeovers',key);
   this.assertExecutable?.({nodeId,runtime,sessionId});
   const lease=this.leases?.reserve({nodeId,runtime,sessionId,previous});
   if(!this.leases)this.assertIdle({runtime,sessionId});
   const handoff=turn.control?null:this.handoffFor?.({nodeId,runtime,sessionId});
   // A message whose supplement did not settle before its reply ended (a stop) starts as its own turn.
-  const {supplementOf:_supplement,withdrawing:_withdrawing,...base}=turn,started={...base,status:'queued',phase:'queued',waitingReason:null,updatedAt:now(),...(handoff?{handoffId:handoff.id}:{})};
+  const {supplementOf:_supplement,withdrawing:_withdrawing,...base}=turn,started={...base,status:'queued',phase:'queued',waitingReason:null,deferReason:null,updatedAt:now(),...(handoff?{handoffId:handoff.id}:{})};
   this.db.put('nativeTurns',started);
   this.db.put('nativeTakeovers',{id:key,nodeId,runtime,sessionId,status:'open',...(lease?{leaseId:lease.leaseId}:{}),updatedAt:now()});
   const settings=this.settings(nodeId,runtime,sessionId);
@@ -298,13 +299,15 @@ export class NativeTurnsHome{
  }
  /** When the session is idle, start the next queued turn; the Git credential is resolved only now, never stored with the queue. */
  async pump(nodeId,runtime,sessionId){
-  while(this.online(nodeId)&&!this.active(nodeId,runtime,sessionId)&&!this.waitsForExit(nodeId,runtime,sessionId)){
+  if(this.fsFenced(nodeId)){const next=this.waiting(nodeId,runtime,sessionId)[0];if(next)this.db.put('nativeTurns',{...next,waitingReason:'device_capacity',deferReason:'fs_stalled'});return;}
+  while(this.online(nodeId)&&!this.fsFenced(nodeId)&&!this.active(nodeId,runtime,sessionId)&&!this.waitsForExit(nodeId,runtime,sessionId)){
    const next=this.waiting(nodeId,runtime,sessionId)[0];if(!next)return;
    if(!next.steer&&this.queueState(nodeId,runtime,sessionId).paused)return;
    if(next.waitingReason==='device_capacity'&&!this.slotFree(nodeId,next))return;
    try{
     const credential=next.control||!this.gitCredential?null:await this.gitCredential(this.settings(nodeId,runtime,sessionId),{nodeId,runtime,sessionId});
     const fresh=this.db.get('nativeTurns',next.id);
+    if(this.fsFenced(nodeId)){await this.pump(nodeId,runtime,sessionId);return;}
     if(!this.online(nodeId)||this.active(nodeId,runtime,sessionId)||this.waitsForExit(nodeId,runtime,sessionId))return;
     if(!fresh||fresh.status!=='waiting'||this.waiting(nodeId,runtime,sessionId)[0]?.id!==next.id)continue;
     this.dispatch(fresh,{gitCredential:credential});return;
@@ -432,7 +435,7 @@ export class NativeTurnsHome{
   if(m.event?.kind==='status'&&m.event.status==='deferred'){
    if(ACTIVE.has(turn.status)){
     const ranks=this.waiting(nodeId,turn.runtime,turn.sessionId).map(queueRank);
-    this.db.put('nativeTurns',{...turn,status:'waiting',phase:null,waitingReason:'device_capacity',deferredAt:now(),queueRank:Math.min(queueRank(turn),...ranks)-1,updatedAt:now()});this.change();
+    this.db.put('nativeTurns',{...turn,status:'waiting',phase:null,waitingReason:'device_capacity',deferReason:m.event.deferReason||null,deferredAt:now(),queueRank:Math.min(queueRank(turn),...ranks)-1,updatedAt:now()});this.change();
    }
    return true;
   }
@@ -555,7 +558,7 @@ export class NativeTurnRunner{
    const retained=Boolean(entry&&state.resident&&!state.session&&alive(entry.session)&&!entry.closing&&(!this.leases||entry.session.done));
    if(entry&&entry.session===state.session){if(alive(entry.session)&&status!=='mismatch'&&(!this.leases||entry.session.done)){entry.busy=null;this.idle(key);}else this.close(key,status==='mismatch'?'mismatch':'exited');}
    else if(!state.resident){if(this.leases){if(state.acquired)void this.leases.retire(m,state.session).catch(()=>{});else this.leases.rejected?.(m);}else state.session?.shutdown?.();}
-   this.event(m.id,{kind:'status',status:status==='mismatch'?'failed':status,...(error?{error}:{}),resident:retained||Boolean(entry&&entry.session===state.session&&!entry.closing&&alive(entry.session)&&(!this.leases||entry.session.done))});};
+   this.event(m.id,{kind:'status',status:status==='mismatch'?'failed':status,...(error?{error}:{}),...(state.deferReason?{deferReason:state.deferReason}:{}),resident:retained||Boolean(entry&&entry.session===state.session&&!entry.closing&&alive(entry.session)&&(!this.leases||entry.session.done))});};
   state.finish=end;
   try{
    if(!NATIVE_TURN_RUNTIMES.includes(m.runtime)||!idPattern.test(m.sessionId||''))throw Error('Invalid native session');
@@ -606,7 +609,7 @@ export class NativeTurnRunner{
    if(state.stopRequested)await state.session.stop();
   }catch(error){
    // A full device is not a failure: a Home that can wait gets the turn back and starts it again once a slot frees.
-   if(error.code==='capacity_full'&&m.deferCapacity)end('deferred',error.message);else end('failed',error.message);
+   if(['capacity_full','fs_stalled'].includes(error.code)&&m.deferCapacity){state.deferReason=error.code;end('deferred',error.message);}else end('failed',error.message);
   }
  }
  /**

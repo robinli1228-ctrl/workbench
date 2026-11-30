@@ -104,6 +104,8 @@ export function platformAdminUI({api,getData,refreshState,create}) {
   /** The edit form is hosted by the device dialog; list refreshes do not overwrite what is being typed. */
   function deviceDetails({worker,device:registered}) {
     const detail=create('div','device-detail');
+    if(worker?.link||registered?.tunnel){detail.append(create('h4','',t('Connection diagnostics')));const diagnostics={...(worker?.link||{}),...(registered?.tunnel||{}),cooldown:registered?.cooldown||null};for(const [key,value] of Object.entries(diagnostics))detail.append(create('p','hint',`${key}: ${typeof value==='object'?JSON.stringify(value):value??'—'}`));}
+    if(worker?.online&&['stalled','restart_pending'].includes(worker.fsHealth?.state)){const h=worker.fsHealth;detail.append(create('p','form-feedback',t('File operations stalled since {time}; new work paused',{time:new Date(h.since).toLocaleTimeString()})));if(h.evidence?.path)detail.append(create('p','hint',h.evidence.path));if(h.restart?.reason)detail.append(create('p','hint',t(({unmanaged:'Automatic restart requires a managed service',restart_limit:'Automatic restart limit reached',disabled:'Automatic restart disabled'})[h.restart.reason]||h.restart.reason)));}
     if(registered){const routes=create('button','secondary compact','Transport routes');routes.type='button';routes.addEventListener('click',()=>void transport.open(registered.id,worker?.name||registered.name));detail.append(routes);}
     const feedback=create('p','form-feedback');feedback.hidden=true;feedback.setAttribute('role','status');
     if(worker){
@@ -157,7 +159,7 @@ export function platformAdminUI({api,getData,refreshState,create}) {
     return detail;
   }
   function refresh(){
-    const data=getData(),next=JSON.stringify([data.devices,data.hostingAccounts,data.settings?.hostingAccountId,(data.workers||[]).map(w=>[w.id,w.name,w.online,w.workspaceRoot,w.capacity,w.desiredCapacity]),getLanguage()]);
+    const data=getData(),next=JSON.stringify([data.devices,data.hostingAccounts,data.settings?.hostingAccountId,(data.workers||[]).map(w=>[w.id,w.name,w.online,w.workspaceRoot,w.capacity,w.desiredCapacity,w.link?.lastCloseReason,w.fsHealth]),getLanguage()]);
     if(next!==signature){signature=next;
       const accounts=$('#hosting-account-list');accounts.replaceChildren();
       for(const [provider,label] of [['gitee','Gitee'],['github','GitHub']]){

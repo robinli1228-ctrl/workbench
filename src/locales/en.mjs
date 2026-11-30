@@ -1,6 +1,10 @@
 // English message catalog. Keys are shared with the other locale; {name} marks a parameter.
 // Parity between locales is enforced by tests/i18n.test.mjs.
 export default Object.freeze({
+"runMonitor.linkLostAt": "Connection interrupted; execution state unconfirmed (last data {time}); no automatic redispatch",
+"runMonitor.linkLost": "Connection interrupted; execution state unconfirmed; no automatic redispatch",
+
+  "worker.fsStalled": "Worker file operations are stalled; new work and file requests are paused",
   "worker.preparationPending": "A previous launch file request still has not returned: {stage} {path} (run {runId}).",
   "worker.preparationTimeout": "Launch preparation exceeded {ms} ms. Last request: {request}.",
   "worker.preparationSlow": "Waiting for launch preparation: {request}",
@@ -1995,7 +1999,7 @@ You personally do only the simplest things: answer a question directly, check on
   'home.runReconciling': 'Home is reconciling this execution after a restart; the request was not executed. Retry the same request with the same ID shortly',
   'home.runStopping': 'This execution is stopping; the request was not executed. Do not retry it in this turn',
   'agentBridge.homeDisconnected': 'This device has lost its connection to Home; the request was not sent. Do not retry it in a loop or in the background; say where you stopped and end this turn. When the link is back the user is told in the chat; when they ask you to continue, send the same request again with the same ID.',
-  'connection.lost': 'Device {device} lost its connection to Home; requests from {roles} cannot be sent for now. You will be told here when it is back.',
+  'connection.lost': 'Device {device} lost its connection to Home; the execution state of {roles} is unconfirmed. You will be told here when it is back.',
   'connection.restored': 'Device {device} is connected again.',
   'connection.restoredStopped': 'Device {device} is connected again. {roles} stopped because of the outage and can be asked to continue.',
   'connection.separator': ', ',

@@ -6,7 +6,7 @@ export function inspectRunProgress(db,online,now=Date.now()) {
   let changed=false;
   for(const run of db.activeRuns()) {
     let reason=null,kind=null;
-    if(!online(run.nodeId)){reason=tr('runMonitor.deviceOfflineExecutionStateNeeds');kind='offline';}
+    if(!online(run.nodeId)){const worker=db.get('workers',run.nodeId);reason=worker?.lastDisconnectType==='link'?tr(worker.lastInboundAt?'runMonitor.linkLostAt':'runMonitor.linkLost',{time:worker.lastInboundAt?new Date(worker.lastInboundAt).toLocaleString():''}):tr('runMonitor.deviceOfflineExecutionStateNeeds');kind='offline';}
     else if(run.status==='waiting_user')continue;
     else if(run.status!=='queued'&&now-Date.parse(run.updatedAt||run.createdAt)>10*60*1000){reason=tr('runMonitor.noRunEventsForOver');kind='silent';}
     const old=db.get('runAlerts',run.id);

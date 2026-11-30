@@ -7,7 +7,7 @@ import {homedir} from 'node:os';
 const directRead=(_stage, operation)=>operation();
 const inside=(root,path)=>{const part=relative(root,path);return !part||part!=='..'&&!part.startsWith('../')&&!part.startsWith('..\\')&&!isAbsolute(part);};
 const identity=info=>({dev:info.dev,ino:info.ino,birthtimeMs:info.birthtimeMs});
-const sameIdentity=(a,b)=>a.dev===b.dev&&a.ino===b.ino&&a.birthtimeMs===b.birthtimeMs;
+export const sameFolder=(a,b)=>a.ino===b.ino&&Number.isFinite(a.birthtimeMs)&&a.birthtimeMs===b.birthtimeMs&&(a.dev===b.dev||a.birthtimeMs>0&&b.birthtimeMs>0);
 const grantView=({id,nodeId,scope,root,dev,ino,birthtimeMs})=>({id,nodeId,scope,root,dev,ino,birthtimeMs});
 
 /** Browsing never grants execution; extra roots exist only in the matching Home binding's async context. */
@@ -24,7 +24,7 @@ export class FolderAccess {
   if(!info.isDirectory()||dirname(root)===root)throw Error('Choose a project folder, not a filesystem root');
   await access(root,constants.R_OK|constants.W_OK|constants.X_OK);
   const id=`${this.nodeId}:${operationId}`,prior=this.db.get('folderGrantReceipts',id);
-  if(prior&&(prior.cancelledAt||prior.scope!==scope||prior.root!==root||!sameIdentity(prior,info)))throw Error('Folder binding request changed');
+  if(prior&&(prior.cancelledAt||prior.scope!==scope||prior.root!==root||!sameFolder(prior,info)))throw Error('Folder binding request changed');
   const legacyNative=scope.startsWith('native:')&&this.roots.some(allowed=>inside(allowed,root));
   if(!legacyNative){
    for(const binding of bindings){if(!binding.localRoot||`project:${binding.projectId}`===scope)continue;const other=await realpath(binding.localRoot).catch(e=>{if(e.code==='ENOENT')return binding.localRoot;throw e;});if(inside(other,root)||inside(root,other))throw Error('Folder overlaps another project binding');}
@@ -38,7 +38,7 @@ export class FolderAccess {
   return this.db.transaction(()=>{
    if(!legacyNative&&this.db.list('folderGrantReceipts').some(r=>!r.cancelledAt&&r.id!==id&&r.scope!==scope&&!(native(r.scope)&&native(scope))&&Date.now()-r.preparedAt<900000&&(inside(r.root,root)||inside(root,r.root))))throw Error('Folder has another pending binding');
    const concurrent=this.db.get('folderGrantReceipts',id);
-   if(concurrent&&(concurrent.cancelledAt||concurrent.scope!==scope||concurrent.root!==root||!sameIdentity(concurrent,info)))throw Error('Folder binding request changed');
+   if(concurrent&&(concurrent.cancelledAt||concurrent.scope!==scope||concurrent.root!==root||!sameFolder(concurrent,info)))throw Error('Folder binding request changed');
    return grantView(this.db.put('folderGrantReceipts',{...(concurrent||receipt),preparedAt:Date.now()}));
   });
  }
@@ -51,15 +51,17 @@ export class FolderAccess {
   const envelope=this.context.getStore(),grant=envelope?.grant;
   if(!this.local||envelope?.active!==true||!grant||grant.nodeId!==this.nodeId||grant.scope!==envelope.scope)return null;
   const receipt=this.db.get('folderGrantReceipts',grant.id);
-  if(!receipt||receipt.cancelledAt||receipt.scope!==grant.scope||receipt.root!==grant.root||!sameIdentity(receipt,grant))return null;
+  if(!receipt||receipt.cancelledAt||receipt.scope!==grant.scope||receipt.root!==grant.root||!sameFolder(receipt,grant))return null;
   const canonical=await read('realpath granted folder',()=>realpath(receipt.root),receipt.root);
   const info=await read('stat granted folder',()=>stat(canonical),canonical);
-  if(canonical!==receipt.root||!sameIdentity(receipt,info)||!info.isDirectory())throw Error('Selected folder changed; bind it again');
+  if(canonical!==receipt.root||!sameFolder(receipt,info)||!info.isDirectory())throw Error('Selected folder changed; bind it again');
   return this.db.transaction(()=>{
    const current=this.db.get('folderGrantReceipts',grant.id);
-   if(!current||current.cancelledAt||current.scope!==grant.scope||current.root!==grant.root||!sameIdentity(current,grant))throw Error('Folder binding changed or was cancelled');
+   if(!current||current.cancelledAt||current.scope!==grant.scope||current.root!==grant.root||!sameFolder(current,grant))throw Error('Folder binding changed or was cancelled');
    signal?.throwIfAborted();
-   if(!envelope.previewOnly&&!current.activatedAt)this.db.put('folderGrantReceipts',{...current,activatedAt:Date.now()});
+   const devChanged=current.dev!==info.dev;
+   if(devChanged||!envelope.previewOnly&&!current.activatedAt)this.db.put('folderGrantReceipts',{...current,...(devChanged?{dev:info.dev,devHistory:[...(current.devHistory||[]),{from:current.dev,to:info.dev,at:Date.now()}].slice(-5)}:{}),...(!envelope.previewOnly&&!current.activatedAt?{activatedAt:Date.now()}:{})});
+   if(devChanged)console.info('Folder device changed:',JSON.stringify({from:current.dev,to:info.dev,path:canonical}));
    return canonical;
   });
  }
