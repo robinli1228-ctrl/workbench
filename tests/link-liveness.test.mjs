@@ -86,14 +86,14 @@ test('five minutes registered resets only the matching current tunnel generation
  currentSocket={readyState:1};health.connected('n',currentSocket);callback();assert.equal(reset,1);health.connected('n',currentSocket);admin.tunnels.set('d',{});callback();assert.equal(reset,1);
 });
 test('disconnected recovery repeats for replacement tunnels and stops on reconnect or removal',async()=>{
- let now=100000,current=null,id=0;const timers=new Map(),repairs=[];
+ let now=100000,current=null,id=0,deviceId='d';const timers=new Map(),repairs=[];
  const socket={connectedAt:1},admin={tunnels:new Map([['d',{startedAt:90000}]]),resetRepairs:()=>{},repairTunnel:async(d,input)=>{repairs.push(input);admin.tunnels.set(d,{startedAt:now});}};
- const health=new HomeLinkRecovery({admin,deviceFor:()=> 'd',connection:()=>current,clock:()=>now,setTimer:fn=>{timers.set(++id,fn);return id;},clearTimer:key=>timers.delete(key)});
+ const health=new HomeLinkRecovery({admin,deviceFor:()=> deviceId,connection:()=>current,clock:()=>now,setTimer:fn=>{timers.set(++id,fn);return id;},clearTimer:key=>timers.delete(key)});
  const tick=()=>{const [key,fn]=timers.entries().next().value;timers.delete(key);fn();};
  health.disconnected('n',socket,1006);now+=60000;tick();assert.equal(repairs.length,1);assert.equal(repairs[0].reason,'disconnected');assert.equal(timers.size,1);
  now+=60000;tick();assert.equal(repairs.length,2);assert.equal(timers.size,1);
  current={readyState:1};health.connected('n',current);assert.equal(health.offline.size,0);health.close();current=null;
- health.disconnected('n',socket,1006);admin.tunnels.delete('d');now+=60000;tick();assert.equal(timers.size,0);
+ health.disconnected('n',socket,1006);admin.tunnels.delete('d');now+=60000;tick();assert.equal(timers.size,1);deviceId=null;now+=60000;tick();assert.equal(timers.size,0);
 });
 test('repeated offline repair requests during backoff coalesce without stopping the new child',async t=>{
  const {admin,children}=fixture(t);await admin.ensureTunnel('d');const child=children[0];child.startedAt=Date.now()-120000;

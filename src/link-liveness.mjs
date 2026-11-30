@@ -32,7 +32,7 @@ export class HomeLinkRecovery {
   this.clearTimer(this.stable.get(nodeId));this.stable.delete(nodeId);
   if([4000,4001].includes(code))void this.repair(nodeId,socket,`worker_${code}`);
   this.clearTimer(this.offline.get(nodeId));
-  const retry=()=>{this.offline.delete(nodeId);if(this.connection(nodeId))return;const child=this.admin.tunnels.get(this.deviceFor(nodeId));if(!child)return;if(this.clock()-child.startedAt<60000){schedule();return;}void this.repair(nodeId,socket,'disconnected');schedule();};
+  const retry=()=>{this.offline.delete(nodeId);if(this.connection(nodeId))return;const deviceId=this.deviceFor(nodeId);if(!deviceId)return;const child=this.admin.tunnels.get(deviceId);if(!child||this.clock()-child.startedAt<60000){schedule();return;}void this.repair(nodeId,socket,'disconnected');schedule();};
   const schedule=()=>{const timer=this.setTimer(retry,60000);timer.unref?.();this.offline.set(nodeId,timer);};schedule();
  }
  close(){for(const map of [this.offline,this.stable]){for(const timer of map.values())this.clearTimer(timer);map.clear();}}
