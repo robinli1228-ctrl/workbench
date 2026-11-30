@@ -4,6 +4,7 @@ import {constants} from 'node:fs';
 import {relative,isAbsolute,dirname,join,parse,resolve,sep} from 'node:path';
 import {homedir} from 'node:os';
 
+const directRead=(_stage, operation)=>operation();
 const inside=(root,path)=>{const part=relative(root,path);return !part||part!=='..'&&!part.startsWith('../')&&!part.startsWith('..\\')&&!isAbsolute(part);};
 const identity=info=>({dev:info.dev,ino:info.ino,birthtimeMs:info.birthtimeMs});
 const sameIdentity=(a,b)=>a.dev===b.dev&&a.ino===b.ino&&a.birthtimeMs===b.birthtimeMs;
@@ -46,12 +47,13 @@ export class FolderAccess {
  /** A reconnect must not revive a cached envelope that Home revoked while this Worker was offline. */
  reconcile(activeIds){const active=new Set(activeIds);for(const receipt of this.db.list('folderGrantReceipts'))if(receipt.activatedAt&&!receipt.cancelledAt&&!active.has(receipt.id))this.cancel(receipt);}
  /** Home marks only persisted live bindings active; Worker rechecks its receipt and physical identity. */
- async grantedRoot(signal){
+ async grantedRoot(signal,read=directRead){
   const envelope=this.context.getStore(),grant=envelope?.grant;
   if(!this.local||envelope?.active!==true||!grant||grant.nodeId!==this.nodeId||grant.scope!==envelope.scope)return null;
   const receipt=this.db.get('folderGrantReceipts',grant.id);
   if(!receipt||receipt.cancelledAt||receipt.scope!==grant.scope||receipt.root!==grant.root||!sameIdentity(receipt,grant))return null;
-  const canonical=await realpath(receipt.root),info=await stat(canonical);
+  const canonical=await read('realpath granted folder',()=>realpath(receipt.root),receipt.root);
+  const info=await read('stat granted folder',()=>stat(canonical),canonical);
   if(canonical!==receipt.root||!sameIdentity(receipt,info)||!info.isDirectory())throw Error('Selected folder changed; bind it again');
   return this.db.transaction(()=>{
    const current=this.db.get('folderGrantReceipts',grant.id);
@@ -61,12 +63,12 @@ export class FolderAccess {
    return canonical;
   });
  }
- async allowedRoots(signal){const extra=await this.grantedRoot(signal);return extra?[...this.roots,extra]:this.roots;}
- async resolve(path,signal){
+ async allowedRoots(signal,read){const extra=await this.grantedRoot(signal,read);return extra?[...this.roots,extra]:this.roots;}
+ async resolve(path,signal,read=directRead){
   if(typeof path!=='string'||!isAbsolute(path)||path.includes('\0'))throw Error('Select an absolute folder path');
-  const root=await realpath(path);
-  if(!(await this.allowedRoots(signal)).some(allowed=>inside(allowed,root)))throw Error('Folder is not authorized for this project or session');
-  if(!(await stat(root)).isDirectory())throw Error('Select a folder');
+  const root=await read('realpath project folder',()=>realpath(path),path);
+  if(!(await this.allowedRoots(signal,read)).some(allowed=>inside(allowed,root)))throw Error('Folder is not authorized for this project or session');
+  if(!(await read('stat project folder',()=>stat(root),root)).isDirectory())throw Error('Select a folder');
   return root;
  }
 }

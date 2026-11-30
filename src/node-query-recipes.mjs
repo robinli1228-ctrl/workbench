@@ -49,12 +49,12 @@ export function normalizeFileRead(input){
 }
 
 /** Fixed projection excludes driver command arguments, credentials and arbitrary handler output. */
-export async function executeReadQuery({request,source,workspaceCheck,observeSession,clock=()=>new Date(),timeoutMs=READ_QUERY_LIMITS.timeoutMs}){
+export async function executeReadQuery({request,source,workspaceCheck,observeSession,observe=work=>Promise.resolve().then(work),clock=()=>new Date(),timeoutMs=READ_QUERY_LIMITS.timeoutMs}){
   normalizeReadQuery(request);
   if(source.sourceNodeId!==request.sourceNodeId)throw readError('source_workspace_mismatch');
   let timer;
   const result=await Promise.race([
-    Promise.resolve().then(()=>request.recipeId==='workspace_check'?workspaceCheck(source):observeSession(source)),
+    observe(()=>request.recipeId==='workspace_check'?workspaceCheck(source):observeSession(source)),
     new Promise((_,reject)=>{timer=setTimeout(()=>reject(readError('query_timeout')),Math.min(timeoutMs,READ_QUERY_LIMITS.timeoutMs));})
   ]).finally(()=>clearTimeout(timer));
   let items,state,partial=Boolean(result.partial),truncated=false;

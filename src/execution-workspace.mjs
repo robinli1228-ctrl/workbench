@@ -61,9 +61,9 @@ export async function inspectExecutionInput(repositories,boundRepositories=[],ba
   const inspected=await inspectExecutionRepositories(repositories.filter(repo=>repo.localRoot),preparation),result=[];
   for(const repo of repositories) {
     const value=inspected.find(item=>item.id===repo.id),binding=boundRepositories.find(item=>item.id===repo.id);
-    const localRoot=repo.localRoot?await read('resolve input folder',()=>realpath(repo.localRoot)):null;
-    const boundRoot=binding?.localRoot?await read('resolve bound folder',()=>realpath(binding.localRoot)):null;
-    const boundCommit=boundRoot===localRoot?value?.commit||null:boundRoot?await read('read bound Git revision',()=>git(boundRoot,['rev-parse','HEAD'],preparation?.signal).catch(()=>null)):null;
+    const localRoot=repo.localRoot?await read('resolve input folder',()=>realpath(repo.localRoot),repo.localRoot):null;
+    const boundRoot=binding?.localRoot?await read('resolve bound folder',()=>realpath(binding.localRoot),binding.localRoot):null;
+    const boundCommit=boundRoot===localRoot?value?.commit||null:boundRoot?await read('read bound Git revision',()=>git(boundRoot,['rev-parse','HEAD'],preparation?.signal).catch(()=>null),boundRoot):null;
     result.push({id:repo.id,key:repo.key,...value,localRoot,commit:value?.commit||null,dirty:value?.dirty??null,
       ...(!localRoot?{unavailable:true}:{}),boundCommit,expectedCommit:baselines.find(item=>item.id===repo.id)?.commit||null});
   }
@@ -104,14 +104,14 @@ const directRead = (_stage, operation) => operation();
 export async function inspectExecutionRepositories(repositories,{read=directRead,signal}={}) {
   const result=[];
   for (const repository of repositories) {
-    const root=await read('resolve Git folder',()=>realpath(repository.localRoot));
-    try { await read('check Git directory',()=>access(join(root,'.git'))); } catch(e) {
+    const root=await read('resolve Git folder',()=>realpath(repository.localRoot),repository.localRoot);
+    try { await read('check Git directory',()=>access(join(root,'.git')),join(root,'.git')); } catch(e) {
       if(e.code!=='ENOENT') throw e;
       result.push({id:repository.id,key:repository.key,nonGit:true,dirty:true});continue;
     }
-    if (await read('read Git toplevel',async()=>realpath(await git(root,['rev-parse','--show-toplevel'],signal))) !== root) throw new Error(tr('executionWorkspace.notIndependentRepositoryRoot', { key: repository.key }));
-    const commit=await read('read Git revision',()=>git(root,['rev-parse','HEAD'],signal));
-    const dirty=await read('git status',()=>gitPrintsAnything(root,['status','--porcelain','--untracked-files=all','--','.',...internal],{signal,env:{...process.env,GIT_OPTIONAL_LOCKS:'0'}}));
+    if (await read('read Git toplevel',async()=>realpath(await git(root,['rev-parse','--show-toplevel'],signal)),root) !== root) throw new Error(tr('executionWorkspace.notIndependentRepositoryRoot', { key: repository.key }));
+    const commit=await read('read Git revision',()=>git(root,['rev-parse','HEAD'],signal),root);
+    const dirty=await read('git status',()=>gitPrintsAnything(root,['status','--porcelain','--untracked-files=all','--','.',...internal],{signal,env:{...process.env,GIT_OPTIONAL_LOCKS:'0'}}),root);
     result.push({id:repository.id,key:repository.key,commit,dirty});
   }
   return result;

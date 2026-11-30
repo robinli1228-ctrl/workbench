@@ -1,30 +1,80 @@
 import { tr } from './i18n.mjs';
-/** Only detach read-only preparation. Writers and owned CLI processes keep their slot until cleanup finishes. */
-export function launchPreparation(reportSlow) {
+/** One monotonic deadline for launch I/O. A retained turn's prior compaction has its own limit. */
+export function launchPreparation(report, {timeoutMs = 60_000} = {}) {
   const controller = new AbortController();
-  const { signal } = controller;
-  return {
-    preparing: true,
-    get stopRequested() { return signal.aborted; },
-    stop() { controller.abort(); },
-    signal,
-    async read(stage, operation) {
-      signal.throwIfAborted();
-      let cancel;
-      const stopped = new Promise((_, reject) => {
-        cancel = () => reject(signal.reason);
-        signal.addEventListener('abort', cancel, { once: true });
+  const {signal} = controller;
+  let deadline, sequence = 0;
+  async function wait(stage, operation, path, bounded) {
+    signal.throwIfAborted();
+    const start = performance.now();
+    const id = ++sequence, submittedAt = new Date().toISOString();
+    const detail = () => `#${id} ${stage}${path ? ' ' + JSON.stringify(path) : ''} (${submittedAt}, ${Math.round(performance.now() - start)} ms)`;
+    const expire = () => {
+      const error = new Error(tr('worker.preparationTimeout', {ms:timeoutMs, request:detail()}));
+      error.code = 'LAUNCH_PREPARATION_TIMEOUT';
+      controller.abort(error);
+      report(error.message);
+    };
+    if (bounded) deadline ??= start + timeoutMs;
+    if (bounded && start >= deadline) { expire(); signal.throwIfAborted(); }
+    const limit = bounded ? setTimeout(expire, Math.max(1, deadline - start)) : null;
+    const slow = setTimeout(() => report(tr('worker.preparationSlow', {request:detail()})), 5000);
+    let cancel;
+    const stopped = new Promise((_,reject) => {
+      cancel = () => reject(signal.reason);
+      signal.addEventListener('abort', cancel, {once:true});
+    });
+    try {
+      const pending = Promise.resolve(operation()).finally(() => {
+        if (signal.aborted) report(tr('worker.preparationSettled', {request:detail()}));
       });
-      const timer = setTimeout(() => reportSlow(stage), 5000);
-      timer.unref();
-      try {
-        return await Promise.race([operation(), stopped]);
-      } finally {
-        clearTimeout(timer);
-        signal.removeEventListener('abort', cancel);
-      }
-    },
+      return await Promise.race([pending, stopped]);
+    } finally {
+      clearTimeout(limit); clearTimeout(slow);
+      signal.removeEventListener('abort', cancel);
+    }
+  }
+  return {
+    preparing:true, signal,
+    get stopRequested() { return signal.aborted && signal.reason?.code !== 'LAUNCH_PREPARATION_TIMEOUT'; },
+    stop() { controller.abort(); },
+    waitForCompaction: operation => wait('previous compaction', operation, null, false),
+    read: (stage,operation,path) => wait(stage, operation, path, true),
   };
+}
+
+/**
+ * Coalesce only the raw, in-flight directory syscall. Every caller still evaluates its own grant and folder identity.
+ * After a timeout, fail that path promptly until the original syscall settles; retries must not consume more FS threads.
+ */
+export function launchDirectoryReads() {
+  const pending = new Map();
+  return (runId, preparation) => (stage, operation, path) => preparation.read(stage, async () => {
+    const key = JSON.stringify([stage,path]);
+    let entry = pending.get(key);
+    if (entry?.timedOut) throw new Error(tr('worker.preparationPending', {stage,path:JSON.stringify(path),runId:entry.runId}));
+    if (!entry) {
+      entry = {runId, timedOut:false, result:Promise.resolve().then(operation).finally(() => pending.delete(key))};
+      pending.set(key,entry);
+    }
+    const mark = () => { entry.timedOut = true; };
+    preparation.signal.addEventListener('abort',mark,{once:true});
+    try { return await entry.result; }
+    finally { preparation.signal.removeEventListener('abort',mark); }
+  },path);
+}
+
+/** Pair a slow filesystem request with its actual completion, even if its HTTP caller has already left. */
+export function traceFileWait(id, action, path, report = line => console.warn(line)) {
+  const start = performance.now();
+  const fields = {id, action, path:typeof path==='string' ? path.slice(0,1024) : undefined, submittedAt:new Date().toISOString()};
+  let warned = false;
+  function log(state) {
+    report('Worker file request: ' + JSON.stringify({...fields, state, elapsedMs:Math.round(performance.now()-start)}));
+  }
+  const timer = setTimeout(() => { warned=true; log('pending'); },5000);
+  timer.unref();
+  return () => { clearTimeout(timer); if (warned) log('settled'); };
 }
 
 /** Deterministic gate of the node supervisor; communication may be forwarded, but the role binding and the designated commit cannot be changed. */
