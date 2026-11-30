@@ -1,6 +1,10 @@
 // Simplified Chinese message catalog. Keys are shared with the other locale; {name} marks a parameter.
 // Parity between locales is enforced by tests/i18n.test.mjs.
 export default Object.freeze({
+  "worker.preparationPending": "上一次启动的文件请求仍未返回：{stage} {path}（运行 {runId}）。",
+  "worker.preparationTimeout": "启动准备超过 {ms} 毫秒。最后的请求：{request}。",
+  "worker.preparationSlow": "正在等待启动准备：{request}",
+  "worker.preparationSettled": "启动请求取消后底层操作已返回：{request}",
   "transport.testingBusy": "请等待当前测速或重连完成。",
   "transport.settingsChanged": "传输线路设置已变化，请重新打开后再保存。",
   "transport.invalidSettings": "请使用不同的备用节点名称和本机 SOCKS 端口。",

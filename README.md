@@ -26,7 +26,7 @@ Workbench makes those handoffs part of the project workflow:
 
 Address a role directly with `@role`, or ask the project manager to coordinate the work. A role combines a device, CLI, model, reasoning setting, and responsibility. Changing its model or reasoning setting on the same device and CLI updates queued work for that role; an active turn finishes with its original settings. You choose the team and its workflow.
 
-If a Worker takes over five seconds on a single repository preflight read, the run log names the step. Stop cancels that wait before the CLI starts.
+A Worker logs launch steps that wait five seconds, including the path for directory checks. Launch file preparation has a 60-second shared deadline. A timeout fails that run before model input and frees its slot after its owned preparation process exits. A late file response is logged and cannot restart the run.
 
 ## A typical collaboration
 

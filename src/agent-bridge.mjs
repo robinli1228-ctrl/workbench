@@ -104,9 +104,9 @@ async function publishResponse(directory, file, response) {
 }
 
 /** Each Run gets its own bridge directory, and on exit only the communication files it created are cleaned up. */
-export async function startAgentBridge({ workspace, runId, home, token, canSend, blockReason }) {
+export async function startAgentBridge({ workspace, runId, home, token, canSend, blockReason, makeFolder=mkdir }) {
   const directory = join(workspace, `.wb-bridge-${runId}`);
-  await mkdir(directory, { mode: 0o700 });
+  await makeFolder(directory, { mode: 0o700 });
   const consumed = new Set(), pending = new Set();
   let stopped = false, scanning = false;
   async function scan() {

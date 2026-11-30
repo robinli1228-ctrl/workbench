@@ -1,6 +1,10 @@
 // English message catalog. Keys are shared with the other locale; {name} marks a parameter.
 // Parity between locales is enforced by tests/i18n.test.mjs.
 export default Object.freeze({
+  "worker.preparationPending": "A previous launch file request still has not returned: {stage} {path} (run {runId}).",
+  "worker.preparationTimeout": "Launch preparation exceeded {ms} ms. Last request: {request}.",
+  "worker.preparationSlow": "Waiting for launch preparation: {request}",
+  "worker.preparationSettled": "Launch request settled after cancellation: {request}",
   "transport.testingBusy": "Wait for the current speed test or reconnect to finish.",
   "transport.settingsChanged": "Transport settings changed. Reopen this dialog before saving.",
   "transport.invalidSettings": "Use distinct backup names and local SOCKS ports.",

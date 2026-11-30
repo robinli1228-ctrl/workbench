@@ -4,7 +4,7 @@ import { WarmSessions, warmSessionFingerprint } from './warm-sessions.mjs';
 import {RoleSwitchWorker,recordSwitchOutput} from './role-switch-worker.mjs';
 import {discussionPolicy,supportsDiscussion} from './discussion-policy.mjs';
 import {inspectArtifactFiles} from './run-artifacts.mjs';
-import { writeTurnContext, turnToolCommand } from './turn-context.mjs';
+import { turnToolCommand } from './turn-context.mjs';
 import { hostname, platform, homedir } from 'node:os';
 import { readFile, mkdir, realpath, readdir, stat, rm, lstat } from 'node:fs/promises';
 import {acquireWorkerLock} from './worker-lock.mjs';
@@ -41,9 +41,9 @@ import { writeHandoff } from './wb-tools.mjs';
 import {handoffReadPaths} from './handoff-paths.mjs';
 import { resolveNodeKind } from './node-kind.mjs';
 import { normalizeRemoteDesktopUrl } from './remote-desktop.mjs';
-import { launchPreparation, validateLaunch, afterProcessExit, recordDeliveryResult, recoverDeliveryCommands, continuationSource, workspaceTakenByLaterRun } from './worker-coordinator.mjs';
+import { launchPreparation, launchDirectoryReads, traceFileWait, validateLaunch, afterProcessExit, recordDeliveryResult, recoverDeliveryCommands, continuationSource, workspaceTakenByLaterRun } from './worker-coordinator.mjs';
 import {CliSessionRecovery,driverIdentity} from './cli-session-recovery.mjs';
-import { publishDelivery, receiveDelivery } from './git-delivery.mjs';
+import { publishDelivery } from './git-delivery.mjs';
 import { composeAgentInstructions, englishExecutionRules, executionRules } from './platform-prompts.mjs';
 import { runtimeGuidance } from './runtime-guidance.mjs';
 import { prepareSupervisorDirectory, setupRepository } from './setup-workspace.mjs';
@@ -52,16 +52,16 @@ import { QueueSlots,terminalDeliveryFacts } from './session-queue-worker.mjs';
 import { TurnStates } from './session-queue-adapters.mjs';
 import { outboxBatch } from './worker-outbox.mjs';
 import { prepareProjectSpace } from './project-space.mjs';
-import { publishProjectDelivery, receiveProjectDelivery, fetchExecutionDeliveries } from './project-delivery.mjs';
+import { publishProjectDelivery, fetchExecutionDeliveries } from './project-delivery.mjs';
 import { collectCcusageReport } from './token-usage.mjs';
 import { scopedTerminalArgs, nativeEnvironment, findSessionHistory, projectTerminalLock, nativeTerminalProject, managedRunProcessState, releaseTerminalSession, checkTerminalSession, stopTerminalSession, resumeEnvironment, freshTerminalArgs } from './terminal-resume.mjs';
 import { receiveAttachments } from './attachments.mjs';
 import {statMedia,streamMedia,hashMedia,receiveMedia} from './media-files.mjs';
 import {MediaPace} from './media-pace.mjs';
 import {inspectWorkspaceGit} from './workspace-git.mjs';
-import { inspectExecutionRepositories, prepareExecutionWorkspace, executionConflict, verifyExecutionVersions,resolveExecutionRepositories,inspectExecutionInput,assertExecutionInputVersions,executionInputBaselines } from './execution-workspace.mjs';
+import { inspectExecutionRepositories, executionConflict, verifyExecutionVersions,resolveExecutionRepositories,inspectExecutionInput,assertExecutionInputVersions,executionInputBaselines } from './execution-workspace.mjs';
 import { createRunInput, instructionDelivery,executionInstructionComponents,executionEnvironmentHint } from './run-input.mjs';
-import {workMaterialsFolder} from './work-materials.mjs';
+import {launchFiles} from './launch-files.mjs';
 import { inspectGitRepositoryVersion, alignRepository } from './git-version.mjs';
 import { prepareProjectBaseline, advanceProjectBaseline } from './project-baseline.mjs';
 import { runOrganizer, runModelPrompt, sweepOrganizerFolders } from './conversation-organizer.mjs';
@@ -70,7 +70,7 @@ import { tr, getLanguage, setLanguage, initLanguage, runWithLanguage } from './i
 import { executionText, traditionalInput, traditionalAnswers, sentText } from './input-language.mjs';
 import {SourceSyncClient} from './source-sync-transport.mjs';
 import {syncError} from './source-sync-manifest.mjs';
-import {prepareSourceInputs,sourceOverlayUnchanged} from './source-sync-input.mjs';
+import {sourceInputReader,sourceOverlayUnchanged} from './source-sync-input.mjs';
 import {captureSourceCandidate,captureDirectoryCandidate} from './source-sync-candidate.mjs';
 import {readSourceBlob} from './source-sync-files.mjs';
 import {recordSourceBinding} from './source-sync-scopes.mjs';
@@ -102,6 +102,7 @@ function logMediaFailure(error){
   if(error?.name==='AbortError'||/HTTP 4\d\d|other side closed|ECONNRESET|EPIPE|terminated/i.test(detail))return;
   console.error('Media stream failed:',detail);
 }
+const pendingFolderReads=launchDirectoryReads();
 const folderAccess=new FolderAccess({db,roots,nodeId:identity.nodeId,local:resolveNodeKind(process.env.NODE_KIND,platform())==='local'});
 let defaultRoot = db.get('settings','workspace')?.localRoot || process.env.WORKSPACE_ROOT || roots[0];
 const homeUrl = process.env.HOME_URL || 'ws://127.0.0.1:4317/worker';
@@ -165,7 +166,7 @@ const warmSessions = new WarmSessions({idleMs:3600000,max:capacity,changed:()=>{
 const cliRecovery=new CliSessionRecovery({db,warmSessions,activeSessions:sessions,emit});
 const recoveryBinding=m=>({taskId:m.run.taskId||m.task.id,projectId:m.run.projectId,roleId:m.run.roleId,nodeId:identity.nodeId,roleSessionId:m.run.roleSessionId||null,
   nativeSessionId:m.run.resumeNativeSessionId||db.get('runs',m.run.continuationRunId||'')?.nativeSession?.id||null,priorRunId:m.run.continuationRunId||null,runId:m.run.id});
-async function checkNativeDriver(m,preparation){const binding=recoveryBinding(m);if(!binding.nativeSessionId&&!binding.priorRunId)return;if(!cliRecoveryEnabled){const owned=sessions.get(binding.runId),pid=(owned?.preparing?owned.session:owned)?.proc?.pid;if(cliRecovery.records(binding).some(r=>r.pid!==pid&&!warmSessions.owns(r.pid)&&managedRunProcessState(r)!=='exited'))throw Error(tr('worker.nativeSessionStillHasProcess'));return;}const result=await cliRecovery.check(binding,preparation);if(result.state!=='ready'){const error=Error(result.reason||tr('cliRecovery.waiting'));error.code='CLI_RECOVERY_WAIT';error.recovery=result;throw error;}}
+async function checkNativeDriver(m,preparation){const binding=recoveryBinding(m);if(!binding.nativeSessionId&&!binding.priorRunId)return;if(!cliRecoveryEnabled){const owned=sessions.get(binding.runId),pid=(owned?.preparing?owned.session:owned)?.proc?.pid;if(cliRecovery.records(binding).some(r=>r.pid!==pid&&!warmSessions.owns(r.pid)&&managedRunProcessState(r)!=='exited'))throw Error(tr('worker.nativeSessionStillHasProcess'));return;}const result=await cliRecovery.check(binding,preparation);preparation?.signal.throwIfAborted();if(result.state!=='ready'){const error=Error(result.reason||tr('cliRecovery.waiting'));error.code='CLI_RECOVERY_WAIT';error.recovery=result;throw error;}}
 /** Slot reservations count before asynchronous preparation; retained processes are reclaimed, never active work. */
 let nativeTurns=null;
 /** Side questions (src/native-side-ask.mjs): read-only, one temporary session each, removed on close, expiry or restart. */
@@ -276,25 +277,6 @@ function folderEnvelope(m){
  const scope=envelope.scope.startsWith('native:')?nativeScope:projectId?`project:${projectId}`:null;
  return scope?{...envelope,scope}:null;
 }
-/** Writable space must stay under configured or identity-scoped roots; Git uses a worktree at a fixed baseline. */
-async function workspace(project, run, resolveRoot = projectRoot) {
-  const root = await resolveRoot(run.projectRoot ?? project.root);
-  assertNativeSwitchAccess(db,{workspace:root});
-  if (run.execution?.isolated) return prepareExecutionWorkspace(root,run,run.repositories||[]);
-  if (run.projectScope) return { folder:root, baseCommit:null };
-  const folder = join(root, '.worktrees', `run-${run.id}`);
-  await mkdir(join(root, '.worktrees'), { recursive: true });
-  const canonicalParent = await realpath(join(root, '.worktrees'));
-  if (!inside(root, canonicalParent)) throw new Error(tr('worker.workingDirectoryLinkEscapesAllowed'));
-  let head;
-  try {
-    const top = (await exec('git', ['rev-parse', '--show-toplevel'], { cwd: root })).stdout.trim();
-    if (await realpath(top) === root) head = (await exec('git', ['rev-parse', 'HEAD'], { cwd: root })).stdout.trim();
-  } catch {}
-  if (head) await exec('git', ['worktree', 'add', '-b', `agent/${run.id}`, folder, head], { cwd: root, timeout: 30000 });
-  else await mkdir(folder, { recursive: false });
-  return { folder, baseCommit: head || null };
-}
 async function command(m) {
   const c = m.command;
   if (!c?.id || !m.run?.id) throw new Error(tr('worker.commandFieldsIncomplete'));
@@ -339,8 +321,19 @@ async function command(m) {
     if(deferred?.cliRecoveryWait)emit(c.runId,'status',{status:'starting',cliRecoveryWait:false,cliRecovery:null,error:null});
     send({ type: 'command_ack', id: c.id });
     let bridge, ending=false, disconnectNoted=false;
-    const reservation = launchPreparation(stage => emit(c.runId, 'log', { text: 'Waiting for launch preparation: ' + stage }));
-    const readRoot = path => reservation.read('resolve project folder', () => folderAccess.resolve(path, reservation.signal));
+    const reservation = launchPreparation(text => {
+      console.warn('Worker launch '+c.runId+': '+text);
+      emit(c.runId,'log',{text});
+    });
+    const files = launchFiles(reservation);
+    const readDirectory = pendingFolderReads(c.runId,reservation);
+    const readRoot = path => folderAccess.resolve(path,reservation.signal,readDirectory);
+    const prepareWorkspace = async () => {
+      const root = await readRoot(m.run.projectRoot ?? m.project.root);
+      assertNativeSwitchAccess(db,{workspace:root});
+      if (m.run.projectScope && !m.run.execution?.isolated) return {folder:root, baseCommit:null};
+      return files.run('prepare workspace',root,{root,run:{id:c.runId,execution:m.run.execution,repositories:m.run.repositories}});
+    };
     sessions.set(c.runId,reservation);
     try {
       const policy=discussionPolicy(m.run),discussionTurn=policy.turnPurpose!=='task';
@@ -356,7 +349,7 @@ async function command(m) {
       const issue = runtimeIssue({ capabilities: { runtimeDiscovery: true }, runtimes }, m.run.roleSnapshot?.runtime || 'codex', m.task.model);
       if (issue) throw new Error(issue);
       // A compaction of this role's session finishes before its process is checked or reused.
-      if(compacting.has(m.run.roleSessionId))await reservation.read('previous compaction', () => compacting.get(m.run.roleSessionId));
+      if(compacting.has(m.run.roleSessionId))await reservation.waitForCompaction(() => compacting.get(m.run.roleSessionId));
       await checkNativeDriver(m,reservation);
       if(reservation.stopRequested){emit(c.runId,'status',{status:'interrupted',cliRecoveryWait:false,processSettled:true,error:tr('worker.taskHadNotStartedWas')});return;}
       if (db.activeRuns().some(r => r.id !== c.runId && r.status === 'reconciling')) throw new Error(tr('worker.workerFullHasProcessesAwaiting'));
@@ -379,13 +372,13 @@ async function command(m) {
         : m.run.resumeWorkspace && !m.run.deliveryId
         ? { folder: await readRoot(m.run.resumeWorkspace), baseCommit: null }
         : m.run.deliveryId && m.delivery.items
-        ? await receiveProjectDelivery(await readRoot(m.run.projectRoot),c.runId,executionRepositories.map(r=>({...r,credential:m.gitCredentials?.[r.id]})),m.delivery)
+        ? await files.run('receive project delivery',m.run.projectRoot,{root:await readRoot(m.run.projectRoot),runId:c.runId,repositories:executionRepositories.map(r=>({...r,credential:m.gitCredentials?.[r.id]})),delivery:m.delivery})
         : m.run.deliveryId
-        ? await receiveDelivery({ root: await readRoot(m.run.projectRoot), runId: c.runId, delivery: m.delivery })
+        ? await files.run('receive delivery',m.run.projectRoot,{ root: await readRoot(m.run.projectRoot), runId: c.runId, delivery: m.delivery })
         : source && m.task.mode === 'read-only'
         ? { folder: source.workspace, baseCommit: source.baseCommit }
         : m.run.switchOperationId ? {folder:await readRoot(m.run.resumeWorkspace||m.run.projectRoot),baseCommit:null}
-        : await workspace(m.project, m.run, readRoot);
+        : await prepareWorkspace();
       const { folder, baseCommit } = prepared;
       if(m.run.resumeNativeSessionId && folder!==m.run.resumeWorkspace)throw new Error(tr('worker.nativeSessionWorkingDirectoryDiffers'));
       executionRepositories = prepared.repositories || continued?.repositories || executionRepositories;
@@ -394,7 +387,7 @@ async function command(m) {
         &&r.workspace===folder&&r.nativeSession?.id===m.run.resumeNativeSessionId):null;
       executionRepositories=await reservation.read('resolve repository mapping', () => resolveExecutionRepositories({workspace:folder,projectRoot:m.run.projectRoot??m.project.root,repositories:executionRepositories,
         previousRepositories:continued?.repositories||(source&&m.task.mode==='read-only'?source.repositories:null)||priorWorkspace?.repositories||[],
-        resuming:Boolean(continued||m.run.resumeWorkspace&&!m.run.deliveryId||source&&m.task.mode==='read-only'),signal:reservation.signal}));
+        resuming:Boolean(continued||m.run.resumeWorkspace&&!m.run.deliveryId||source&&m.task.mode==='read-only'),signal:reservation.signal}),folder);
       for(const repository of executionRepositories)if(repository.localRoot)await readRoot(repository.localRoot);
       const inputBaselines=executionInputBaselines(m.run,continued);
       let inputRepositoryVersions=await inspectExecutionInput(executionRepositories,m.run.repositories||[],inputBaselines,reservation);
@@ -405,12 +398,12 @@ async function command(m) {
       assertExecutionInputVersions(inputRepositoryVersions,inputBaselines);
       let sourceInputReceipts=[],sourceInputAccess;
       if(m.run.sourceInputs?.length){
-        const get=async(input,hash)=>{const response=await fetch(`${homeUrl.replace(/^ws/i,'http').replace(/\/worker\/?$/,'')}/api/agent/source-inputs/${c.runId}/${input.manifestId}${hash?'/blobs/'+hash:''}`,{headers:{Authorization:`Bearer ${token}`},signal:AbortSignal.timeout(60000)});if(!response.ok)throw syncError('source_input_not_ready');return hash?Buffer.from(await response.arrayBuffer()):response.json();};
-        sourceInputAccess={run:m.run,repositories:executionRepositories,db,blobRoot:sourceSync.blobRoot,readManifest:input=>get(input),fetchBlob:get};
+        const home=homeUrl.replace(/^ws/i,'http').replace(/\/worker\/?$/,'');
+        sourceInputAccess={run:m.run,repositories:executionRepositories,db,blobRoot:sourceSync.blobRoot,...sourceInputReader(home,c.runId,token)};
         const inherited=continued?.sourceInputReceipts;
         if(inherited?.length===m.run.sourceInputs.length&&m.run.sourceInputs.every(i=>inherited.some(v=>v.repositoryId===i.repositoryId&&v.manifestHash===i.manifestHash&&v.generation===i.generation)))sourceInputReceipts=inherited.map(i=>({...i,inheritedFrom:continued.id}));
-        else sourceInputReceipts=await prepareSourceInputs({...sourceInputAccess,freshIsolated:Boolean(m.run.execution?.isolated&&!continued&&!m.run.resumeWorkspace)});
-        inputRepositoryVersions=await inspectExecutionInput(executionRepositories,m.run.repositories||[],inputBaselines);
+        else sourceInputReceipts=await files.run('prepare source inputs',folder,{run:{id:c.runId,projectId:m.run.projectId,sourceInputs:m.run.sourceInputs},repositories:executionRepositories,token,data,blobRoot:sourceSync.blobRoot,home,freshIsolated:Boolean(m.run.execution?.isolated&&!continued&&!m.run.resumeWorkspace)});
+        inputRepositoryVersions=await inspectExecutionInput(executionRepositories,m.run.repositories||[],inputBaselines,reservation);
         emit(c.runId,'status',{inputRepositoryVersions,inputVersionsObservedAt:new Date().toISOString()});
         assertExecutionInputVersions(inputRepositoryVersions,inputBaselines);
       }
@@ -428,19 +421,22 @@ async function command(m) {
       if (permissionScope !== null && !supportedPermissionScopes(runtimeType, platform()).includes(permissionScope)) throw new Error(`Permission scope ${permissionScope} is not supported for ${runtimeType} on this device.`);
       const root = await readRoot(m.run.projectRoot ?? m.project.root);
       const knowledge = join(m.run.execution?.isolated ? folder : root,'.workbench');
-      await mkdir(join(knowledge, 'docs'), { recursive: true });await mkdir(join(knowledge, 'handoffs'), { recursive: true });
+      const makeFolder = (path,options) => files.run('mkdir',path,{path,options});
+      for (const part of ['docs','handoffs']) await makeFolder(join(knowledge,part),{recursive:true});
       const homeHttp = homeUrl.replace(/^ws/i, 'http').replace(/\/worker\/?$/, '');
-      const inputFiles = await receiveAttachments({ items: m.run.attachments, workspace: folder, runId: c.runId, home: homeHttp, token });
+      const inputFiles = m.run.attachments?.length ? await files.run('receive attachments',folder,{items:m.run.attachments,workspace:folder,runId:c.runId,home:homeHttp,token}) : [];
       if(inputFiles.length)emit(c.runId,'status',{attachmentFiles:inputFiles});
       if (reservation.stopRequested || homeDisconnected || ws?.readyState !== 1) { emit(c.runId,'status',{status:'interrupted',error:tr('worker.executionInterruptedByStopDisconnect')});return; }
-      bridge = await startAgentBridge({ workspace: folder, runId: c.runId, home: homeHttp, token,
+      bridge = await startAgentBridge({ makeFolder, workspace: folder, runId: c.runId, home: homeHttp, token,
         canSend: (pathname,input) => canSendAgentOperation({quitting,connected:!homeDisconnected&&ws?.readyState===1,status:db.get('runs',c.runId)?.status},pathname,input),
         blockReason: (pathname,input,{final=false}={}) => {const block=agentOperationBlock({quitting,connected:!homeDisconnected&&ws?.readyState===1,status:db.get('runs',c.runId)?.status},pathname,input);
           // Only the refusal the role actually sees (its wb gave up retrying), once per turn; it reaches Home with this turn's
           // other buffered events when the link is back.
           if(block==='home_disconnected'&&final&&!disconnectNoted){disconnectNoted=true;emit(c.runId,'home_disconnected',{});}
           return block;} });
-      const wbEnv = agentProcessEnv(await runtimeGitEnvironment({directory:join(data,'git-auth'),key:m.run.roleSessionId||c.runId,repositories:executionRepositories,credentials:m.gitCredentials,env:process.env}), {
+      const gitDirectory=join(data,'git-auth');
+      const gitConfig=await files.run('prepare Git environment',gitDirectory,{directory:gitDirectory,key:m.run.roleSessionId||c.runId,repositories:executionRepositories,credentials:m.gitCredentials});
+      const wbEnv = agentProcessEnv({...process.env,GIT_CONFIG_GLOBAL:gitConfig,GIT_TERMINAL_PROMPT:'0'}, {
         PATH: `${join(base, 'bin')}${delimiter}${process.env.PATH || ''}`,
         WB_PROJECT_ROOT: m.run.execution?.isolated ? folder : root,
         WB_KNOWLEDGE: knowledge,
@@ -475,11 +471,11 @@ async function command(m) {
       const wbCommand=turnToolCommand(contextFile,join(base,'src','wb-cli.mjs'),process.execPath,{boundCli:runtimeType==='codex'&&m.run.discussionProtocol===2,...(explicitTurn?{turnId:c.runId}:{})});
       let endRun, finalStatus;
       const ended = new Promise(resolve => { endRun = resolve; });
-      const native = await reservation.read('locate CLI', () => nativeEnvironment(runtimeType));
+      const native = await reservation.read('locate CLI', () => nativeEnvironment(runtimeType),runtimeType);
       if(m.run.resumeNativeSessionId) {
         const prior=m.run.resumeNativeSession;
         if(!prior || prior.id!==m.run.resumeNativeSessionId || prior.runtime!==runtimeType || prior.user!==native.user || prior.home!==native.home)throw new Error(tr('worker.nativeSessionIdentityHasChanged'));
-        await reservation.read('read native session history', () => findSessionHistory(prior,folder));
+        await reservation.read('read native session history', () => findSessionHistory(prior,folder),folder);
         await checkNativeDriver(m,reservation);
       }
       db.put('runtimeEnvironments',{id:c.runId,env:resumeEnvironment(wbEnv)});
@@ -493,7 +489,7 @@ async function command(m) {
       // Grok skips an untrusted folder's AGENTS.md, so its rules carry the project rules the other CLIs load themselves.
       // Without a file the component is left out, unless an earlier turn of this session sent one that must now be revoked.
       if(components&&runtimeType==='grok') {
-        const projectRules=await reservation.read('read Grok project rules', () => grokProjectRules(folder,{grokHome:wbEnv.GROK_HOME||process.env.GROK_HOME||join(homedir(),'.grok'),env:wbEnv}));
+        const projectRules=await reservation.read('read Grok project rules', () => grokProjectRules(folder,{grokHome:wbEnv.GROK_HOME||process.env.GROK_HOME||join(homedir(),'.grok'),env:wbEnv}),folder);
         if(projectRules||priorInput?.instructionComponents?.projectRules?.empty===false)components.projectRules=projectRules;
       }
       const roleInstructions = components?Object.values(components).filter(Boolean).join('\n\n'):traditionalInput(executionText('worker.projectDescriptionRepositoriesForRun', { p1: runWithLanguage('en',()=>composeAgentInstructions(m.platformPrompt,m.run.roleSnapshot?.instructions??'')), p2: String(m.project.description||'').slice(0,4000), p3: executionRepositories.filter(r=>r.localRoot).map(r=>`${r.key}: ${r.localRoot}`).join('\n'), p4: runtimeGuidance(runtimeType), p5: m.task.runtimeInstructions||'' }));
@@ -542,10 +538,17 @@ async function command(m) {
           void (retained?complete():afterProcessExit(session.proc,complete));
         } else {emit(c.runId,type,p);}
       } };
-      session=keepAlive?await warmSessions.take(m.run.roleSessionId,fingerprint):null;
+      session=keepAlive?await reservation.read('take retained CLI',async()=>{
+        const retained=await warmSessions.take(m.run.roleSessionId,fingerprint);
+        if(retained && reservation.signal.aborted) {
+          retained.shutdown(); await afterProcessExit(retained.proc,()=>{});
+          reservation.signal.throwIfAborted();
+        }
+        return retained;
+      }):null;
       reservation.session=session;
-      await warmSessions.trim(occupiedSlots());
-      await writeTurnContext(contextFile,wbEnv);
+      await reservation.read('trim retired CLIs',()=>warmSessions.trim(occupiedSlots()));
+      await files.run('write turn context',contextFile,{path:contextFile,env:wbEnv});
       if(reservation.stopRequested || homeDisconnected || quitting || ws?.readyState!==1) {
         session?.shutdown();await afterProcessExit(session?.proc,()=>{});
         await bridge.stop();bridge=null;sessions.delete(c.runId);
@@ -555,7 +558,7 @@ async function command(m) {
       const sessionReuse=session?'process':m.run.resumeNativeSessionId?'resume':'new';
       if(session)instructions=instructionDelivery({runtime:runtimeType,run:m.run,prior:priorInput,instructions:roleInstructions,roleName:m.run.roleSnapshot?.name,processReused:true,components});
       if(session)session.reuse(options);else {session=new Session(options);session.quotaIdentity=sessionQuotaIdentity(runtimes.find(r=>r.type===runtimeType));}
-      sessions.set(c.runId, session);
+      reservation.session=session;
       emit(c.runId,'status',{sessionReuse,instructionFingerprint:instructions.fingerprint,instructionsInheritedFrom:instructions.inheritedFrom,
         ...(executionConfiguration?{instructionVersions:executionConfiguration.versions,instructionComponents:instructions.components,configurationState:'starting',...(instructions.configurationEventProtocol?{configurationEventProtocol:instructions.configurationEventProtocol}:{})}:{})});
       const context = source ? executionText('worker.referencedExecutionSFilesLocated', { workspace: source.workspace, p2: source.baseCommit || executionText('worker.plainDirectory'), p3: source.workspace === folder && m.run.projectScope ? executionText('worker.currentDirectorySharedDirectorySame') : m.task.mode === 'read-only' ? executionText('worker.currentDirectorySourceWorkspacePerform') : executionText('worker.directoryReadOnlyChangesFor') }) : '';
@@ -567,7 +570,7 @@ async function command(m) {
       // Only runs that write the project folder get a work materials folder: read-only, audit, review, isolated and switch
       // runs cannot write there (and independent reviewers must not see others' drafts).
       const writesProject=!m.run.reviewGuarded&&m.task.mode!=='read-only'&&!['audit','review'].includes(m.run.execution?.purpose)&&!m.run.execution?.isolated&&!m.run.switchOperationId;
-      const materials=root&&writesProject?await workMaterialsFolder(root,m.run.contextPacket?.conversationTask?.number,m.run.roleSnapshot?.name):null;
+      const materials=root&&writesProject?await files.run('prepare work materials',root,{root,task:m.run.contextPacket?.conversationTask?.number,role:m.run.roleSnapshot?.name}):null;
       const environmentHint=executionEnvironmentHint({materials,concurrentRoles:m.run.concurrentWrites===true&&!m.run.execution?.isolated&&m.task.mode!=='read-only'?(m.run.concurrentPeers||[]):null,cwd:folder,projectRoot:root,boundary,repositories:executionRepositories,inputRepositoryVersions,readOnly:m.task.mode==='read-only'||['audit','review'].includes(m.run.execution?.purpose),assigned:Boolean(m.run.deliveryId||source),sharedDocs:!m.run.execution?.isolated&&!m.run.reviewGuarded&&m.task.mode!=='read-only'&&!m.run.switchOperationId?join(root,'.workbench','docs'):null});
       // A Home that sends named parts gets the ordered layout: message and attachments first, then each titled addition.
       const parts=executionConfiguration&&m.task.inputParts?.message?m.task.inputParts:null;
@@ -580,8 +583,11 @@ async function command(m) {
       if(components)input.fixed={runtime:runtimeType,sent:Boolean(instructions.instructions),inheritedFrom:instructions.inheritedFrom||null,
         components:Object.fromEntries(Object.entries(components).map(([name,text])=>[name,{text,version:instructions.components?.[name]?.version||null}]))};
       if(instructions.inheritedFrom)input.instructionsInheritedFrom=instructions.inheritedFrom;
-      await checkNativeDriver(m);
+      await checkNativeDriver(m,reservation);
+      await reservation.read('finish launch file preparation',()=>files.close());
+      reservation.signal.throwIfAborted();
       if(db.get('runs',c.runId)?.stopRequested||session.stopping||homeDisconnected||quitting||ws?.readyState!==1){session.shutdown();await afterProcessExit(session.proc,()=>{});sessions.delete(c.runId);emit(c.runId,'status',{status:'interrupted',cliRecoveryWait:false,processSettled:true,error:tr('worker.interruptedByStopDisconnectBefore2')});return;}
+      sessions.set(c.runId,session);
       emit(c.runId, 'input', input);
       const result = session.start(input.prompt);
       await result;
@@ -615,6 +621,11 @@ async function command(m) {
       emit(c.runId,'status',{...finalStatus,runtimeRetained:warmSessions.owns(session.proc?.pid),processSettled:!warmSessions.owns(session.proc?.pid),...(m.run.discussionProtocol===2?{discussionCleanup:{turnEnded:true,toolsClosed:true,effectsKnown:false}}:{})});
     } catch (e) {
       ending=true;
+      await files.close();
+      if (reservation.signal.aborted && bridge) {
+        // The run-scoped bridge stops accepting requests synchronously. A stalled unlink must not hold the launch slot.
+        void bridge.stop().catch(error=>console.error('Launch bridge cleanup:',error.message)); bridge=null;
+      }
       const entry = sessions.get(c.runId),s=entry?.preparing?entry.session:entry;
       if(entry?.stopRequested||db.get('runs',c.runId)?.stopRequested){s?.shutdown();await afterProcessExit(s?.proc,()=>{});await bridge?.stop();bridge=null;sessions.delete(c.runId);emit(c.runId,'status',{status:'interrupted',cliRecoveryWait:false,processSettled:true,error:tr('worker.taskHadNotStartedWas')});return;}
       if(e.code==='CLI_RECOVERY_WAIT'){
@@ -627,7 +638,7 @@ async function command(m) {
       emit(c.runId, 'status', { status: 'failed', error: e.message,processSettled:true,
         ...(!s?.inputAttempted?{inputDeliveryState:'not_delivered',queueRejected:true,queueRetryable:e.queueRetryable===true}:{}),
         ...(m.run.minimalInstructions===1?{configurationState:'failed',configurationError:e.message}:{}) }); sessions.delete(c.runId);
-    } finally { await bridge?.stop(); if (sessions.get(c.runId)?.preparing) sessions.delete(c.runId);reportCapacity(); }
+    } finally { await files.close(); await bridge?.stop(); if (sessions.get(c.runId)?.preparing) sessions.delete(c.runId);reportCapacity(); }
     return;
   }
   if (c.type === 'delivery_publish') {
@@ -708,6 +719,9 @@ async function query(m,emit=send) {
   }
   const modifies=['repository_setup','repository_align','execution_receive','execution_baseline_advance','terminal_prepare','terminal_new','native_terminal_prepare','native_agents_md_write','native_session_branch','native_session_delete'].includes(m.action)&&!(m.action==='native_session_delete'&&m.path?.dryRun===true);
   const guarded=['source_inspect','source_read','read_query','project_file','file','document','artifact_source','collaboration_documents','device_read'].includes(m.action);
+  const fileQuery=['directories','workspace_check','device_read','native_file','project_files','project_file','source_read','source_inspect','read_query','file','files','document','artifact_files','artifact_source'].includes(m.action);
+  const filePath=typeof m.path==='string'?m.path:m.path?.path||m.path?.input?.path||m.path?.source?.root||m.path?.root||m.path?.workspace;
+  const queryDone=fileQuery?traceFileWait(m.id,m.action,filePath):null;
   const reply=result=>send(guarded?budgetReadReply({id:m.id,result}).message:{type:'reply',id:m.id,result});
   try {
     if(m.action==='native_takeover_state'){reply(nativeTurns.refresh(m.path));return;}
@@ -740,7 +754,10 @@ async function query(m,emit=send) {
       }else{
         const request=normalizeReadQuery(m.path.input);
         if(request.params.scopeId!==source.scopeId||request.params.sourceWorkspace.workspaceId!==source.workspaceId||request.params.sourceWorkspace.generation!==source.generation)throw readError('source_workspace_mismatch');
-        result=await executeReadQuery({request,source,
+        result=await executeReadQuery({request,source,observe:work=>{
+          const done=traceFileWait(m.id,request.recipeId,source.root);
+          return Promise.resolve().then(work).finally(done);
+        },
           workspaceCheck:async()=>{
             let git=null;
             try{
@@ -1263,7 +1280,7 @@ async function query(m,emit=send) {
       await walk(root, 0); send({ type: 'reply', id: m.id, result: { files } });
     }
   } catch (e) { send(guarded?budgetReadReply({id:m.id,error:['source_inspect','source_read','read_query'].includes(m.action)?e.code||'read_failed':e.message}).message:{type:'reply',id:m.id,error:e.message}); }
-  finally {if(modifies)db.remove('sourceSyncOperations',m.id);}
+  finally {queryDone?.();if(modifies)db.remove('sourceSyncOperations',m.id);}
 }
 // Reconcile saved startup identities after restart; PID reuse never authorizes a signal or native resume.
 recoverDeliveryCommands(db);

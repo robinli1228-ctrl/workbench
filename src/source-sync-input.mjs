@@ -35,6 +35,16 @@ export function sourceInputWaitReason(db,task,nodeId) {
   return null;
 }
 
+/** Fetch the same immutable source inputs at launch and when checking the finished overlay. */
+export function sourceInputReader(home,runId,token) {
+  async function get(input,hash) {
+    const response=await fetch(home+'/api/agent/source-inputs/'+runId+'/'+input.manifestId+(hash?'/blobs/'+hash:''),{headers:{Authorization:'Bearer '+token},signal:AbortSignal.timeout(60000)});
+    if(!response.ok) throw syncError('source_input_not_ready');
+    return hash?Buffer.from(await response.arrayBuffer()):response.json();
+  }
+  return {readManifest:input=>get(input),fetchBlob:get};
+}
+
 /** Only a newly created isolated worktree is writable here; existing/shared directories must already match. */
 export async function prepareSourceInputs({run,repositories,db,blobRoot,readManifest,fetchBlob,freshIsolated=false}) {
   const receipts=[];
