@@ -4111,9 +4111,8 @@ dialog.media-lightbox .media-nav-next { right: 10px; }
 .task-list-row > .artifact-row-body { flex: 1; }
 .task-list-row strong, .task-list-row small { overflow-wrap: anywhere; white-space: normal; }
 /* One card, no boxes inside it: hairlines under the heading and between tasks. */
-/* A slim title bar: the card's top padding, the 18 px row and a hairline. */
-.conversation-task-card { padding-top: 4px; }
-.conversation-task-card .task-card-heading { min-height: 18px; padding-bottom: 2px; border-bottom: 1px solid var(--card-hairline); }
+.conversation-task-card { padding-top: 0; }
+.conversation-task-card .task-card-heading { min-height: 40px; padding-block: 8px; border-bottom: 1px solid var(--card-hairline); }
 .conversation-task-card .task-list { display: grid; gap: 0; }
 .conversation-task-card > .workspace-note:empty { display: none; }
 .conversation-task-card .task-list-row { padding: 12px 0; border: 0; border-bottom: 1px solid var(--card-hairline); border-radius: 0; background: transparent; box-shadow: none; }
