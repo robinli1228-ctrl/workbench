@@ -68,6 +68,7 @@ import { TokenUsage, createTokenUsageBackgroundCollector } from './token-usage.m
 import { Attachments, AttachmentTransfers } from './attachments.mjs';
 import { ExecutionPlans, schedulingRules } from './execution-plans.mjs';
 import { History } from './history.mjs';
+import { HistoryIndex } from './history-index.mjs';
 import { archiveHistoricalReceipts, wakeCallOutcomes } from './result-receipts.mjs';
 import { wakeTaskReturns } from './task-return.mjs';
 import { ScheduledJobs } from './scheduled-jobs.mjs';
@@ -168,7 +169,9 @@ const coordinator = new Coordinator(db);
 const calls = new RoleCalls(db);
 const discussions=new RoleDiscussions(db,{online:id=>online(id)});
 const steering = new RoleSteering(db,calls);
-const history = new History(db);
+// Full-text index of group-chat history (its own file, rebuildable); search falls back to scanning until it is built.
+const historyIndex = new HistoryIndex({ store: db, path: join(data, 'history-index.sqlite') }).start();
+const history = new History(db, { index: historyIndex });
 const sessionTools = new SessionTools(db);
 const collaborationSessions = new CollaborationSessions(db);
 new SessionQueue(db).retire();
@@ -1328,9 +1331,9 @@ const server = http.createServer(async (req, res) => {
           const chat=typeof b.chat==='string'&&b.chat.trim()?db.listProject('groupConversations',project.id).find(c=>c.id===b.chat.trim()||c.title===b.chat.trim()):null;
           if(typeof b.chat==='string'&&b.chat.trim()&&!chat)throw new Error(tr('wbCli.nativeHistoryChat',{chats:db.listProject('groupConversations',project.id).map(c=>c.title).join(', ')||'-'}));
           const {action,project:_project,chat:_chat,caller:_caller,...input}=b,conversationId=chat?.id;
-          if(action==='read')return json(res,{project:project.name,...new History(db).read(project.id,{kind:'auto',id:input.id,offset:input.offset,version:input.version,conversationId})});
+          if(action==='read')return json(res,{project:project.name,...new History(db,{index:historyIndex}).read(project.id,{kind:'auto',id:input.id,offset:input.offset,version:input.version,conversationId})});
           if(action!=='search')throw new Error(tr('wbCli.nativeHistoryUsage'));
-          return json(res,{project:project.name,...new History(db).search(project.id,{...input,conversationId})});
+          return json(res,{project:project.name,...new History(db,{index:historyIndex}).search(project.id,{...input,conversationId})});
         }
         // Sessions-page CLIs read and write other devices as far as the session's settings allow; their own folder counts as
         // the project folder on their own device. The Worker that relays the request names the session.
@@ -1379,8 +1382,8 @@ const server = http.createServer(async (req, res) => {
         }
         // Independent-review isolation is applied to the data the read tools see, before search, pagination or summaries.
         const readView=conversationView(reviewView(db,{projectId:run.projectId,roleId:run.roleId}),run);
-        if (pathname === '/api/agent/history/search') return json(res,new History(readView).search(run.projectId,agentConversationInput(run,b)));
-        if (pathname === '/api/agent/history/read') return json(res,new History(readView).read(run.projectId,agentConversationInput(run,b)));
+        if (pathname === '/api/agent/history/search') return json(res,new History(readView,{index:historyIndex}).search(run.projectId,agentConversationInput(run,b)));
+        if (pathname === '/api/agent/history/read') return json(res,new History(readView,{index:historyIndex}).read(run.projectId,agentConversationInput(run,b)));
         if (pathname === '/api/agent/sessions/current') return json(res,sessionTools.current(run));
         if (pathname === '/api/agent/memory/search') {
           if(Object.keys(b).some(k=>!['runId','query','type','cli','device','since','limit'].includes(k)))throw new Error(tr('platformMemory.searchUsage'));

@@ -6,7 +6,7 @@ const clip = (text, limit) => { const value = String(text ?? '').replace(/\s+/g,
 const newest = (text, limit, cut = false) => { const value = String(text ?? '').replace(/\s+/g, ' ').trim(); return value.length > limit ? `…${value.slice(-limit)}` : cut && value ? `…${value}` : value; };
 // The one argument that says what a tool call is about, whichever CLI reported it.
 const DETAIL_KEYS = ['command', 'file_path', 'path', 'pattern', 'query', 'url', 'description', 'prompt'];
-function stepLine(payload = {}) {
+export function stepLine(payload = {}) {
   const item = payload.item || {}, input = item.input || item.arguments || {};
   const name = item.name || item.tool || (item.type && !['tool_use', 'tool_call'].includes(item.type) ? item.type : '') || payload.text || '';
   const detail = item.command || (typeof input === 'object' && input ? DETAIL_KEYS.map(key => input[key]).find(value => typeof value === 'string' && value) : '')

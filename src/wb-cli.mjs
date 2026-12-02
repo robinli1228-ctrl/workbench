@@ -115,6 +115,10 @@ export async function main(argv = process.argv.slice(2)) {
     if (cmd === 'setup') throw new Error(tr('wbCli.setupAssistantOnly'));
     if (cmd === 'history' && sub === 'search') return out(traditionalRecord(await agentRequest('/api/agent/history/search',{runId:process.env.WB_RUN_ID,...historySearchInput(rest)})));
     if (cmd === 'history' && sub === 'read') {
+      // wb history read RUN --at STEP: what a turn did around one step (a step a --steps search returned).
+      const atIndex=rest.indexOf('--at');
+      if(atIndex>=0){const args=[...rest];const [,value]=args.splice(atIndex,2);if(args.length!==1||!/^\d+$/.test(value||''))throw new Error(tr('wbCli.historyReadUsage'));
+        return out(traditionalRecord(await agentRequest('/api/agent/history/read',{runId:process.env.WB_RUN_ID,kind:'auto',id:args[0],at:Number(value)})));}
       if(!rest[0]||rest.length>3)throw new Error(tr('wbCli.historyReadUsage'));
       return out(historyPage(await agentRequest('/api/agent/history/read',{runId:process.env.WB_RUN_ID,kind:'auto',id:rest[0],offset:rest[1]===undefined?0:Number(rest[1]),version:rest[2]})));
     }
