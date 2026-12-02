@@ -555,6 +555,7 @@ mode 为 parallel 或 serial；purpose 为 plan/audit/develop/test/merge/migrati
   'history.timeScopeReversed': 'since 不能晚于 until',
   'history.stepsGuarded': `你正处在独立审查中，暂时不能搜各角色运行过程中的步骤。`,
   'history.stepsTooMany': `匹配的步骤太多，只列出最新的一部分；用 --since/--until、--role 或更多关键词缩小范围。`,
+  'nativeSearch.invalidQuery': `请输入 1 到 200 个字符再搜索。`,
   'history.stepsHint': `结果很少：加 --steps 还能搜各角色运行过程中说的话和做过的步骤。`,
   'history.stepsNeedTerms': `--steps 需要搜索关键词。`,
   'history.stepsUnavailable': `这里不能搜各角色运行过程中的步骤。`,

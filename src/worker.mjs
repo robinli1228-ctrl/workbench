@@ -1,5 +1,6 @@
 import {WorkerLink,workerSocketOptions,currentSocketCallback,closeWorkerSocket} from './link-liveness.mjs';
 import {runTimerCheck,CONDITION_LIMITS} from './timer-check.mjs';
+import {NativeSessionIndex,registeredSources,snippetAt} from './native-session-index.mjs';
 import {WorkerFsHealth,fsFenced,fileQuery as isFileQuery,restartAllowed,restartIdle,collectFsEvidence,runHealthChild,boundedShutdown,createWorkerExit} from './worker-fs-health.mjs';
 import {pendingFileWaits} from './worker-coordinator.mjs';
 import { WebSocket } from 'ws';
@@ -92,6 +93,8 @@ acquireWorkerLock(data);
 // Organizer folders left by runs a crash or kill cut off; with the lock held and before any request is taken, no run can be using one.
 await sweepOrganizerFolders(data);
 const db = new Store(join(data, 'worker.sqlite'));
+// Sessions page search: a rebuildable index of registered native sessions' messages; it resumes reading new history on start.
+const nativeIndex = new NativeSessionIndex({ path: join(data, 'native-search.sqlite') });nativeIndex.start();
 const identity = db.get('identity', 'node') || db.put('identity', { id: 'node', nodeId: process.env.NODE_ID || randomUUID() });
 // External session queue: turn facts per role session and short-lived reservations; nothing here writes to a CLI.
 const turnStates = new TurnStates({ nodeId: identity.nodeId }), queueSlots = new QueueSlots();
@@ -1016,6 +1019,25 @@ async function query(m,emit=send) {
       if(claimed.timeout)throw Error('The CLI did not start in time');
       reportCapacity();send({type:'reply',id:m.id,result:{id:s.id,pid:claimed.pid}});return;
     }
+    // Sessions page search: registered sessions of the asked runtimes and scope, read through this device's message index.
+    if(m.action==='native_search'){
+      const input=m.path||{},query=typeof input.query==='string'?input.query.trim().slice(0,200):'';
+      const scope=['created','group','all'].includes(input.scope)?input.scope:'all',runtimeList=(Array.isArray(input.runtimes)?input.runtimes:[]).filter(r=>['codex','claude','grok','agy'].includes(r));
+      const staged=new Set(db.list('workerNativeAgentSwitches').filter(op=>!op.published).map(op=>op.leaseId)),registry=db.list('nativeCatalogEntries').filter(e=>!staged.has(e.id));
+      const sources=[];
+      for(const runtime of runtimeList){const lists=input.lists?.[runtime]||{};sources.push(...await registeredSources(runtime,{scope,registry,managedSessions:Array.isArray(lists.managedSessions)?lists.managedSessions:[],adoptedSessions:Array.isArray(lists.adoptedSessions)?lists.adoptedSessions:[]}));}
+      nativeIndex.track(runtimeList,sources,{prune:scope==='all'});
+      // Catch up with what was written since the last pass (bounded), so the newest messages are found too.
+      await nativeIndex.step(2*1024*1024).catch(()=>{});
+      const keys=sources.map(source=>`${source.runtime}:${source.sessionId}`),byKey=new Map(sources.map(source=>[`${source.runtime}:${source.sessionId}`,source]));
+      const sessions=[];
+      for(const entry of query?nativeIndex.search({query,keys}):[]){
+        const source=byKey.get(entry.key);if(!source)continue;
+        const hits=[];for(const [i,hit] of entry.hits.entries())hits.push({id:`${source.sessionId}:${hit.offset}${hit.index?`:${hit.index}`:''}`,role:hit.role,at:hit.at,...(i<3?{snippet:await snippetAt(source.path,source.runtime,hit.offset,hit.index,query).catch(()=>'')}:{})});
+        sessions.push({item:source.item,count:entry.count,hits});
+      }
+      send({type:'reply',id:m.id,result:{sessions,searched:keys.length,progress:await nativeIndex.progress(keys)}});return;
+    }
     if(['native_sessions','native_session','native_tool_detail','native_terminal_preview','native_terminal_prepare'].includes(m.action)) {
       const input=m.path||{},runtime=input.runtime;
       // Reading history and opening iTerm need the CLI installed, not signed in: a signed-out CLI opens in iTerm, where the
@@ -1322,7 +1344,7 @@ function connect() {
     send({ type: 'register', nativeTurns: nativeTurns?.activeIds?.() || [], node: { id: identity.nodeId, name: process.env.NODE_NAME || hostname(), platform: systemPlatform,link:linkView(),organizerBusy:organizerRunning,
       nodeKind: resolveNodeKind(process.env.NODE_KIND, systemPlatform),softwareVersion,
       remoteDesktopUrl: normalizeRemoteDesktopUrl(process.env.REMOTE_DESKTOP_URL),
-      workspaceRoot:defaultRoot,warmSessions:warmSessions.snapshot(), capabilities: { repositoryAlign:1,timerConditions:process.platform==='win32'?0:1,deviceRead:3,concurrentWrites:1,recordedArtifacts:1,nativeToolDetails:1,reviewDeliveries:1,localFolderSelection:folderAccess.local?1:0,permissionScopes:workerPermissionScopes(systemPlatform),permissionContract:PERMISSION_CONTRACT_VERSION,nativeDefaultFolder:1,nativeProjectFolder:1,nativeAgentsMd:1,groupConversations:1,projectTeamCopy:1,nativeSessions:2,nativeSessionOwnership:1,nativeHistoryPages:1,dataRetention:1,nativeSideAsk:1,groupSideAsk:1,groupSideAskPrevious:1,nativePageInstructions:1,nativeSupplement:1,groupSupplement:1,roleCompaction:1,nativeAgentSwitch:1,nativeTakeover:1,nativeTakeoverRefresh:1,nativePageOpen:1,nativeFiles:1,nativeControls:1,nativeTurns:3,cliRecovery:1,minimalInstructions:1,terminalFresh:1,terminalControl:['darwin','linux'].includes(systemPlatform)?1:0,terminalAutoReturn:1,cliCapacity:1,roleSwitch:1,sourceSync:1,syncLaunchDeferral:1,sourceSyncBatching:1,sourceSyncDirectory:1,sourceSyncMetadataMode:1,sourceSyncOutputs:1,sourceSyncTools:1,sourceSyncChanges:1,projectFiles:1,openProjectFolder:systemPlatform==='darwin'&&resolveNodeKind(process.env.NODE_KIND,systemPlatform)==='local'?1:0,peerStatus:1,...discussionCapabilities(),summaryBatches:1,memoryOrganizer:1,stableInstructions:1,warmSessions:1,gitVersions:1,attachmentTransfer:1,mediaStream:1,mediaPace:1,workspaceGit:1,nativeSessionTitle:1,nativeBranch:1,managedResume:1,sessionTools:1,timerTools:1,terminalResume:1,collaborationTools:2,sessionQueue:2,executionScheduling:1,attachments:1, projectSpace:1, workspaceBindings: true, roomRoles: true, projectBrowser: true, directoryCreate:1, runtimeDiscovery: true, tokenUsage:1, coordinationVersion: 1, projectSetup: 1 }, allowedRoots: roots, runtimes, capacity } });
+      workspaceRoot:defaultRoot,warmSessions:warmSessions.snapshot(), capabilities: { repositoryAlign:1,timerConditions:process.platform==='win32'?0:1,nativeSearch:1,deviceRead:3,concurrentWrites:1,recordedArtifacts:1,nativeToolDetails:1,reviewDeliveries:1,localFolderSelection:folderAccess.local?1:0,permissionScopes:workerPermissionScopes(systemPlatform),permissionContract:PERMISSION_CONTRACT_VERSION,nativeDefaultFolder:1,nativeProjectFolder:1,nativeAgentsMd:1,groupConversations:1,projectTeamCopy:1,nativeSessions:2,nativeSessionOwnership:1,nativeHistoryPages:1,dataRetention:1,nativeSideAsk:1,groupSideAsk:1,groupSideAskPrevious:1,nativePageInstructions:1,nativeSupplement:1,groupSupplement:1,roleCompaction:1,nativeAgentSwitch:1,nativeTakeover:1,nativeTakeoverRefresh:1,nativePageOpen:1,nativeFiles:1,nativeControls:1,nativeTurns:3,cliRecovery:1,minimalInstructions:1,terminalFresh:1,terminalControl:['darwin','linux'].includes(systemPlatform)?1:0,terminalAutoReturn:1,cliCapacity:1,roleSwitch:1,sourceSync:1,syncLaunchDeferral:1,sourceSyncBatching:1,sourceSyncDirectory:1,sourceSyncMetadataMode:1,sourceSyncOutputs:1,sourceSyncTools:1,sourceSyncChanges:1,projectFiles:1,openProjectFolder:systemPlatform==='darwin'&&resolveNodeKind(process.env.NODE_KIND,systemPlatform)==='local'?1:0,peerStatus:1,...discussionCapabilities(),summaryBatches:1,memoryOrganizer:1,stableInstructions:1,warmSessions:1,gitVersions:1,attachmentTransfer:1,mediaStream:1,mediaPace:1,workspaceGit:1,nativeSessionTitle:1,nativeBranch:1,managedResume:1,sessionTools:1,timerTools:1,terminalResume:1,collaborationTools:2,sessionQueue:2,executionScheduling:1,attachments:1, projectSpace:1, workspaceBindings: true, roomRoles: true, projectBrowser: true, directoryCreate:1, runtimeDiscovery: true, tokenUsage:1, coordinationVersion: 1, projectSetup: 1 }, allowedRoots: roots, runtimes, capacity } });
   });
   socket.on('message', async bytes => {
     if(socket!==ws)return;link.inbound();
