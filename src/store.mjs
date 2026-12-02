@@ -198,6 +198,10 @@ export class Store {
   latestConversationMessageId(projectId,conversationId,{visibleOnly=false,finalReply=false}={}) {
     return this.db.prepare(`SELECT id FROM records WHERE kind='roomMessages' AND json_extract(data,'$.projectId')=? AND CASE WHEN COALESCE(json_extract(data,'$.conversationId'),0) IN (0,'') THEN json_extract(data,'$.projectId') ELSE json_extract(data,'$.conversationId') END=? AND COALESCE(json_extract(data,'$.kind'),'')!='summary'${visibleOnly?" AND COALESCE(json_extract(data,'$.visibility'),'')!='internal'":''}${finalReply?" AND id LIKE 'result-%' AND json_extract(data,'$.sender')='agent'":''} ORDER BY rowid DESC LIMIT 1`).get(projectId,conversationId)?.id||null;
   }
+  /** When a person last wrote in this chat (ISO time), or null; timer reminders are posted as the owner and do not count. */
+  latestHumanMessageAt(projectId,conversationId=projectId) {
+    return this.db.prepare("SELECT MAX(json_extract(data,'$.createdAt')) AS at FROM records WHERE kind='roomMessages' AND json_extract(data,'$.projectId')=? AND json_extract(data,'$.sender')='human' AND json_extract(data,'$.scheduledJobId') IS NULL AND CASE WHEN COALESCE(json_extract(data,'$.conversationId'),0) IN (0,'') THEN json_extract(data,'$.projectId') ELSE json_extract(data,'$.conversationId') END=?").get(projectId,conversationId)?.at||null;
+  }
   metadataBaselines(projectId,repositoryId,generation) {
     return this.db.prepare("SELECT data FROM records WHERE kind='sourceSyncMetadataBaselines' AND json_extract(data,'$.projectId')=? AND json_extract(data,'$.repositoryId')=?"+(generation===undefined?"":" AND json_extract(data,'$.generation')=?")).all(projectId,repositoryId,...(generation===undefined?[]:[generation])).map(r=>JSON.parse(r.data));
   }

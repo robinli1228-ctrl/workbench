@@ -414,7 +414,7 @@ ask 接受后马上结束回合释放容量；已经提交业务报告则结束�
   'executionPlans.executionSchedulingYouOnlyAssign': `执行调度：你只分配、核对和汇总，不直接写业务代码或详细业务计划。
 一个 @ 工作角色直接执行；多个 @ 已交给你评估，必须覆盖用户点名的所有角色。复杂计划先安排规划角色，不能自己替代。
 先 wb discuss peers 获取真实角色。同一条指令发给一个或多个角色用 wb call，每个接收人重复一个 --role；有步骤依赖时记在任务计划中，核对前一步结果后再派下一步。
-只有收到明确的墙钟时间/周期需求才用 wb timer；它只管理当前项目定时任务。先 wb timer list 避免重复创建，写操作使用稳定 requestId。进度巡检健康时不唤醒模型，有新异常才通知你；不要把普通工作循环设为高频巡检。
+只有收到明确的墙钟时间/周期需求才用 wb timer；要等外部结果（CI、部署、长任务）就用它的 type when，平台替你跑检查命令、满足后叫醒你一次，不要用短间隔提醒去轮询。它只管理当前项目定时任务。先 wb timer list 避免重复创建，写操作使用稳定 requestId。进度巡检健康时不唤醒模型，有新异常才通知你；不要把普通工作循环设为高频巡检。
 格式：{"id":"稳定编号","reason":"为什么这样安排","stages":[{"title":"独立审核","mode":"serial","members":[{"role":"角色名","purpose":"audit","text":"具体要求","writeRepositories":[]}]}]}
 mode 为 parallel 或 serial；purpose 为 plan/audit/develop/test/merge/migration/deploy/production。顶层 repositories 可列出本次实际需要读写的仓库 key，省略则全部准备；角色权限不改变。
 审核默认依次执行，每位审核者一个串行阶段；仅在用户明确要求时安排独立并行审核。不同仓库开发可并行，writeRepositories 填仓库 key；同一模块并行开发必须紧跟一个单人 merge 阶段再测试。计划、开发、测试各占独立阶段；数据库迁移、部署、生产操作只能串行独占。
@@ -1345,7 +1345,7 @@ mode 为 parallel 或 serial；purpose 为 plan/audit/develop/test/merge/migrati
   'runtimeProbe.installedButPlatformHasNot': '已安装，但平台尚未接入此 CLI 的执行适配器',
   // src/scheduled-jobs.mjs
   'scheduledJobs.unableCalculateNextRunTime': '无法计算下一次执行时间',
-  'scheduledJobs.scheduleTypeMustBeOnce': '日程类型必须是 once、interval、daily 或 weekly',
+  'scheduledJobs.scheduleTypeMustBeOnce': '日程类型必须是 once、interval、daily、weekly 或 when',
   'scheduledJobs.progressInspectionCanOnlyUse': '进度巡检只能使用间隔日程',
   'scheduledJobs.oneTimeScheduleMustBe': '单次时间必须是带时区的有效 ISO 时间',
   'scheduledJobs.intervalMustBeAtLeast': '间隔至少 {minimum} 分钟且不超过一年',
@@ -1636,6 +1636,7 @@ wb timer create|update|pause|resume|delete '<JSON>'
                      定时提醒：到点在群里叫醒指定角色。任何角色都可以给自己设；总管还可以给别人设。create/update 带稳定 requestId，update 还要 id、revision 和完整的 name、description、时间设置；pause/resume/delete 只要编号：wb timer delete 编号。单次提醒触发后自动删除。不写 roleId 就是提醒自己。
                      例：wb timer create '{"requestId":"remind-1","name":"复查","description":"复查部署结果","type":"once","onceAt":"2026-10-25T09:00:00+08:00"}'
                      重复检查用 interval（最短 5 分钟），说明写一次固定的；提醒消息里写着它的编号，做完了用 wb timer delete 编号 停掉，不要每次重建单次提醒。例：wb timer create '{"requestId":"check-1","name":"跟进","description":"查看 T16 是否完成","type":"interval","intervalMinutes":5}'
+                     等外部结果（CI、部署、长任务）用 type when（只能叫醒自己，且需要设备权限）：平台每 everyMinutes 分钟（1-60，默认 2）用 /bin/sh 在你的设备和项目文件夹里跑一次 command（不调用模型、不花 token，stderr 并入输出），满足 until 就叫醒你一次：success（退出码 0，默认）、failure（其他退出码）、change（成功的检查输出与第一次成功时不同）。每次检查必须在 30 秒内结束：用快速查询状态的命令（gh pr checks、curl），不要用会一直等的命令（gh run watch、rollout status）。expiresInMinutes（5-1440，默认 360）到期也会叫醒你；命令无法执行（退出码 126/127、文件夹不可用）会立刻叫醒。条件定时不能 update。例：wb timer create '{"requestId":"up-1","name":"等部署","description":"服务能访问后跑冒烟测试","type":"when","command":"curl -fsS http://localhost:8080/health","until":"success"}'
 wb deliver [--review] [--repo key或id]... 编号 完整SHA|auto 说明
                      --repo 可重复，仅用于审核；auto 读取所选 HEAD。审核 SHA 须明确对应一个仓，有歧义时指定 --repo。
                      跨设备交付一个提交，交付会自动推送；auto 取本轮所有仓库的当前 HEAD。--review 只给审核用：发布固定审核分支、在独立目录接收，不推进项目基线
@@ -2057,6 +2058,46 @@ wb setup propose '<JSON>'  提交配置卡片，等用户确认`,
   'scheduledJobs.reminderText': `定时提醒「{name}」：{text}`,
   'scheduledJobs.reminderTextRepeating': `定时提醒「{name}」（不再需要时用 wb timer delete {id} 关掉）：{text}`,
   'scheduledJobs.reminderSender': `定时提醒`,
+  'scheduledJobs.conditionRolesOnly': `条件定时（type when）只能由正在工作的角色用 wb timer 设置：检查在该角色的设备和项目文件夹里执行。`,
+  'scheduledJobs.conditionCommandInvalid': `command 必须是 1 到 {max} 个字符的检查命令。`,
+  'scheduledJobs.conditionUntilInvalid': `until 只能是 success、failure 或 change。`,
+  'scheduledJobs.conditionEveryInvalid': `everyMinutes 必须是 {min} 到 {max} 之间的整数。`,
+  'scheduledJobs.conditionExpiresInvalid': `expiresInMinutes 必须是 {min} 到 {max} 之间的整数。`,
+  'scheduledJobs.conditionNoUpdate': `条件定时不能修改：删掉后重新设一个。`,
+  'scheduledJobs.conditionTooMany': `这个群聊已有 {count} 个条件定时，先删掉不需要的。`,
+  'scheduledJobs.conditionHourly': `这个群聊的条件定时一小时内已叫醒角色 {count} 次；先等等，或者问用户怎么办。`,
+  'scheduledJobs.conditionRearm': `用户上次发言后，你已经为同一个条件设过 {count} 次。别再等了：把情况告诉主管或用户。`,
+  'scheduledJobs.conditionUnsupported': `你所在设备的 Worker 版本太旧，不支持条件定时，需要先升级。`,
+  'scheduledJobs.conditionCheckFailed': `条件定时检查出错：`,
+  'scheduledJobs.conditionPhrase': `命令 \`{command}\` {until}`,
+  'scheduledJobs.conditionUntil.success': `运行成功`,
+  'scheduledJobs.conditionUntil.failure': `运行失败`,
+  'scheduledJobs.conditionUntil.change': `输出与第一次检查不同`,
+  'scheduledJobs.conditionOutput': `
+最后的输出：
+\`\`\`
+{output}
+\`\`\``,
+  'scheduledJobs.conditionMetText': `条件定时「{name}」已满足：{condition}（{result}）。{output}
+你当时的说明：{text}`,
+  'scheduledJobs.conditionExpiredText': `条件定时「{name}」已到期：{condition} 一直没有发生（最后一次检查：{result}）。{output}
+你当时的说明：{text}`,
+  'scheduledJobs.conditionErrorText': `条件定时「{name}」已停止：检查命令无法执行（{result}）。{output}
+如果还需要，改好命令后再设一次。你当时的说明：{text}`,
+  'scheduledJobs.conditionNotChecked': `还没检查过`,
+  'scheduledJobs.conditionState.offline': `设备当时离线`,
+  'scheduledJobs.conditionState.unsupported': `设备的 Worker 版本太旧`,
+  'scheduledJobs.conditionState.unreachable': `没收到设备的回复`,
+  'scheduledJobs.conditionCannotRun': `无法执行：{message}`,
+  'scheduledJobs.conditionTimedOut': `{seconds} 秒内没结束，已停止`,
+  'scheduledJobs.conditionNotFound': `退出码 {code}：命令不存在或无法执行`,
+  'scheduledJobs.conditionExit': `退出码 {code}`,
+  'scheduledJobs.conditionSelfOnly': `条件定时只能叫醒设置它的角色自己，检查在这个角色的设备上执行。`,
+  'scheduledJobs.conditionNeedsDevice': `条件定时的检查以设备的完整权限执行，只有在普通轮次里拥有设备权限的角色才能设置（只读、评审或仅限项目的轮次不行）。`,
+  'scheduledJobs.conditionRoleWakes': `用户上次发言后，你的条件定时已经叫醒你 {count} 次。别再等了：把情况告诉主管或用户。`,
+  'scheduledJobs.conditionState.restricted': `这个角色已不再有设备权限`,
+  'scheduledJobs.conditionTooMuchOutput': `输出超过 16 MB`,
+  'scheduledJobs.autoPausedNotice': `定时任务「{name}」连续 {count} 次失败，已自动暂停。排除原因后在定时任务页恢复。`,
   'executionPlans.exclusiveStageOutsidePlan': `迁移、部署、生产操作不能放进执行计划：计划按派活完成自动推进，没有人核对前面的结果。先跑完前面的阶段，你核对后再单独派这一步。`,
   // src/platform-memory.mjs
   'platformMemory.type.decision': `决定`,
