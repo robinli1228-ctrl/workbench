@@ -9,6 +9,7 @@ import {renderRetiredCommandWarning} from './retired-commands.js';
 import {createConversationTaskUI} from './conversation-tasks.js';
 import {createDataSettingsUI} from './data-settings.js';
 import {createRemoteAccessSettingsUI} from './remote-access-settings.js';
+import {createNotificationSettings,startPresence} from './notification-settings.js';
 import { t, getLanguage, setLanguage, onLanguageChange, syncLanguageWithBackend, dateLocale } from './i18n.js';
 import { trackLoading } from './load-bar.js';
 import {activityBlock,classifyStep,createPreviewSheet,taskBlock,stepTitle,elapsedText} from './native-transcript.js';
@@ -295,6 +296,11 @@ function viewportHeight() { document.documentElement.style.setProperty('--app-he
 window.visualViewport?.addEventListener('resize', viewportHeight); window.addEventListener('resize', viewportHeight); viewportHeight();
 
 const remoteAccessUI=createRemoteAccessSettingsUI({root:document.querySelector('#remote-access-settings'),api});
+const notificationUI=createNotificationSettings({api});
+// Home skips notifying the group chat this page shows while it is visible; a share link never reports.
+const presence=startPresence({api,configured:()=>!document.documentElement.dataset.share&&notificationUI.configured(),
+  chat:()=>document.body.dataset.navigationMode==='groups'&&app.view!=='settings'&&app.selectedProjectId?{projectId:app.selectedProjectId,conversationId:app.selectedConversationId||app.selectedProjectId}:null});
+if(!document.documentElement.dataset.share)void notificationUI.refresh();
 function openSettings(value = 'general') {
   // A share link has no settings page (it is hidden), so entries that would open it do nothing there.
   if (document.documentElement.dataset.share) return;
@@ -305,7 +311,7 @@ function openSettings(value = 'general') {
   app.settingsTab = activateSettingsTab(dom.settingsPage, tab);
   if (dom.apiToken) dom.apiToken.value = app.token;
   renderSettingsDevices();
-  platformUI.refresh(); spacesUI.refresh(); tokenUI.refresh();
+  platformUI.refresh(); spacesUI.refresh(); tokenUI.refresh(); void notificationUI.refresh();
   if (tab === 'usage') tokenUI.show({resetScroll:true});
   if (tab === 'data') dataUI.show();
   if (tab === 'memory') { renderMemoryOrganizer(); void memoryUI.load(); }
@@ -676,7 +682,8 @@ function render() {
   if(app.selectedConversationId)sessionStorage.setItem('agent-workbench.conversation',app.selectedConversationId);
   else sessionStorage.removeItem('agent-workbench.conversation');
   if (app.selectedTaskId) sessionStorage.setItem('agent-workbench.task', app.selectedTaskId);
-  rememberPlace();
+  // A microtask: render can run while this module is still starting, before presence exists.
+  rememberPlace();queueMicrotask(()=>presence.changed());
   renderProjects();
   teamCopyUI.sync();
   renderRoles();

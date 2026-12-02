@@ -19,6 +19,10 @@ node src/cli.mjs open-settings --config xxxxx
 
 `xxxxx` is an absolute private configuration path. Initialization never overwrites existing files. Home's private `REMOTE_ACCESS_CONFIG` points to this same file; otherwise Home looks beneath its own data directory. No credential scanning occurs. Changing an IP does not provision a server or determine its domain automatically.
 
+## Phone notifications (optional)
+
+`ops/install-push.sh` installs the push server phones subscribe to, on this same relay: `sudo bash install-push.sh`. It runs ntfy on loopback behind the existing site at `/wb-push/`, with token-only access, and prints one `wbpush:` line to paste into Home: Settings → Basic Settings → Phone notifications. The Android app then turns notifications on for that phone. Running it again keeps the same topic and tokens.
+
 ## Security and behavior
 
 - The relay server terminates TLS and is trusted. Login grants the original Home web permissions, not a read-only guest role.
