@@ -82,12 +82,15 @@ export class NativeSessionIndex {
       if (spent >= budget) return true;
       let info;
       try { info = await stat(row.path); } catch { continue; }
-      const ino = `${info.dev}:${info.ino}`, head = await headOf(row.path);
+      // The file is the same one when its identity holds and the start already read is unchanged (a growing file keeps its start).
+      const ino = `${info.dev}:${info.ino}`, [headLength, headHash] = String(row.head || '0:').split(':');
+      const same = row.ino === ino && info.size >= row.offset && (await headOf(row.path, Number(headLength) || 0)) === headHash;
       let offset = row.offset;
-      if (row.ino && (row.ino !== ino || info.size < row.offset || row.head !== head)) { this.index.removeRun(row.key); offset = 0; }
-      if (offset >= info.size && row.ino === ino && row.head === head) continue;
+      if (row.ino && !same) { this.index.removeRun(row.key); offset = 0; }
+      if (offset >= info.size && same) continue;
       const to = Math.min(info.size, offset + budget - spent), read = await this.#read(row, offset, to);
       spent += Math.max(1, to - offset);
+      const length = Math.min(4096, read.end), head = `${length}:${await headOf(row.path, length)}`;
       this.index.db.prepare('UPDATE sources SET ino=?,size=?,mtime=?,offset=?,head=? WHERE key=?').run(ino, info.size, info.mtimeMs, read.end, head, row.key);
       // Stopped by the budget before the end of the file: more is waiting. Reaching the end with an unfinished line is not.
       if (to < info.size) return true;
@@ -153,9 +156,10 @@ function messagesOf(row, line, offset) {
   return docs;
 }
 
-async function headOf(path) {
+/** A hash of the first `length` bytes (at most 4 KB) of a file. */
+async function headOf(path, length) {
   const handle = await open(path, 'r');
-  try { const buffer = Buffer.alloc(4096); const { bytesRead } = await handle.read(buffer, 0, 4096, 0); return createHash('sha256').update(buffer.subarray(0, bytesRead)).digest('hex'); }
+  try { const buffer = Buffer.alloc(Math.min(4096, length)); const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0); return createHash('sha256').update(buffer.subarray(0, bytesRead)).digest('hex'); }
   finally { await handle.close(); }
 }
 

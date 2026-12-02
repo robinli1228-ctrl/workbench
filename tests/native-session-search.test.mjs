@@ -54,6 +54,12 @@ test('only new bytes are read; a replaced file starts over; an unfinished line w
     await appendFile(path, 'estion"}}\n');
     await drain(index);
     assert.equal(index.search({ query: 'cursor question', keys: ['claude:s1'] })[0].count, 1);
+    // A small growing file is read on from where it was, not started over on each append.
+    const before = index.index.db.prepare("SELECT COUNT(*) AS n FROM docs").get().n;
+    await appendFile(path, claudeUser('third question', '2026-12-01T03:00:00Z'));
+    await drain(index);
+    assert.equal(index.index.db.prepare("SELECT COUNT(*) AS n FROM docs").get().n, before + 1);
+    // A same-size rewrite of the start is a replaced file.
     await writeFile(path, claudeUser('brand new content', '2026-12-02T00:00:00Z'));
     await drain(index);
     assert.deepEqual(index.search({ query: 'first question', keys: ['claude:s1'] }), []);
