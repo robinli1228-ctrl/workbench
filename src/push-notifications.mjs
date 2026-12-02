@@ -165,7 +165,9 @@ export class PushNotifications {
         continue;
       }
       state.items = state.items.filter(entry => entry.key !== key);
-      state.items.push({ id: message.id, key, kind: item.kind, text: plainLine(item.text), role: item.role,
+      const seenThrough = state.readThrough?.[JSON.stringify([item.projectId, item.conversationId])] || 0;
+      if (seq <= seenThrough) continue;
+      state.items.push({ id: message.id, seq, key, kind: item.kind, text: plainLine(item.text), role: item.role,
         projectId: item.projectId, conversationId: item.conversationId, chat: this.#chatName(item.projectId, item.conversationId) });
     }
     if (!previous || receipts.length) this.db.put('pushNotifications', state);
@@ -174,10 +176,42 @@ export class PushNotifications {
       const run = this.db.get('runs', card.runId);
       if (!run?.projectId || this.db.get('projects', run.projectId)?.systemConfig) continue;
       const conversationId = conversationIdOf(run);
+      if (state.seenCards?.includes(card.id)) continue;
       cards.push({ id: card.id, kind: 'approval', projectId: run.projectId, conversationId,
         chat: this.#chatName(run.projectId, conversationId), role: run.roleSnapshot?.name || '', text: plainLine(cardText(card)) });
     }
     return [...cards, ...state.items.slice().reverse()];
+  }
+
+  /** A foreground owner view acknowledges only its confirmed chat snapshot. Reading a card never decides it. */
+  readDesktopChat({ projectId, conversationId, receiptCursor, approvalIds = [] }) {
+    if (typeof projectId !== 'string' || !projectId || typeof conversationId !== 'string' || !conversationId ||
+        !Number.isSafeInteger(receiptCursor) || receiptCursor < 0 || receiptCursor > this.db.latestReceiptSeq() ||
+        !Array.isArray(approvalIds) || approvalIds.length > 200 || approvalIds.some(id => typeof id !== 'string')) {
+      throw new Error('Invalid chat read receipt');
+    }
+    const state = this.db.get('pushNotifications', 'desktop');
+    if (!state) return false;
+    const key = JSON.stringify([projectId, conversationId]);
+    const previous = state.readThrough?.[key] || 0;
+    const cursor = Math.max(previous, receiptCursor);
+    const pending = this.db.pendingApprovals();
+    const seen = new Set(state.seenCards || []);
+    const seenCards = pending.filter(card => {
+      if (seen.has(card.id)) return true;
+      if (!approvalIds.includes(card.id)) return false;
+      const run = this.db.get('runs', card.runId);
+      return run?.projectId === projectId && conversationIdOf(run) === conversationId;
+    }).map(card => card.id).sort();
+    let legacySeqs;
+    const items = state.items.filter(item => {
+      if (item.projectId !== projectId || item.conversationId !== conversationId) return true;
+      const seq = item.seq ?? (legacySeqs ??= this.db.receiptSeqs(projectId)).get(item.id);
+      return seq === undefined || seq > cursor;
+    });
+    if (cursor === previous && items.length === state.items.length && JSON.stringify(seenCards) === JSON.stringify(state.seenCards || [])) return false;
+    this.db.put('pushNotifications', { ...state, items, seenCards, readThrough: { ...state.readThrough, [key]:cursor } });
+    return items.length !== state.items.length || seenCards.some(id => !seen.has(id));
   }
 
   /** Acknowledgement only removes the exact reminder seen by the user. Live approval cards follow their source status. */

@@ -91,12 +91,31 @@ export function startPresence({ api, chat, configured }) {
   return { changed: () => send(false), stop: () => clearInterval(timer) };
 }
 
+/** Report after rendering. A failed write retries on the next state refresh; identical writes do not keep Home busy. */
+export function createChatReadReporter({api, snapshot, changed}) {
+  let last, sending = false;
+  return async function report() {
+    const receipt = snapshot();
+    if (!receipt) { last = undefined; return; }
+    if (sending) return;
+    const key = JSON.stringify(receipt);
+    if (key === last) return;
+    sending = true;
+    try {
+      await api('/api/notifications/desktop/read', {method:'POST', json:receipt});
+      last = key;
+      changed();
+    } catch { /* A later foreground refresh retries this receipt. */ }
+    finally { sending = false; }
+  };
+}
+
 /** An installed Mac workspace receives Home reminders even without a phone or relay subscription. */
 export function createDesktopAttention({ api, openChat }) {
   const button = document.querySelector('#desktop-attention-button');
   const supported = /Mac/.test(navigator.platform) && matchMedia('(display-mode: standalone)').matches
     && !document.documentElement.dataset.share && typeof navigator.setAppBadge === 'function';
-  if (!button || !supported) return { refresh() {} };
+  if (!button || document.documentElement.dataset.share || (!supported && !APP())) return { refresh() {} };
   const dialog = document.querySelector('#desktop-attention-dialog');
   const list = dialog.querySelector('[data-desktop-items]'), status = dialog.querySelector('[data-desktop-status]');
   let busy = false, snapshot, lastCount;
@@ -133,17 +152,21 @@ export function createDesktopAttention({ api, openChat }) {
     if (busy) return;
     busy = true;
     try {
-      const items = await api('/api/notifications/desktop');
+      let items = await api('/api/notifications/desktop');
+      const tests = dialog.open && document.visibilityState === 'visible' ? items.filter(item => item.kind === 'test') : [];
+      if (tests.length) {
+        items = await api('/api/notifications/desktop/ack', {method:'POST', json:{ids:tests.map(item => item.id)}});
+      }
       render(items);
-      if (lastCount !== items.length) {
+      if (supported && lastCount !== items.length) {
         if (items.length) await navigator.setAppBadge(items.length); else await navigator.clearAppBadge();
         lastCount = items.length;
       }
-      status.textContent = '';
+      if (tests.length) status.textContent = t('Test reminder marked as read.');
     } catch (error) { status.textContent = error.message; }
     finally { busy = false; }
   }
-  button.onclick = () => { dialog.showModal(); void refresh(); };
+  button.onclick = () => { status.textContent = ''; dialog.showModal(); void refresh(); };
   dialog.querySelector('[data-desktop-test]').onclick = async () => {
     try { await api('/api/notifications/desktop/test', {method:'POST', json:{}}); await refresh(); }
     catch (error) { status.textContent = error.message; }

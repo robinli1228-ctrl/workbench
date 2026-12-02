@@ -1261,7 +1261,11 @@ const server = http.createServer(async (req, res) => {
       if (pathname === '/api/notifications' && req.method === 'GET') return json(res,pushNotifications.view());
       if (pathname === '/api/notifications' && req.method === 'POST') { const b=await body(req,8000);return json(res,pushNotifications.configure({code:b.code,events:b.events})); }
       if (pathname === '/api/notifications/desktop' && req.method === 'GET') return json(res,pushNotifications.desktopInbox());
-      if (pathname === '/api/notifications/desktop/ack' && req.method === 'POST') return json(res,pushNotifications.acknowledgeDesktop((await body(req,8000)).ids));
+      if (pathname === '/api/notifications/desktop/read' && req.method === 'POST') {
+        if (pushNotifications.readDesktopChat(await body(req,16000))) change();
+        return json(res,{ok:true});
+      }
+      if (pathname === '/api/notifications/desktop/ack' && req.method === 'POST') { const items=pushNotifications.acknowledgeDesktop((await body(req,8000)).ids); change(); return json(res,items); }
       if (pathname === '/api/notifications/desktop/test' && req.method === 'POST') {
         pushNotifications.desktopInbox(); pushNotifications.testDesktop(); change(); return json(res,{ok:true});
       }

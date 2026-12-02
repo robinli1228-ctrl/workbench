@@ -557,6 +557,7 @@ export default {
   'Verifying': '验证中',
   'Waiting for device receipts': '等待设备接收确认',
   'Resolved': '已解决',
+  'Test reminder marked as read.': '测试通知已读。',
   'Needs attention': '需要处理',
   'Worker update required': '需要升级 Worker',
   'Waiting for devices: {names}': '等待设备：{names}',
@@ -1257,6 +1258,7 @@ export default {
   'No device folder bound successfully yet; see the configuration records for the failure reason.': '尚未成功绑定设备目录，请在配置记录中查看失败原因。',
   'Pending confirmation': '待确认',
   'Configured': '配置完成',
+  'Test reminder marked as read.': '测试通知已读。',
   'Needs attention': '需要处理',
   'Rejected': '已拒绝',
   'Prepare repository {key}: {repoUrl}\nDevice: {v}\nFolder is computed by project settings': '准备仓库 {key}：{repoUrl}\n设备：{v}\n目录由项目设置计算',
@@ -2418,6 +2420,7 @@ export default {
   "since {time}": "{time} 起",
   "under a second": "不到 1 秒",
   // Phone notifications (public/notification-settings.js)
+  'Test reminder marked as read.': '测试通知已读。',
   'Needs attention': '待关注',
   'Nothing needs your attention.': '当前没有待关注事项。',
   'Acknowledge reminder': '已知悉',

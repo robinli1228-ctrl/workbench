@@ -9,7 +9,7 @@ import {renderRetiredCommandWarning} from './retired-commands.js';
 import {createConversationTaskUI} from './conversation-tasks.js';
 import {createDataSettingsUI} from './data-settings.js';
 import {createRemoteAccessSettingsUI} from './remote-access-settings.js';
-import {createDesktopAttention,createNotificationSettings,startPresence} from './notification-settings.js';
+import {createChatReadReporter,createDesktopAttention,createNotificationSettings,startPresence} from './notification-settings.js';
 import { t, getLanguage, setLanguage, onLanguageChange, syncLanguageWithBackend, dateLocale } from './i18n.js';
 import { trackLoading } from './load-bar.js';
 import {activityBlock,classifyStep,createPreviewSheet,taskBlock,stepTitle,elapsedText} from './native-transcript.js';
@@ -298,8 +298,17 @@ window.visualViewport?.addEventListener('resize', viewportHeight); window.addEve
 const remoteAccessUI=createRemoteAccessSettingsUI({root:document.querySelector('#remote-access-settings'),api});
 const notificationUI=createNotificationSettings({api});
 const desktopAttention=createDesktopAttention({api,openChat:async item=>{
-  selectProject(item.projectId,item.conversationId); render(); await refreshState({quiet:true});
+  if(nativeSessionUI.active())document.querySelector('button[data-mode="groups"]').click();
+  selectProject(item.projectId,item.conversationId); closeSettings(); mobilePanel('chat'); render(); await refreshState({quiet:true});
 }});
+const reportChatRead=createChatReadReporter({api, snapshot:()=>{
+  if(document.documentElement.dataset.share || document.visibilityState!=='visible' ||
+      document.body.dataset.navigationMode!=='groups' || app.view==='settings' || (drawers.isMobile() && document.body.dataset.mobilePanel!=='chat') || document.querySelector('dialog[open]'))return null;
+  return room.readReceipt(app.selectedProjectId,app.selectedConversationId||app.selectedProjectId);
+}, changed:()=>desktopAttention.refresh()});
+document.addEventListener('visibilitychange',reportChatRead);
+document.addEventListener('workbench:mobile-panel',reportChatRead);
+document.addEventListener('close',reportChatRead,true);
 // Home skips notifying the group chat this page shows while it is visible; a share link never reports.
 const presence=startPresence({api,configured:()=>!document.documentElement.dataset.share&&notificationUI.configured(),
   chat:()=>document.body.dataset.navigationMode==='groups'&&app.view!=='settings'&&app.selectedProjectId?{projectId:app.selectedProjectId,conversationId:app.selectedConversationId||app.selectedProjectId}:null});
@@ -707,7 +716,7 @@ function render() {
   platformUI.refresh(); spacesUI.refresh(); memoryUI.refresh();
   // The open usage page follows devices going on or offline and devices being added or removed.
   if (app.view === 'settings' && app.settingsTab === 'usage') tokenUI.refresh();
-  if(!nativeSessionUI.active())void room.refresh(app.data, app.selectedProjectId,app.selectedConversationId);
+  if(!nativeSessionUI.active())void room.refresh(app.data, app.selectedProjectId,app.selectedConversationId).then(reportChatRead);
   nativeSessionUI.sync();
 }
 

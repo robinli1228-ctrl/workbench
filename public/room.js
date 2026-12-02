@@ -2011,5 +2011,16 @@ export function createRoomUI({ api, documentPreview, refreshState, openTask, sto
     }
     throw new Error(t('Message is not in the loaded history. Use Load older messages to continue.'));
   }
-  return { refresh, openRoleEditor, jumpMessage };
+  /** Only a history page confirmed by Home can advance the shared read position. */
+  function readReceipt(expectedProject, expectedChat) {
+    const history = histories.get(scopeId);
+    if (!projectId || projectId !== expectedProject || conversationId !== expectedChat ||
+        history?.fromCopy || !Number.isSafeInteger(history?.receiptCursor) || !feed.getClientRects().length) return null;
+    const runs = new Set((data.runs || []).filter(run => run.projectId === projectId &&
+      (run.conversationId || projectId) === conversationId).map(run => run.id));
+    const approvalIds = (data.approvals || []).filter(card => card.status === 'pending' && runs.has(card.runId))
+      .map(card => card.id).sort();
+    return { projectId, conversationId, receiptCursor: history.receiptCursor, approvalIds };
+  }
+  return { refresh, openRoleEditor, jumpMessage, readReceipt };
 }
