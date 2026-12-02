@@ -3,7 +3,7 @@ import {conversationIdOf,assertConversationRecord} from './group-conversations.m
 /** A working role may keep this many active reminders of its own; the supervisor has no such limit. */
 const MAX_OWN_REMINDERS = 10;
 const ACTIONS = new Set(['list', 'create', 'update', 'pause', 'resume', 'delete']);
-const SCHEDULE_FIELDS = ['type', 'onceAt', 'intervalMinutes', 'time', 'timezone', 'weekday', 'anchorAt'];
+const SCHEDULE_FIELDS = ['type', 'onceAt', 'intervalMinutes', 'time', 'timezone', 'weekday', 'anchorAt', 'command', 'until', 'everyMinutes', 'expiresInMinutes'];
 const WRITE_FIELDS = ['requestId', 'id', 'revision', 'name', 'description', 'roleId', 'jobType', 'enabled', 'schedule', ...SCHEDULE_FIELDS];
 
 function normalize(action, input) {
@@ -56,7 +56,11 @@ export class TimerAgentActions {
     if (action === 'update' && values.roleId === undefined && existing) values.roleId = existing.roleId;
     if (!supervisor && (existing && existing.roleId !== run.roleId || values.roleId !== undefined && values.roleId !== run.roleId)) throw new Error(tr('timerAgent.ownRemindersOnly'));
     if (['create', 'update'].includes(action) && values.roleId && this.db.get('roles', values.roleId)?.projectId !== run.projectId) throw new Error(tr('timerAgent.onlyRolesFromCurrentProject'));
-    const apply = () => action === 'create' || action === 'update' ? this.jobs.save(run.projectId, {...values,conversationId:conversationIdOf(run)})
+    // A condition timer checks on the device and in the folder of the run that sets it.
+    const condition = values.schedule?.type === 'when';
+    if (condition && action === 'create' && this.db.get('workers', run.nodeId)?.capabilities?.timerConditions !== 1) throw new Error(tr('scheduledJobs.conditionUnsupported'));
+    const target = condition && action === 'create' ? { conditionTarget: { nodeId: run.nodeId, cwd: run.workspace } } : {};
+    const apply = () => action === 'create' || action === 'update' ? this.jobs.save(run.projectId, {...values,conversationId:conversationIdOf(run)}, target)
       : action === 'pause' || action === 'resume' ? this.jobs.pause(run.projectId, values.id, action === 'resume', values.revision)
         : this.jobs.remove(run.projectId, values.id, values.revision);
     if (values.requestId === undefined) return this.db.transaction(apply);

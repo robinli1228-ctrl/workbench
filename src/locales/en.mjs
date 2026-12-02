@@ -414,7 +414,7 @@ After ask is accepted, end the turn immediately to release capacity; if a busine
   'executionPlans.executionSchedulingYouOnlyAssign': `Execution scheduling: you only assign, verify, and summarize; you do not write business code or detailed business plans yourself.
 A single @-mentioned working role executes directly; when several are @-mentioned they have been handed to you to evaluate, and you must cover every role the user named. For a complex plan, schedule a planning role first; you must not substitute for it.
 First run wb discuss peers to get the real roles. Use wb call for one instruction to one or more roles, repeating --role for each recipient. For dependencies, record the steps in the task plan and call the next role after checking the previous result.
-Use wb timer only when given an explicit wall-clock time or recurrence requirement; it manages only the current project's timed jobs. Run wb timer list first to avoid creating duplicates, and use a stable requestId for write operations. When progress patrols are healthy, the model is not woken; you are notified only on new anomalies; do not set an ordinary work loop as a high-frequency patrol.
+Use wb timer only when given an explicit wall-clock time or recurrence requirement; to wait for an outside result (CI, a deploy, a long job) use its type when, which runs your check command and wakes you once it is met, instead of polling with short reminders. it manages only the current project's timed jobs. Run wb timer list first to avoid creating duplicates, and use a stable requestId for write operations. When progress patrols are healthy, the model is not woken; you are notified only on new anomalies; do not set an ordinary work loop as a high-frequency patrol.
 Format: {"id":"stable-id","reason":"why it is arranged this way","stages":[{"title":"Independent review","mode":"serial","members":[{"role":"role name","purpose":"audit","text":"specific requirements","writeRepositories":[]}]}]}
 mode is parallel or serial; purpose is plan/audit/develop/test/merge/migration/deploy/production. The top-level repositories may list the repository keys actually needed for reading and writing in this run; if omitted, all are prepared; role permissions do not change.
 Default reviews are sequential, one reviewer per serial stage; parallel independent reviews require an explicit user request. Development in different repositories may run in parallel, with writeRepositories listing the repository keys; parallel development in the same module must be followed by a single-member merge stage and testing. Planning, development and testing occupy separate stages; database migration, deployment and production operations run serially and exclusively.
@@ -1345,7 +1345,7 @@ To show the user a page, give a previewable URL or HTML file path rather than on
   'runtimeProbe.installedButPlatformHasNot': 'Installed, but the platform has not integrated an execution adapter for this CLI yet',
   // src/scheduled-jobs.mjs
   'scheduledJobs.unableCalculateNextRunTime': 'Unable to calculate the next run time',
-  'scheduledJobs.scheduleTypeMustBeOnce': 'Schedule type must be once, interval, daily, or weekly',
+  'scheduledJobs.scheduleTypeMustBeOnce': 'Schedule type must be once, interval, daily, weekly or when',
   'scheduledJobs.progressInspectionCanOnlyUse': 'Progress inspection can only use an interval schedule',
   'scheduledJobs.oneTimeScheduleMustBe': 'One-time schedule must be a valid ISO time with a time zone',
   'scheduledJobs.intervalMustBeAtLeast': 'Interval must be at least {minimum} minutes and at most one year',
@@ -1636,6 +1636,7 @@ wb timer create|update|pause|resume|delete '<JSON>'
                      Timed reminders: wake a role in the group chat at a set time. Any role may set them for itself; the supervisor may also set them for others. create/update need a stable requestId, and update also needs id, revision and the full name, description and schedule; pause/resume/delete need only the id: wb timer delete <id>. A one-time reminder is deleted once it has fired. Without roleId the reminder is for yourself.
                      Example: wb timer create '{"requestId":"remind-1","name":"Recheck","description":"Recheck the deployment","type":"once","onceAt":"2026-10-25T09:00:00+08:00"}'
                      For repeated checks use interval (at least 5 minutes) with one fixed description; the reminder message names its id: stop it with wb timer delete <id> when done instead of re-creating one-off reminders. Example: wb timer create '{"requestId":"check-1","name":"Follow-up","description":"Check whether T16 is done","type":"interval","intervalMinutes":5}'
+                     To wait for an outside result (CI, a deploy, a long job) use type when: every everyMinutes (1-60, default 2) the platform runs command in your folder on your device (no model, no tokens) and wakes the role once until is met: success (exit code 0, the default), failure (any other exit code) or change (output differs from the first check). It also wakes the role when expiresInMinutes (5-1440, default 360) runs out, and at once if the command cannot run. A condition timer cannot be updated. Example: wb timer create '{"requestId":"up-1","name":"Deploy up","description":"Run the smoke test once the service answers","type":"when","command":"curl -fsS http://localhost:8080/health","until":"success"}'
 wb deliver [--review] [--repo KEY|ID]... ID FULL_SHA|auto DESCRIPTION
                      --repo is repeatable, review-only; auto reads selected HEADs. A review SHA must identify one repository; use --repo if ambiguous.
                      Deliver a commit across devices; the delivery is pushed automatically, and auto takes the current HEAD of every repository in this run. --review is for reviews only: it publishes a fixed review ref received in a separate directory, without advancing project baselines
@@ -2057,6 +2058,41 @@ wb setup propose '<JSON>'  Submit a configuration card for the user to confirm`,
   'scheduledJobs.reminderText': `Timed reminder "{name}": {text}`,
   'scheduledJobs.reminderTextRepeating': `Timed reminder "{name}" (stop it with wb timer delete {id} when no longer needed): {text}`,
   'scheduledJobs.reminderSender': `Timed reminder`,
+  'scheduledJobs.conditionRolesOnly': `A condition timer (type when) can only be set by a working role with wb timer: it checks on that role's device and in its folder.`,
+  'scheduledJobs.conditionCommandInvalid': `command must be a check command of 1 to {max} characters.`,
+  'scheduledJobs.conditionUntilInvalid': `until must be success, failure or change.`,
+  'scheduledJobs.conditionEveryInvalid': `everyMinutes must be a whole number from {min} to {max}.`,
+  'scheduledJobs.conditionExpiresInvalid': `expiresInMinutes must be a whole number from {min} to {max}.`,
+  'scheduledJobs.conditionNoUpdate': `A condition timer cannot be changed: delete it and set a new one.`,
+  'scheduledJobs.conditionTooMany': `This chat already has {count} condition timers; delete one you no longer need first.`,
+  'scheduledJobs.conditionHourly': `Condition timers in this chat woke roles {count} times in the last hour; wait, or ask the person what to do.`,
+  'scheduledJobs.conditionRearm': `You already set this same condition {count} times since the person last wrote. Stop waiting on it: tell the supervisor or the person what is happening.`,
+  'scheduledJobs.conditionUnsupported': `The Worker on your device is too old for condition timers; it needs an upgrade first.`,
+  'scheduledJobs.conditionCheckFailed': `Condition timer check failed:`,
+  'scheduledJobs.conditionPhrase': `\`{command}\` {until}`,
+  'scheduledJobs.conditionUntil.success': `succeeds`,
+  'scheduledJobs.conditionUntil.failure': `fails`,
+  'scheduledJobs.conditionUntil.change': `prints something different from the first check`,
+  'scheduledJobs.conditionOutput': `
+Last output:
+\`\`\`
+{output}
+\`\`\``,
+  'scheduledJobs.conditionMetText': `Condition timer "{name}" is met: {condition} ({result}).{output}
+Your note: {text}`,
+  'scheduledJobs.conditionExpiredText': `Condition timer "{name}" expired: {condition} did not happen in time (last check: {result}).{output}
+Your note: {text}`,
+  'scheduledJobs.conditionErrorText': `Condition timer "{name}" stopped: the check command cannot run ({result}).{output}
+Fix the command and set the timer again if it is still needed. Your note: {text}`,
+  'scheduledJobs.conditionNotChecked': `not checked yet`,
+  'scheduledJobs.conditionState.offline': `the device was offline`,
+  'scheduledJobs.conditionState.unsupported': `the device's Worker is too old`,
+  'scheduledJobs.conditionState.unreachable': `no reply from the device`,
+  'scheduledJobs.conditionCannotRun': `cannot run: {message}`,
+  'scheduledJobs.conditionTimedOut': `stopped after {seconds} seconds`,
+  'scheduledJobs.conditionNotFound': `exit code {code}: command not found or not runnable`,
+  'scheduledJobs.conditionExit': `exit code {code}`,
+  'scheduledJobs.autoPausedNotice': `Timer "{name}" failed {count} times in a row and was paused. Fix the cause, then resume it on the Timers page.`,
   'executionPlans.exclusiveStageOutsidePlan': `Migration, deployment and production operations cannot be in an execution plan: stages advance when their calls finish, with nobody checking the earlier results. Run the earlier stages first, check them, then assign this step separately.`,
   // src/platform-memory.mjs
   'platformMemory.type.decision': `Decision`,

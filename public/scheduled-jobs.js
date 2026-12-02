@@ -48,6 +48,14 @@ export function createScheduledJobsUI({ api, getData, getProject, getConversatio
     return date && !Number.isNaN(date.getTime()) ? new Intl.DateTimeFormat(dateLocale(), { dateStyle: 'short', timeStyle: 'short' }).format(date) : '—';
   };
   const status = value => ({ queued: 'Queued', running: 'Running', succeeded: 'Passed', unverified: 'To verify', failed: 'Failed', cancelled: 'Cancelled', dispatching: 'Dispatching' }[value] || value || 'Unknown');
+  // A condition timer's last check, in the words the role also gets: exit code, timeout, or why it was not checked.
+  const checkText = check => {
+    if (!check) return t('not checked yet');
+    if (check.state) return t({ offline: 'device offline', unsupported: 'Worker too old for condition timers', unreachable: 'no reply from the device' }[check.state] || 'Unknown');
+    if (check.error) return t('cannot run: {message}', { message: check.message || check.error });
+    if (check.timedOut) return t('did not finish in time');
+    return t('exit code {code}', { code: check.exitCode ?? '?' });
+  };
   const projectName = id => getData().projects?.find(project => project.id === id)?.name || id;
   // 日程来自任务配置；暂停后的旧下次时间不能用来推算执行间隔。
   const scheduleText = (schedule = {}) => {
@@ -59,6 +67,10 @@ export function createScheduledJobsUI({ api, getData, getProject, getConversatio
       return t('Every {count} minutes', { count: minutes });
     }
     if (schedule.type === 'once') return t('Once at {time}', { time: format(schedule.onceAt) });
+    if (schedule.type === 'when') {
+      const command = String(schedule.command || '').length > 120 ? `${String(schedule.command).slice(0, 117)}…` : String(schedule.command || '');
+      return t({ success: 'When {command} succeeds', failure: 'When {command} fails', change: 'When the output of {command} changes' }[schedule.until] || 'When {command} succeeds', { command });
+    }
     const time = `${schedule.time || '—'}${schedule.timezone ? ` (${schedule.timezone})` : ''}`;
     if (schedule.type === 'daily') return t('Every day at {time}', { time });
     if (schedule.type === 'weekly') {
@@ -191,16 +203,22 @@ export function createScheduledJobsUI({ api, getData, getProject, getConversatio
       const schedule = create('div', 'timer-job-summary');
       const project = create('span', 'timer-job-project', projectName(job.projectId)); project.translate = false;
       schedule.append(create('span', 'timer-job-schedule', scheduleText(job.schedule || {})), project,
-        create('span', '', job.jobType === 'monitor' ? 'Progress check' : 'Scheduled dispatch'));
-      card.append(head, schedule,
-        create('p', 'timer-job-meta', t('Next {next} · Last {last}', { next: format(job.nextRunAt), last: format(job.lastCheckAt || job.lastRunAt) })));
-      if (job.jobType === 'monitor') card.append(create('p', 'timer-job-meta', t('Last check: {v}', { v: job.lastCheckResult === 'deferred' ? t('new anomaly; manager will be notified when idle') : job.lastCheckResult === 'alerted' ? t('new anomaly found') : job.lastCheckAt ? t('no new anomalies') : t('not checked yet') })));
+        create('span', '', job.jobType === 'monitor' ? 'Progress check' : job.schedule?.type === 'when' ? 'Condition' : 'Scheduled dispatch'));
+      const condition = job.schedule?.type === 'when';
+      card.append(head, schedule, condition
+        ? create('p', 'timer-job-meta', t('Checks every {count} min · expires {time}', { count: job.schedule.everyMinutes, time: format(job.schedule.expiresAt) }))
+        : create('p', 'timer-job-meta', t('Next {next} · Last {last}', { next: format(job.nextRunAt), last: format(job.lastCheckAt || job.lastRunAt) })));
+      if (job.autoPausedAt && !job.enabled) card.append(create('p', 'timer-job-meta', t('Paused automatically after 3 failures in a row')));
+      if (condition) card.append(create('p', 'timer-job-meta', t('Last check {time}: {result}', { time: format(job.lastCheck?.at), result: checkText(job.lastCheck) })));
+      else if (job.jobType === 'monitor') card.append(create('p', 'timer-job-meta', t('Last check: {v}', { v: job.lastCheckResult === 'deferred' ? t('new anomaly; manager will be notified when idle') : job.lastCheckResult === 'alerted' ? t('new anomaly found') : job.lastCheckAt ? t('no new anomalies') : t('not checked yet') })));
       else {
         const latest = recentTimerOccurrences(occurrences, data, job.id)[0];
         if (latest) card.append(create('p', 'timer-job-meta', t('Latest result: {result}', { result: t(status(latest.status)) })));
       }
       const controls = create('div', 'timer-actions');
-      controls.append(button('Edit', () => edit(job)),
+      // A condition timer is set by a role and cannot be changed, only paused or deleted.
+      if (!condition) controls.append(button('Edit', () => edit(job)));
+      controls.append(
         button(job.enabled ? 'Pause' : 'Resume', control => act(control, () => api(`/api/projects/${encodeURIComponent(job.projectId)}/scheduled-jobs/${encodeURIComponent(job.id)}/toggle`, { method: 'POST', json: { conversationId:job.conversationId||job.projectId,enabled: !job.enabled, revision: job.revision } }))),
         button('Delete', control => {
           if (!window.confirm(t('Delete scheduled job "{name}"? Existing run records are kept.', { name: job.name }))) return;
