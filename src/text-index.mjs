@@ -16,16 +16,18 @@ export class TextIndex {
   constructor(path = ':memory:') {
     this.db = new DatabaseSync(path);
     this.db.exec(`PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;
-      CREATE TABLE IF NOT EXISTS docs(id INTEGER PRIMARY KEY, ref TEXT NOT NULL UNIQUE, scope TEXT NOT NULL, kind TEXT NOT NULL, at TEXT NOT NULL DEFAULT '', run TEXT, extra TEXT);
+      CREATE TABLE IF NOT EXISTS docs(id INTEGER PRIMARY KEY, ref TEXT NOT NULL UNIQUE, scope TEXT NOT NULL, kind TEXT NOT NULL, at TEXT NOT NULL DEFAULT '', run TEXT, extra TEXT, flag INTEGER NOT NULL DEFAULT 0);
       CREATE INDEX IF NOT EXISTS docs_scope ON docs(scope, at);
       CREATE INDEX IF NOT EXISTS docs_run ON docs(run) WHERE run IS NOT NULL;
+      CREATE INDEX IF NOT EXISTS docs_flag ON docs(scope) WHERE flag=1;
       CREATE VIRTUAL TABLE IF NOT EXISTS body USING fts5(text, tokenize='trigram');
       CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT);
       CREATE TABLE IF NOT EXISTS pending(ref TEXT PRIMARY KEY);`);
     this.statements = {
       find: this.db.prepare('SELECT id FROM docs WHERE ref=?'),
-      insert: this.db.prepare('INSERT INTO docs(ref,scope,kind,at,run,extra) VALUES(?,?,?,?,?,?)'),
-      update: this.db.prepare('UPDATE docs SET scope=?,kind=?,at=?,run=?,extra=? WHERE id=?'),
+      insert: this.db.prepare('INSERT INTO docs(ref,scope,kind,at,run,extra,flag) VALUES(?,?,?,?,?,?,?)'),
+      update: this.db.prepare('UPDATE docs SET scope=?,kind=?,at=?,run=?,extra=?,flag=? WHERE id=?'),
+      flagged: this.db.prepare('SELECT ref,kind,at,run,extra FROM docs WHERE scope=? AND flag=1'),
       clearBody: this.db.prepare('DELETE FROM body WHERE rowid=?'),
       putBody: this.db.prepare('INSERT INTO body(rowid,text) VALUES(?,?)'),
       removeDoc: this.db.prepare('DELETE FROM docs WHERE id=?'),
@@ -45,14 +47,15 @@ export class TextIndex {
     try { const value = fn(); this.db.exec('COMMIT'); return value; } catch (error) { this.db.exec('ROLLBACK'); throw error; }
   }
 
-  put(ref, { scope, kind, at = '', run = null, extra = null, text = '' }) {
+  /** `flag` marks a document whose text was cut for the index: callers always check those against the real record. */
+  put(ref, { scope, kind, at = '', run = null, extra = null, text = '', flag = false }) {
     const body = indexText(text);
     if (!body.trim()) { this.remove(ref); return; }
     const found = this.statements.find.get(ref);
     const extraText = extra == null ? null : JSON.stringify(extra);
     let id;
-    if (found) { id = found.id; this.statements.update.run(scope, kind, String(at || ''), run, extraText, id); this.statements.clearBody.run(id); }
-    else id = Number(this.statements.insert.run(ref, scope, kind, String(at || ''), run, extraText).lastInsertRowid);
+    if (found) { id = found.id; this.statements.update.run(scope, kind, String(at || ''), run, extraText, flag ? 1 : 0, id); this.statements.clearBody.run(id); }
+    else id = Number(this.statements.insert.run(ref, scope, kind, String(at || ''), run, extraText, flag ? 1 : 0).lastInsertRowid);
     this.statements.putBody.run(id, body);
   }
 
@@ -78,15 +81,17 @@ export class TextIndex {
   pendingCount() { return this.statements.pendingCount.get().n; }
 
   /**
-   * Documents of one scope whose text contains the query (as one phrase), newest first: [{ref, kind, at, run, extra}]. At most
+   * Documents of one scope (or of `scopes`) whose text contains the query (as one phrase), newest first: [{ref, kind, at, run, extra}]. At most
    * `limit`; `full` says whether that limit was reached (the caller may then fall back to a full scan).
    */
-  search({ query, scope, kinds = null, limit = 5000 }) {
+  search({ query, scope, scopes = null, kinds = null, limit = 5000, from = null, to = null }) {
     const variants = queryVariants(query);
-    if (!variants.length) return { hits: [], full: false };
+    const scopeList = scopes || [scope];
+    if (!variants.length || !scopeList.length) return { hits: [], full: false };
     const kindList = kinds?.length ? kinds : null, seen = new Map();
-    const where = `d.scope=?${kindList ? ` AND d.kind IN (${kindList.map(() => '?').join(',')})` : ''}`;
-    const params = [scope, ...(kindList || [])];
+    // Optional time bounds on `at` (ISO strings compare in time order).
+    const where = `d.scope IN (${scopeList.map(() => '?').join(',')})${kindList ? ` AND d.kind IN (${kindList.map(() => '?').join(',')})` : ''}${from ? ' AND d.at>=?' : ''}${to ? ' AND d.at<=?' : ''}`;
+    const params = [...scopeList, ...(kindList || []), ...(from ? [from] : []), ...(to ? [to] : [])];
     for (const variant of variants) {
       // The full-text index answers first (a subquery SQLite cannot turn inside out); a short term is checked only against
       // the documents of this scope, each looked up by rowid.
@@ -101,12 +106,15 @@ export class TextIndex {
     return { hits: hits.slice(0, limit), full: hits.length >= limit };
   }
 
+  /** Documents of a scope whose text was cut for the index. */
+  flagged(scope) { return this.statements.flagged.all(scope).map(row => ({ ...row, extra: row.extra ? JSON.parse(row.extra) : null })); }
+
   close() { this.db.close(); }
 }
 
 /** Stored form: lower-cased, Han folded to Simplified, with the original added when folding changed it. */
 export function indexText(text) {
-  const value = String(text || '').toLocaleLowerCase('zh');
+  const value = String(text || '').replace(/\0/g, '').toLocaleLowerCase('zh');
   if (!HAN.test(value)) return value;
   const folded = toSimplified(value);
   return folded === value ? value : `${folded}\n${value}`;
@@ -114,7 +122,7 @@ export function indexText(text) {
 
 /** The forms a query is looked up in: as written (a literal match) and folded to Simplified (stored text is folded too). */
 export function queryVariants(query) {
-  const value = String(query || '').trim().toLocaleLowerCase('zh');
+  const value = String(query || '').replace(/\0/g, '').trim().toLocaleLowerCase('zh');
   if (!value) return [];
   return [...new Set(HAN.test(value) ? [value, toSimplified(value)] : [value])];
 }

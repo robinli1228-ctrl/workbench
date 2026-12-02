@@ -1,83 +1,149 @@
+import { renameSync, existsSync } from 'node:fs';
 import { TextIndex } from './text-index.mjs';
 import { conversationIdOf } from './group-conversations.mjs';
 import { stepLine } from './run-progress.mjs';
 
 /**
- * Full-text index of group-chat history for `wb history search`, kept in its own file next to Home's database (delete it to
- * rebuild). It holds what search already covered (messages, run results, call summaries and results) and, for
- * `wb history search --steps`, what roles said and did during their turns: their messages and one line per tool step (the
- * same lines `wb discuss peers` shows). Tool output and reasoning are never indexed; key-like strings are masked.
+ * Full-text index of group-chat history for `wb history search`, kept in its own file next to Home's database. It holds what
+ * search already covered (messages, run results, call summaries and results) and, for `wb history search --steps`, what roles
+ * said and did during their turns: their messages and one line per tool call (all of its arguments that name a command, file
+ * or query). Tool output and reasoning are never indexed; key-like strings are masked.
  *
- * Record writes only note the id in a durable queue (Store record listener); a background pass indexes them in small slices.
- * Events are append-only, so a rowid cursor follows them. The first start queues every existing record and reads all events;
- * until that is done search falls back to scanning the records as before, and steps answer "still indexing".
- * Who may see a hit is decided by the caller reading the real record through its own (review-isolating) view.
+ * Writes of records and of step/message events only note an id in a durable queue (Store record listener); a background
+ * pass indexes the queue in small, time-boxed slices. The first start queues every existing record and event, in chunks.
+ * A record or event that cannot be indexed is skipped, never retried forever. A damaged index file is set aside and rebuilt;
+ * if even that fails, search simply scans as before. Who may see a hit is decided by the caller reading the real record
+ * through its own (review-isolating) view; candidates only narrow what is read.
  */
 const KINDS = { roomMessages: 'm', runs: 'r', coordinationRequests: 'q' };
-const SLICE = 300;
+const SLICE = 120, SLICE_MS = 40, PAUSE_MS = 25, IDLE_MS = 1000, QUEUE_CHUNK = 20000;
+/** Longer texts are indexed in part and always checked against the real record. */
+const TEXT_LIMIT = 50000;
 const SKIPPED_ITEMS = new Set(['reasoning', 'userMessage', 'contextCompaction', 'tool_result']);
+const prefixOf = kind => KINDS[kind];
+const kindOf = prefix => Object.keys(KINDS).find(key => KINDS[key] === prefix);
 
-/** Long random-looking strings (tokens, keys) in a command or message are replaced before indexing. */
+/** Long random-looking strings (tokens, keys, passwords) in a command or message are replaced before indexing. */
 export function maskSecrets(text) {
   return String(text || '')
     .replace(/(authorization:?\s*(?:bearer|basic|token)?\s*)[^\s'"]+/gi, '$1***')
+    .replace(/\beyJ[\w-]{6,}\.[\w-]{6,}\.[\w-]{6,}/g, '***')
+    .replace(/(\b[a-z][a-z0-9+.-]*:\/\/[^\s:/@]+:)[^\s@/]+@/gi, '$1***@')
     .replace(/\b(?:sk|pk|rk)-[A-Za-z0-9_-]{12,}|\b(?:ghp|gho|ghs|ghu|github_pat|glpat|xox[abpr])[-_][A-Za-z0-9_-]{10,}|\btk_[A-Za-z0-9]{20,}|\bAKIA[A-Z0-9]{12,}/g, '***')
-    .replace(/(?<![\w/.-])(?=[A-Za-z0-9_+=-]*\d)(?=[A-Za-z0-9_+=-]*[A-Za-z])[A-Za-z0-9_+=-]{24,}(?![\w/.-])/g, '***')
-    .replace(/((?:password|passwd|secret|token|api[_-]?key)\s*[=:]\s*)[^\s'"]+/gi, '$1***');
+    .replace(/((?:password|passwd|secret|token|api[_-]?key|access[_-]?key)["']?\s*[=:]\s*["']?)[^\s'",}]+/gi, '$1***')
+    .replace(/(\b(?:mysql|mysqldump|mariadb)\b[^\n]*?\s-p)(?!\s)(\S+)/g, '$1***')
+    .replace(/(\bsshpass\s+-p\s*)\S+/g, '$1***')
+    // Generic: 24+ characters mixing upper case, lower case and digits (not hex ids, UUIDs, commit SHAs or branch names).
+    // A path (it starts with / ~ . or has a plain lower-case part) is kept; a key with slashes (AWS) has only mixed-case parts.
+    .replace(/(?<![\w/.~-])(?![/~.])(?=[A-Za-z0-9_+/=-]*\d)(?=[A-Za-z0-9_+/=-]*[a-z])(?=[A-Za-z0-9_+/=-]*[A-Z])[A-Za-z0-9_+/=-]{24,}(?![\w.-])/g,
+      value => value.includes('/') && value.split('/').some(part => /^[a-z0-9_-]+$/.test(part)) ? value : '***');
 }
 
 export const scopeOf = (projectId, conversationId) => `${projectId}\u0000${conversationId || projectId}`;
 
+/** Opens the index file; a damaged one is renamed (kept for inspection) and a new one started. */
+function openIndex(path, log) {
+  try { return new TextIndex(path); }
+  catch (error) {
+    if (path === ':memory:' || !existsSync(path)) throw error;
+    const aside = `${path}.damaged-${Date.now()}`;
+    log.error?.('History index unreadable; rebuilding:', error.message);
+    for (const suffix of ['', '-wal', '-shm']) { try { if (existsSync(path + suffix)) renameSync(path + suffix, aside + suffix); } catch {} }
+    return new TextIndex(path);
+  }
+}
+
 export class HistoryIndex {
-  constructor({ store, path = ':memory:', schedule = (fn, ms) => setTimeout(fn, ms), log = console } = {}) {
-    Object.assign(this, { store, schedule, log });
-    this.index = new TextIndex(path);
+  constructor({ store, path = ':memory:', schedule = (fn, ms) => setTimeout(fn, ms), log = console, clock = () => Date.now() } = {}) {
+    Object.assign(this, { store, schedule, log, clock });
     this.runs = new Map();
-    store.addRecordListener((kind, id) => { if (KINDS[kind]) this.index.mark(`${KINDS[kind]}:${id}`); });
+    try { this.index = openIndex(path, log); }
+    catch (error) { this.index = null; log.error?.('History index unavailable; search scans instead:', error.message); }
+    store.addRecordListener((kind, id) => {
+      if (!this.index) return;
+      const prefix = kind === 'events' ? 'e' : prefixOf(kind);
+      if (!prefix) return;
+      try { this.index.mark(`${prefix}:${id}`); } catch (error) { this.#fail(error); }
+    });
+  }
+
+  #fail(error) { this.log.error?.('History index stopped; search scans instead:', error.message); try { this.index?.close(); } catch {} this.index = null; }
+
+  available() { return Boolean(this.index); }
+  #pendingCount(events) { return this.index.db.prepare(`SELECT COUNT(*) AS n FROM pending WHERE ref ${events ? '' : 'NOT '}LIKE 'e:%'`).get().n; }
+
+  /** Records are answered from the index once everything queued at the first start has been indexed. */
+  ready() {
+    if (!this.index) return false;
+    if (this.index.meta('records_ready') === '1') return true;
+    if (this.index.meta('records_queued') !== '1' || this.#pendingCount(false)) return false;
+    this.index.meta('records_ready', '1');
+    return true;
+  }
+
+  /** How much of the steps are indexed (0..1). */
+  stepsProgress() {
+    if (!this.index) return 0;
+    if (this.index.meta('events_queued') !== '1') return 0;
+    const waiting = this.#pendingCount(true), total = Number(this.index.meta('events_total') || 0);
+    return waiting ? Math.max(0, 1 - waiting / Math.max(total, waiting)) : 1;
+  }
+
+  /** First start: queue existing records once, then existing step/message events in chunks (the store notes new ones). */
+  #queueExisting() {
     if (this.index.meta('records_queued') !== '1') {
-      // First start: every existing record is queued once; new writes are queued by the listener from here on.
       this.index.batch(() => {
-        for (const row of store.db.prepare("SELECT kind,id FROM records WHERE kind IN ('roomMessages','runs','coordinationRequests')").all()) this.index.mark(`${KINDS[row.kind]}:${row.id}`);
+        for (const row of this.store.db.prepare("SELECT kind,id FROM records WHERE kind IN ('roomMessages','runs','coordinationRequests')").all()) this.index.mark(`${prefixOf(row.kind)}:${row.id}`);
         this.index.meta('records_queued', '1');
       });
+      return true;
     }
-    this.eventRow = Number(this.index.meta('event_row') || 0);
-    this.lastEventRow = () => store.db.prepare('SELECT COALESCE(MAX(rowid),0) AS row FROM events').get().row;
+    if (this.index.meta('events_queued') !== '1') {
+      const after = Number(this.index.meta('queue_event_row') || 0);
+      const rows = this.store.db.prepare("SELECT rowid AS row,id FROM events WHERE rowid>? AND json_extract(data,'$.type') IN ('tool','message') ORDER BY rowid LIMIT ?").all(after, QUEUE_CHUNK);
+      this.index.batch(() => {
+        for (const row of rows) this.index.mark(`e:${row.id}`);
+        this.index.meta('events_total', Number(this.index.meta('events_total') || 0) + rows.length);
+        if (rows.length < QUEUE_CHUNK) this.index.meta('events_queued', '1');
+        else this.index.meta('queue_event_row', rows.at(-1).row);
+      });
+      return true;
+    }
+    return false;
   }
 
-  /** Records are searchable from the index once the queue left by the first start is empty. */
-  ready() { return this.index.meta('records_ready') === '1'; }
-  /** Steps are searchable once the event cursor caught up; until then, how far it got (0..1). */
-  stepsProgress() { const last = this.lastEventRow(); return last <= this.eventRow ? 1 : this.eventRow / last; }
-
-  /** One slice of work; returns whether more is waiting. */
+  /** One slice of work (bounded in count and time); returns whether more is waiting. */
   step() {
-    const refs = this.index.pending(SLICE);
-    if (refs.length) this.index.batch(() => { for (const ref of refs) { this.#record(ref); this.index.done(ref); } });
-    else if (!this.ready()) this.index.meta('records_ready', '1');
-    const events = this.store.eventsAfterRow(this.eventRow, SLICE);
-    if (events.length) this.index.batch(() => {
-      for (const { row, event } of events) { this.#event(event); this.eventRow = row; }
-      this.index.meta('event_row', this.eventRow);
-    });
-    return refs.length === SLICE || events.length === SLICE;
+    if (!this.index) return false;
+    try {
+      if (this.#queueExisting()) return true;
+      const refs = this.index.pending(SLICE), started = this.clock();
+      let handled = 0;
+      this.index.batch(() => {
+        for (const ref of refs) {
+          try { ref.startsWith('e:') ? this.#event(ref.slice(2)) : this.#record(ref); }
+          catch (error) { this.log.error?.('History index skipped', ref, error.message); }
+          this.index.done(ref); handled++;
+          if (this.clock() - started > SLICE_MS) break;
+        }
+      });
+      return handled < refs.length || refs.length === SLICE;
+    } catch (error) { this.#fail(error); return false; }
   }
 
-  /** Runs in the background: busy slices back to back (yielding between them), then a check every second. */
+  /** Runs in the background: short slices with pauses that leave Home's event loop free, then a check every second. */
   start() {
     const tick = () => {
-      let more = false;
-      try { more = this.step(); } catch (error) { this.log.error?.('History index:', error.message); }
-      this.timer = more ? setImmediate(tick) : this.schedule(tick, 1000);
+      const more = this.step();
+      this.timer = this.index ? this.schedule(tick, more ? PAUSE_MS : IDLE_MS) : null;
       this.timer?.unref?.();
     };
-    tick();
+    this.timer = this.schedule(tick, 0); this.timer?.unref?.();
     return this;
   }
 
   #record(ref) {
-    const [prefix, ...rest] = ref.split(':'), id = rest.join(':');
-    const kind = Object.keys(KINDS).find(key => KINDS[key] === prefix);
+    const [prefix, ...rest] = ref.split(':'), id = rest.join(':'), kind = kindOf(prefix);
     const record = kind && this.store.get(kind, id);
     if (!record?.projectId) {
       this.index.remove(ref);
@@ -85,9 +151,9 @@ export class HistoryIndex {
       return;
     }
     const scope = scopeOf(record.projectId, conversationIdOf(record));
-    if (kind === 'roomMessages') this.index.put(ref, { scope, kind: 'message', at: record.createdAt || '', text: record.text || '' });
-    else if (kind === 'runs') this.index.put(ref, { scope, kind: 'result', at: record.updatedAt || record.createdAt || '', text: record.result || record.error || '' });
-    else this.index.put(ref, { scope, kind: 'request', at: record.updatedAt || record.createdAt || '', text: [record.summary, record.result].filter(Boolean).join('\n') });
+    const text = kind === 'roomMessages' ? record.text || '' : kind === 'runs' ? record.result || record.error || '' : [record.summary, record.result].filter(Boolean).join('\n');
+    const at = kind === 'roomMessages' ? record.createdAt || '' : record.updatedAt || record.createdAt || '';
+    this.index.put(ref, { scope, kind: { roomMessages: 'message', runs: 'result', coordinationRequests: 'request' }[kind], at, text: text.slice(0, TEXT_LIMIT), flag: text.length > TEXT_LIMIT });
   }
 
   #runScope(runId) {
@@ -99,38 +165,44 @@ export class HistoryIndex {
     return this.runs.get(runId);
   }
 
-  /** A role's message during its turn, or one line for a tool step; final answers are already the run's result. */
-  #event(event) {
+  /**
+   * A role's message during its turn, or one line for a tool call. A CLI reports one call several times (started, output so
+   * far, finished): those share the call's id and so one document, which keeps the newest report.
+   */
+  #event(eventId) {
+    const event = this.store.eventById(eventId);
     const run = event?.runId && this.#runScope(event.runId);
     if (!run) return;
+    const item = event.payload?.item, isTool = event.type === 'tool';
     let text = '';
     if (event.type === 'message' && event.payload?.phase !== 'final_answer') text = typeof event.payload?.text === 'string' ? event.payload.text : '';
-    else if (event.type === 'tool' && !SKIPPED_ITEMS.has(event.payload?.item?.type)) text = stepLine(event.payload);
+    else if (isTool && !SKIPPED_ITEMS.has(item?.type)) text = stepLine(event.payload, 2000);
+    const ref = isTool && item?.id ? `s:${event.runId}:${item.id}` : `e:${event.id}`;
     if (!text.trim()) return;
-    this.index.put(`e:${event.id}`, { scope: run.scope, kind: 'step', at: event.createdAt || '', run: event.runId,
-      extra: { seq: event.seq, type: event.type === 'message' ? 'message' : 'tool', roleId: run.roleId }, text: maskSecrets(text) });
+    this.index.put(ref, { scope: run.scope, kind: 'step', at: event.createdAt || '', run: event.runId,
+      extra: { seq: event.seq, type: isTool ? 'tool' : 'message', eventId: event.id, roleId: run.roleId }, text: maskSecrets(text.slice(0, TEXT_LIMIT)) });
   }
 
   /**
-   * Candidates for a search in one chat: {records: [{kind, id}] or null, steps: [{eventId, runId, seq, type, at}]}. `records` is
-   * null when the index cannot answer for them (first build, or more hits than it returns): the caller scans instead.
+   * Candidates for a search in one chat: {records: [{kind, id}] or null, steps: [{eventId, runId, seq, type, at}], stepsFull}.
+   * `records` is null when the index cannot answer for them (first build, too many hits, no index): the caller scans instead.
+   * Records written but not indexed yet, and long ones indexed only in part, are always included.
    */
-  candidates({ projectId, conversationId, query, steps = false, limit = 5000 }) {
-    if (!String(query || '').trim()) return null;
+  candidates({ projectId, conversationId, query, steps = false, limit = 5000, from = null, to = null }) {
+    if (!this.index || !String(query || '').trim()) return null;
     const scope = scopeOf(projectId, conversationId);
-    const result = { records: [], steps: [] };
+    const result = { records: null, steps: [], stepsFull: false };
     if (this.ready()) {
       const { hits, full } = this.index.search({ query, scope, kinds: ['message', 'result', 'request'], limit });
-      // More hits than one read returns: the caller scans the records instead (steps still come from here).
-      if (full) result.records = null;
-      else for (const hit of hits) {
-        const [prefix, ...rest] = hit.ref.split(':');
-        result.records.push({ kind: Object.keys(KINDS).find(key => KINDS[key] === prefix), id: rest.join(':') });
+      if (!full) {
+        const refs = new Set([...hits.map(hit => hit.ref), ...this.index.flagged(scope).map(doc => doc.ref), ...this.index.pending(5000).filter(ref => !ref.startsWith('e:'))]);
+        result.records = [...refs].map(ref => { const [prefix, ...rest] = ref.split(':'); return { kind: kindOf(prefix), id: rest.join(':') }; }).filter(item => item.kind);
       }
-    } else result.records = null;
+    }
     if (steps) {
-      const { hits } = this.index.search({ query, scope, kinds: ['step'], limit: 500 });
-      result.steps = hits.map(hit => ({ eventId: hit.ref.slice(2), runId: hit.run, seq: hit.extra?.seq, type: hit.extra?.type, at: hit.at }));
+      const { hits, full } = this.index.search({ query, scope, kinds: ['step'], limit, from, to });
+      result.stepsFull = full;
+      result.steps = hits.map(hit => ({ eventId: hit.extra?.eventId, runId: hit.run, seq: hit.extra?.seq, type: hit.extra?.type, at: hit.at }));
     }
     return result;
   }

@@ -6,6 +6,9 @@ import assert from 'node:assert/strict';
 import { Store } from '../src/store.mjs';
 import { History } from '../src/history.mjs';
 import { HistoryIndex, maskSecrets } from '../src/history-index.mjs';
+import { mkdtemp, writeFile, rm, readdir } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { TextIndex } from '../src/text-index.mjs';
 import { historySearchInput } from '../src/wb-tools.mjs';
 
@@ -105,7 +108,7 @@ test('--steps finds what a role said and did during its turn: no tool output, no
   const found = history.search(P, { query: 'left-pad', steps: true });
   // The final answer is the run's result (found as before); the turn's own step is found as a step.
   assert.deepEqual(found.items.map(item => [item.source, item.runId, item.at, item.step]), [['step', 'r2', 1, 'tool'], ['run', 'r2', undefined, undefined]]);
-  assert.match(stepsOf(found)[0].summary, /npm install left-pad@1\.2/);
+  assert.match(stepsOf(found)[0].line, /npm install left-pad@1\.2/);
   assert.equal(stepsOf(found)[0].author, 'Builder');
   assert.deepEqual(stepsOf(history.search(P, { query: 'going back', steps: true })).map(item => item.at), [2]);
   assert.deepEqual(history.search(P, { query: 'SECRET OUTPUT', steps: true }).items, []);
@@ -125,10 +128,10 @@ test('a turn hidden by review isolation shows no steps; read --at shows the step
   const { db, history } = withSteps();
   const read = history.read(P, { kind: 'auto', id: 'r2', at: 2 });
   assert.equal(read.kind, 'steps');
-  assert.match(read.content, /→ 2 Downgrading did not help/);
-  assert.match(read.content, /  1 commandExecution: npm install left-pad@1\.2/);
-  assert.match(read.content, /  4 Edit: src\/home\.mjs/);
-  assert.doesNotMatch(read.content, /SECRET OUTPUT|abcDEF123456|Final answer/);
+  assert.match(read.lines, /→ 2 Downgrading did not help/);
+  assert.match(read.lines, /  1 commandExecution: npm install left-pad@1\.2/);
+  assert.match(read.lines, /  4 Edit: src\/home\.mjs/);
+  assert.doesNotMatch(read.lines, /SECRET OUTPUT|abcDEF123456|Final answer/);
   assert.throws(() => history.read(P, { kind: 'auto', id: 'r3', at: 1 }), /cannot be read|看不到/);
   assert.throws(() => history.read(P, { kind: 'auto', id: 'r4', at: 1 }), /cannot be read|看不到/);
   assert.throws(() => history.read(P, { kind: 'auto', id: 'r2', at: 0 }), /--at/);
@@ -148,9 +151,92 @@ test('steps page with a cursor; a partly built index says so; the CLI takes --st
   assert.ok(first.nextCursor);
   const second = history.search(P, { query: 'r', steps: true, limit: 1, cursor: first.nextCursor });
   assert.notDeepEqual(ids(second), ids(first));
-  db.event({ id: 'r2-7', runId: 'r2', seq: 7, type: 'message', payload: { text: 'late step' }, createdAt: at(40) });
-  index.eventRow = 0; index.index.meta('event_row', 0);
-  const partial = new History(db, { index: { ...index, candidates: index.candidates.bind(index), stepsProgress: () => 0.4 } }).search(P, { query: 'left-pad', steps: true });
+  const partial = new History(db, { index: { candidates: index.candidates.bind(index), available: () => true, stepsProgress: () => 0.4 } }).search(P, { query: 'left-pad', steps: true });
   assert.match(partial.note, /40%/);
   assert.deepEqual(historySearchInput(['left-pad', '--steps', '--role', 'Builder']), { query: 'left-pad', steps: true, role: 'Builder' });
+});
+
+test('a damaged index file is set aside and rebuilt; a broken index never breaks search', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'wb-hidx-'));
+  try {
+    const path = join(dir, 'history-index.sqlite');
+    await writeFile(path, 'this is not a database');
+    const { db } = env(), index = new HistoryIndex({ store: db, path, schedule: () => null, log: { error() {} } });
+    drain(index);
+    assert.equal(index.available(), true);
+    assert.ok((await readdir(dir)).some(name => name.startsWith('history-index.sqlite.damaged-')));
+    const history = new History(db, { index });
+    assert.deepEqual(ids(history.search(P, { query: '分页读取' })), ['message:m1']);
+    index.index.close();
+    // The index stops working while Home runs: search scans, and writes still succeed.
+    assert.deepEqual(ids(history.search(P, { query: '分页读取' })), ['message:m1']);
+    db.put('roomMessages', { id: 'm9', projectId: P, sender: 'human', text: 'still writable', taskIds: [], createdAt: new Date().toISOString() });
+    assert.deepEqual(ids(new History(db, { index }).search(P, { query: 'still writable' })), ['message:m9']);
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
+test('steps written after a project deletion are indexed; a malformed event is skipped; repeated reports of one call are one step', () => {
+  const { db, at } = env();
+  db.put('projects', { id: 'p2', name: 'gone' });
+  db.put('runs', { id: 'rx', projectId: 'p2', roleId: 'b', status: 'running', createdAt: at(1) });
+  db.put('runs', { id: 'r5', projectId: P, conversationId: P, roleId: 'b', roleSnapshot: { name: 'Builder' }, status: 'running', createdAt: at(1) });
+  const index = new HistoryIndex({ store: db, schedule: () => null, log: { error() {} } });
+  for (let i = 1; i <= 5; i++) db.event({ id: `rx-${i}`, runId: 'rx', seq: i, type: 'message', payload: { text: `old ${i}` }, createdAt: at(2) });
+  drain(index);
+  db.put('runs', { ...db.get('runs', 'rx'), status: 'succeeded', nodeId: 'w1' });
+  db.deleteProject('p2');
+  // Row numbers of the deleted events are reused by the next ones; ids are not.
+  db.event({ id: 'r5-1', runId: 'r5', seq: 1, type: 'tool', payload: null, createdAt: at(3) });
+  db.event({ id: 'r5-2', runId: 'r5', seq: 2, type: 'tool', payload: { item: { type: 'fileChange', changes: [null, { path: 'a.mjs' }] } }, createdAt: at(3) });
+  for (let i = 3; i <= 6; i++) db.event({ id: `r5-${i}`, runId: 'r5', seq: i, type: 'tool', payload: { item: { id: 'call-1', type: 'commandExecution', command: 'npm test --workspace api' } }, createdAt: at(4) });
+  db.event({ id: 'r5-7', runId: 'r5', seq: 7, type: 'tool', payload: { item: { type: 'fileChange', changes: ['one', 'two', 'three', 'four', 'five'].map(name => ({ path: `src/very/long/directory/name/for/testing/${name}-component-file.mjs` })) } }, createdAt: at(5) });
+  drain(index);
+  const history = new History(db, { index });
+  const steps = query => history.search(P, { query, steps: true }).items.filter(item => item.source === 'step');
+  assert.equal(steps('npm test').length, 1, 'one call, one step');
+  assert.deepEqual(steps('a.mjs').map(item => item.at), [2]);
+  assert.deepEqual(steps('five-component-file').map(item => item.at), [7], 'every file of a multi-file change');
+  const read = history.read(P, { kind: 'auto', id: 'r5', at: 6 });
+  assert.equal((read.lines.match(/npm test/g) || []).length, 1);
+  assert.equal(index.stepsProgress(), 1);
+});
+
+test('a record not indexed yet and a very long one are still found; a final answer is not repeated as a step', () => {
+  const { db, at } = env();
+  const index = new HistoryIndex({ store: db, schedule: () => null, log: { error() {} } });
+  drain(index);
+  const history = new History(db, { index });
+  db.put('roomMessages', { id: 'fresh', projectId: P, sender: 'human', text: 'written just now', taskIds: [], createdAt: at(30) });
+  assert.deepEqual(ids(history.search(P, { query: 'written just now' })), ['message:fresh'], 'before the next indexing pass');
+  db.put('runs', { id: 'long', projectId: P, conversationId: P, roleId: 'b', roleSnapshot: { name: 'Builder' }, status: 'succeeded', result: `${'x'.repeat(60000)} needle-at-the-end`, createdAt: at(31), updatedAt: at(31) });
+  db.put('runs', { id: 'r6', projectId: P, conversationId: P, roleId: 'b', roleSnapshot: { name: 'Builder' }, status: 'running', createdAt: at(32) });
+  db.event({ id: 'r6-1', runId: 'r6', seq: 1, type: 'message', payload: { text: 'The final summary of the change' }, createdAt: at(33) });
+  db.put('runs', { ...db.get('runs', 'r6'), status: 'succeeded', result: 'The final summary of the change', updatedAt: at(34) });
+  drain(index);
+  assert.deepEqual(ids(history.search(P, { query: 'needle-at-the-end' })), ['run:long']);
+  assert.deepEqual(history.search(P, { query: 'final summary', steps: true }).items.map(item => item.source), ['run']);
+});
+
+test('steps are found among many matches with role and time filters; a reader under review gets none; masking keeps ids', () => {
+  const { db, at } = env();
+  db.put('runs', { id: 'sup1', projectId: P, conversationId: P, roleId: 'sup', roleSnapshot: { name: 'Supervisor' }, status: 'running', createdAt: at(1) });
+  db.event({ id: 'sup1-1', runId: 'sup1', seq: 1, type: 'tool', payload: { item: { type: 'commandExecution', command: 'grep common-word README.md' } }, createdAt: '2026-12-01T00:00:00.000Z' });
+  db.put('runs', { id: 'many', projectId: P, conversationId: P, roleId: 'b', roleSnapshot: { name: 'Builder' }, status: 'running', createdAt: at(2) });
+  for (let i = 1; i <= 650; i++) db.event({ id: `many-${i}`, runId: 'many', seq: i, type: 'message', payload: { text: `common-word note ${i}` }, createdAt: at(3) });
+  const index = new HistoryIndex({ store: db, schedule: () => null });
+  drain(index);
+  const history = new History(db, { index });
+  assert.deepEqual(history.search(P, { query: 'common-word', steps: true, role: 'Supervisor' }).items.map(item => item.id), ['sup1-1']);
+  assert.deepEqual(history.search(P, { query: 'common-word', steps: true, until: '2026-12-01T12:00:00.000Z' }).items.map(item => item.id), ['sup1-1']);
+  const guarded = new Proxy(db, { get(target, prop) { if (prop === 'reviewGuarded') return true; const value = Reflect.get(target, prop, target); return typeof value === 'function' ? value.bind(target) : value; } });
+  const isolated = new History(guarded, { index }).search(P, { query: 'common-word', steps: true });
+  assert.deepEqual(isolated.items, []);
+  assert.match(isolated.note, /independent review|独立审查/);
+  assert.throws(() => new History(guarded, { index }).read(P, { kind: 'auto', id: 'sup1', at: 1 }), /cannot be read|看不到/);
+  assert.equal(maskSecrets('wb history read 11111111-2222-3333-4444-555555555555 at 0123456789abcdef0123456789abcdef01234567 on fix-timer-occurrence-without-message-20261128'),
+    'wb history read 11111111-2222-3333-4444-555555555555 at 0123456789abcdef0123456789abcdef01234567 on fix-timer-occurrence-without-message-20261128');
+  const masked = maskSecrets('psql postgres://admin:Sup3rS3cret@db/x; mysql -uroot -pPassW0rd; sshpass -p hunter2 ssh h; {"password": "x1y2"}; eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N; wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY; /srv/Work2Bench/src/Home.mjs');
+  assert.doesNotMatch(masked, /Sup3rS3cret|PassW0rd|hunter2|x1y2|eyJhbGci|wJalrXUtnFEMI/);
+  assert.match(masked, /\/srv\/Work2Bench\/src\/Home\.mjs/);
+  assert.deepEqual(history.search(P, { query: 'paging\u0000' }).items.map(item => item.id), new History(db).search(P, { query: 'paging' }).items.map(item => item.id));
 });

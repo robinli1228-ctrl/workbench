@@ -6,12 +6,13 @@ const clip = (text, limit) => { const value = String(text ?? '').replace(/\s+/g,
 const newest = (text, limit, cut = false) => { const value = String(text ?? '').replace(/\s+/g, ' ').trim(); return value.length > limit ? `…${value.slice(-limit)}` : cut && value ? `…${value}` : value; };
 // The one argument that says what a tool call is about, whichever CLI reported it.
 const DETAIL_KEYS = ['command', 'file_path', 'path', 'pattern', 'query', 'url', 'description', 'prompt'];
-export function stepLine(payload = {}) {
-  const item = payload.item || {}, input = item.input || item.arguments || {};
+export function stepLine(payload = {}, limit = 160) {
+  payload = payload && typeof payload === 'object' ? payload : {};
+  const item = payload.item && typeof payload.item === 'object' ? payload.item : {}, input = item.input || item.arguments || {};
   const name = item.name || item.tool || (item.type && !['tool_use', 'tool_call'].includes(item.type) ? item.type : '') || payload.text || '';
   const detail = item.command || (typeof input === 'object' && input ? DETAIL_KEYS.map(key => input[key]).find(value => typeof value === 'string' && value) : '')
-    || (Array.isArray(item.changes) ? item.changes.map(change => change.path).filter(Boolean).join(', ') : '');
-  return clip([name, detail && detail !== name ? detail : ''].filter(Boolean).join(': '), 160);
+    || (Array.isArray(item.changes) ? item.changes.map(change => change?.path).filter(path => typeof path === 'string' && path).join(', ') : '');
+  return clip([name, typeof detail === 'string' && detail && detail !== name ? detail : ''].filter(Boolean).join(': '), limit);
 }
 
 /**

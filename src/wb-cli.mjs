@@ -73,6 +73,8 @@ export async function main(argv = process.argv.slice(2)) {
         const project=option('--project'),chat=option('--chat');
         if(args.includes('--tasks')){args.splice(args.indexOf('--tasks'),1);const status=option('--status');if(args.length)throw new Error(tr('wbCli.nativeHistoryUsage'));
           return out(traditionalRecord(await agentRequest('/api/agent/native-history',{action:'tasks',project,chat,...(status?{status}:{})})));}
+        if(args[0]==='read'&&args.includes('--at')){const at=option('--at');if(!args[1]||args.length!==2||!/^\d+$/.test(at||''))throw new Error(tr('wbCli.nativeHistoryUsage'));
+          return out(traditionalRecord(await agentRequest('/api/agent/native-history',{action:'read',project,chat,id:args[1],at:Number(at)})));}
         if(args[0]==='read'){if(!args[1]||args.length>4||args[2]!==undefined&&!/^\d+$/.test(args[2]))throw new Error(tr('wbCli.nativeHistoryUsage'));return out(historyPage(await agentRequest('/api/agent/native-history',{action:'read',project,chat,id:args[1],offset:args[2]===undefined?0:Number(args[2]),version:args[3]})));}
         return out(traditionalRecord(await agentRequest('/api/agent/native-history',{action:'search',project,chat,...historySearchInput(args[0]==='search'?args.slice(1):args)})));
       }

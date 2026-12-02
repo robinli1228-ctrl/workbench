@@ -522,6 +522,8 @@ export class Store {
       const e = { ...event, createdAt: event.createdAt || now() };
       const inserted = this.db.prepare('INSERT OR IGNORE INTO events VALUES(?,?,?,?)').run(e.id, e.runId, e.seq, JSON.stringify(e));
       if (!inserted.changes) return r;
+      // Steps and messages are followed by the history index (by id: event row numbers are reused after deletions).
+      if (e.type === 'tool' || e.type === 'message') this.notifyRecord('events', e.id);
       if (e.seq <= r.lastSeq) return r;
       const next = { ...settlePropagation(this,r,e.type==='status'?e.payload:{}), lastSeq: e.seq, updatedAt: now() };
       if (e.type === 'status' && !terminal.has(r.status)) {

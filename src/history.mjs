@@ -104,9 +104,9 @@ function searchScope(db, projectId, { role, file, since, until } = {}) {
 }
 
 /** A step a role took during its turn, as one searchable line: its message, or the tool and what it was about (never output). */
-export function stepText(event) {
+export function stepText(event, limit = 2000) {
   if (event?.type === 'message' && event.payload?.phase !== 'final_answer') return maskSecrets(typeof event.payload?.text === 'string' ? event.payload.text : '');
-  if (event?.type === 'tool' && !['reasoning', 'userMessage', 'contextCompaction', 'tool_result'].includes(event.payload?.item?.type)) return maskSecrets(stepLine(event.payload));
+  if (event?.type === 'tool' && !['reasoning', 'userMessage', 'contextCompaction', 'tool_result'].includes(event.payload?.item?.type)) return maskSecrets(stepLine(event.payload, limit));
   return '';
 }
 
@@ -130,6 +130,7 @@ export class History {
     if (!this.db.get('projects', projectId)) throw new Error(tr('history.projectNotFound'));
     if (typeof query !== 'string') throw new Error(tr('history.queryMustBeString'));
     if (query.length > 1000) throw new Error(tr('history.queryMustBeAtMost'));
+    query = query.replace(/\0/g, '');
     const pageLimit = positiveLimit(limit, DEFAULT_SEARCH_LIMIT, MAX_SEARCH_LIMIT);
     const after = decodeCursor(cursor);
     if(after){
@@ -175,7 +176,11 @@ export class History {
         summary: clipped(searchable), source: 'request', createdAt: request.updatedAt || request.createdAt || '' });
     };
     const handlers = { roomMessages: messageItem, runs: runItem, coordinationRequests: requestItem };
-    const candidates = this.index?.candidates({ projectId, conversationId, query: raw, steps }) || null;
+    // While the reader is under independent review, steps (which may quote a protected opinion) are not searched at all.
+    const guarded = this.db.reviewGuarded === true, wantSteps = steps && !guarded;
+    let candidates = null;
+    try { candidates = this.index?.candidates({ projectId, conversationId, query: raw, steps: wantSteps, from: scope.from === null ? null : new Date(scope.from).toISOString(), to: scope.to === null ? null : new Date(scope.to).toISOString() }) || null; }
+    catch { candidates = null; /* a broken index never breaks search: scan instead */ }
     if (candidates?.records) for (const { kind, id } of candidates.records) handlers[kind]?.(this.db.get(kind, id));
     else {
       for (const message of this.db.list('roomMessages')) messageItem(message);
@@ -185,19 +190,24 @@ export class History {
     let note = null;
     if (steps) {
       if (!raw) throw new Error(tr('history.stepsNeedTerms'));
-      if (!this.index) note = tr('history.stepsUnavailable');
+      if (guarded) note = tr('history.stepsGuarded');
+      else if (!this.index?.available?.()) note = tr('history.stepsUnavailable');
       else {
         const progress = this.index.stepsProgress();
         if (progress < 1) note = tr('history.stepsIndexing', { percent: Math.floor(progress * 100) });
+        if (candidates?.stepsFull) note = tr('history.stepsTooMany');
         for (const hit of candidates?.steps || []) {
           const run = this.#stepsRun(projectId, conversationId, hit.runId);
           if (!run || !byRole(run.roleId)) continue;
-          const event = this.db.eventsBetween(hit.runId, hit.seq, hit.seq).find(e => e.id === hit.eventId);
+          const event = this.db.eventById?.(hit.eventId);
+          if (!event || event.runId !== run.id) continue;
           const text = stepText(event);
           if (!text || !includes(text) || !scope.mentions(text)) continue;
+          // A turn's last message is also its result (found as a result already).
+          if (hit.type === 'message' && typeof run.result === 'string' && run.result.trim() === text.trim()) continue;
           items.push({ id: hit.eventId, projectId, kind: 'step', step: hit.type, runId: run.id, at: hit.seq,
             ...(run.roleId ? { roleId: run.roleId, author: run.roleSnapshot?.name || named(run.roleId) } : {}),
-            summary: clipped(text), source: 'step', createdAt: event.createdAt || '' });
+            line: clipped(text, 300), source: 'step', createdAt: event.createdAt || '' });
         }
       }
     }
@@ -237,22 +247,28 @@ export class History {
   /** What a turn did around one step (wb history read RUN --at STEP): the steps before and after it, the target marked. */
   #steps(projectId, conversationId, runId, at) {
     if (!Number.isSafeInteger(at) || at < 1) throw new Error(tr('history.atMustBeStep'));
-    const run = this.#stepsRun(projectId, conversationId, typeof runId === 'string' ? runId : '');
+    const run = this.db.reviewGuarded === true ? null : this.#stepsRun(projectId, conversationId, typeof runId === 'string' ? runId : '');
     if (!run) throw new Error(tr('history.stepsNotReadable'));
-    const lines = [];
-    let before = 0, after = 0;
-    // Steps are sparse among a turn's events (streamed text, tool output): read a wide window and keep about 15 on each side.
-    for (const event of this.db.eventsBetween(run.id, Math.max(1, at - 400), at + 400)) {
-      const text = stepText(event);
+    const rows = [], events = this.db.eventsBetween(run.id, Math.max(1, at - 400), at + 400);
+    // A CLI reports one call several times (started, output so far, finished): each call is shown once, as the target when
+    // the target is one of its reports.
+    const callOf = event => event.type === 'tool' ? event.payload?.item?.id || null : null;
+    const targetCall = callOf(events.find(event => event.seq === at) || {});
+    let before = 0, after = 0, previous = null;
+    for (const event of events) {
+      const text = stepText(event, 600), callId = callOf(event);
       if (!text) continue;
-      if (event.seq < at) { lines.push({ seq: event.seq, text }); before++; }
-      else if (event.seq === at) lines.push({ seq: event.seq, text, target: true });
-      else if (after < 15) { lines.push({ seq: event.seq, text }); after++; }
+      if (event.seq !== at && (callId && callId === targetCall || previous && (callId ? previous.callId === callId : previous.text === text))) { previous = { callId, text }; continue; }
+      previous = { callId, text };
+      if (event.seq < at) { rows.push({ seq: event.seq, text }); before++; }
+      else if (event.seq === at) rows.push({ seq: event.seq, text, target: true });
+      else if (after < 15) { rows.push({ seq: event.seq, text }); after++; }
     }
-    const shown = lines.slice(Math.max(0, lines.findIndex(line => line.seq >= at) - 15));
-    const content = shown.map(line => `${line.target ? '→ ' : '  '}${line.seq} ${line.text.replace(/\s+/g, ' ').slice(0, 600)}`).join('\n');
-    return { kind: 'steps', id: run.id, runId: run.id, at, author: run.roleSnapshot?.name || null, content, complete: true,
-      ...(before > shown.filter(line => line.seq < at).length ? { earlier: true } : {}) };
+    const shown = rows.slice(Math.max(0, rows.findIndex(row => row.seq >= at) - 15));
+    // `lines`, not `content`: commands and paths are shown as written (never converted to Traditional Chinese).
+    const lines = shown.map(row => `${row.target ? '→ ' : '  '}${row.seq} ${row.text.replace(/\s+/g, ' ').slice(0, 600)}`).join('\n');
+    return { kind: 'steps', id: run.id, runId: run.id, at, author: run.roleSnapshot?.name || null, lines, complete: true,
+      ...(before > shown.filter(row => row.seq < at).length ? { earlier: true } : {}) };
   }
 
   #message(projectId, id, conversationId) {
