@@ -1,4 +1,5 @@
 import { tr } from './i18n.mjs';
+import { fullDeviceRole } from './timer-check.mjs';
 import {conversationIdOf,assertConversationRecord} from './group-conversations.mjs';
 /** A working role may keep this many active reminders of its own; the supervisor has no such limit. */
 const MAX_OWN_REMINDERS = 10;
@@ -58,7 +59,16 @@ export class TimerAgentActions {
     if (['create', 'update'].includes(action) && values.roleId && this.db.get('roles', values.roleId)?.projectId !== run.projectId) throw new Error(tr('timerAgent.onlyRolesFromCurrentProject'));
     // A condition timer checks on the device and in the folder of the run that sets it.
     const condition = values.schedule?.type === 'when';
-    if (condition && action === 'create' && this.db.get('workers', run.nodeId)?.capabilities?.timerConditions !== 1) throw new Error(tr('scheduledJobs.conditionUnsupported'));
+    if (condition && action === 'create') {
+      // The check runs with the device's full rights and wakes the role that set it, so only that role, and only one that
+      // already works with those rights in this turn, may set it.
+      if (values.roleId !== run.roleId) throw new Error(tr('scheduledJobs.conditionSelfOnly'));
+      const role = this.db.get('roles', run.roleId), task = run.taskId ? this.db.get('tasks', run.taskId) : null;
+      const restricted = run.reviewGuarded || run.execution?.isolated || ['audit', 'review'].includes(run.execution?.purpose) || task?.mode === 'read-only';
+      if (restricted || !fullDeviceRole({ runtime: role?.runtime, permissionScope: run.permissionScope ?? role?.permissionScope ?? null, mode: role?.mode }))
+        throw new Error(tr('scheduledJobs.conditionNeedsDevice'));
+      if (this.db.get('workers', run.nodeId)?.capabilities?.timerConditions !== 1) throw new Error(tr('scheduledJobs.conditionUnsupported'));
+    }
     const target = condition && action === 'create' ? { conditionTarget: { nodeId: run.nodeId, cwd: run.workspace } } : {};
     const apply = () => action === 'create' || action === 'update' ? this.jobs.save(run.projectId, {...values,conversationId:conversationIdOf(run)}, target)
       : action === 'pause' || action === 'resume' ? this.jobs.pause(run.projectId, values.id, action === 'resume', values.revision)

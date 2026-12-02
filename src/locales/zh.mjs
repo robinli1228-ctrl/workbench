@@ -1636,7 +1636,7 @@ wb timer create|update|pause|resume|delete '<JSON>'
                      定时提醒：到点在群里叫醒指定角色。任何角色都可以给自己设；总管还可以给别人设。create/update 带稳定 requestId，update 还要 id、revision 和完整的 name、description、时间设置；pause/resume/delete 只要编号：wb timer delete 编号。单次提醒触发后自动删除。不写 roleId 就是提醒自己。
                      例：wb timer create '{"requestId":"remind-1","name":"复查","description":"复查部署结果","type":"once","onceAt":"2026-10-25T09:00:00+08:00"}'
                      重复检查用 interval（最短 5 分钟），说明写一次固定的；提醒消息里写着它的编号，做完了用 wb timer delete 编号 停掉，不要每次重建单次提醒。例：wb timer create '{"requestId":"check-1","name":"跟进","description":"查看 T16 是否完成","type":"interval","intervalMinutes":5}'
-                     等外部结果（CI、部署、长任务）用 type when：平台每 everyMinutes 分钟（1-60，默认 2）在你的设备和项目文件夹里跑一次 command，不调用模型、不花 token；满足 until 就叫醒角色一次：success（退出码 0，默认）、failure（退出码非 0）、change（输出与第一次检查不同）。expiresInMinutes（5-1440，默认 360）到期也会叫醒，命令无法执行会立刻叫醒。条件定时不能 update。例：wb timer create '{"requestId":"up-1","name":"等部署","description":"服务能访问后跑冒烟测试","type":"when","command":"curl -fsS http://localhost:8080/health","until":"success"}'
+                     等外部结果（CI、部署、长任务）用 type when（只能叫醒自己，且需要设备权限）：平台每 everyMinutes 分钟（1-60，默认 2）用 /bin/sh 在你的设备和项目文件夹里跑一次 command（不调用模型、不花 token，stderr 并入输出），满足 until 就叫醒你一次：success（退出码 0，默认）、failure（其他退出码）、change（成功的检查输出与第一次成功时不同）。每次检查必须在 30 秒内结束：用快速查询状态的命令（gh pr checks、curl），不要用会一直等的命令（gh run watch、rollout status）。expiresInMinutes（5-1440，默认 360）到期也会叫醒你；命令无法执行（退出码 126/127、文件夹不可用）会立刻叫醒。条件定时不能 update。例：wb timer create '{"requestId":"up-1","name":"等部署","description":"服务能访问后跑冒烟测试","type":"when","command":"curl -fsS http://localhost:8080/health","until":"success"}'
 wb deliver [--review] [--repo key或id]... 编号 完整SHA|auto 说明
                      --repo 可重复，仅用于审核；auto 读取所选 HEAD。审核 SHA 须明确对应一个仓，有歧义时指定 --repo。
                      跨设备交付一个提交，交付会自动推送；auto 取本轮所有仓库的当前 HEAD。--review 只给审核用：发布固定审核分支、在独立目录接收，不推进项目基线
@@ -2092,6 +2092,11 @@ wb setup propose '<JSON>'  提交配置卡片，等用户确认`,
   'scheduledJobs.conditionTimedOut': `{seconds} 秒内没结束，已停止`,
   'scheduledJobs.conditionNotFound': `退出码 {code}：命令不存在或无法执行`,
   'scheduledJobs.conditionExit': `退出码 {code}`,
+  'scheduledJobs.conditionSelfOnly': `条件定时只能叫醒设置它的角色自己，检查在这个角色的设备上执行。`,
+  'scheduledJobs.conditionNeedsDevice': `条件定时的检查以设备的完整权限执行，只有在普通轮次里拥有设备权限的角色才能设置（只读、评审或仅限项目的轮次不行）。`,
+  'scheduledJobs.conditionRoleWakes': `用户上次发言后，你的条件定时已经叫醒你 {count} 次。别再等了：把情况告诉主管或用户。`,
+  'scheduledJobs.conditionState.restricted': `这个角色已不再有设备权限`,
+  'scheduledJobs.conditionTooMuchOutput': `输出超过 16 MB`,
   'scheduledJobs.autoPausedNotice': `定时任务「{name}」连续 {count} 次失败，已自动暂停。排除原因后在定时任务页恢复。`,
   'executionPlans.exclusiveStageOutsidePlan': `迁移、部署、生产操作不能放进执行计划：计划按派活完成自动推进，没有人核对前面的结果。先跑完前面的阶段，你核对后再单独派这一步。`,
   // src/platform-memory.mjs

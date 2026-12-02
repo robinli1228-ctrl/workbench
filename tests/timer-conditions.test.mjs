@@ -10,7 +10,7 @@ import { Store } from '../src/store.mjs';
 import { Rooms } from '../src/rooms.mjs';
 import { ScheduledJobs } from '../src/scheduled-jobs.mjs';
 import { TimerAgentActions } from '../src/timer-agent.mjs';
-import { runTimerCheck, conditionOutcome, CONDITION_LIMITS } from '../src/timer-check.mjs';
+import { runTimerCheck, conditionOutcome, fullDeviceRole, CONDITION_LIMITS } from '../src/timer-check.mjs';
 import { tr } from '../src/i18n.mjs';
 
 const P = 'p1', START = new Date('2026-12-01T10:00:00Z');
@@ -124,14 +124,17 @@ test('a command that cannot run wakes the role at once and ends the timer', asyn
   }
 });
 
-test('"change" compares with the first check; "failure" fires on a non-zero exit; a timeout only waits', async () => {
+test('"change" compares successful checks only; "failure" fires on a non-zero exit; a timeout only waits', async () => {
   const e = env();
   const job = e.timers.execute(e.builder, 'create', when({ until: 'change', command: 'git ls-remote origin main' }));
-  e.state.results.push(exit(0, 'abc')); await e.tick();
-  assert.equal(e.db.get('scheduledJobs', job.id).baselineHash, 'h-abc');
+  e.state.results.push(exit(1, 'fatal: unable to access')); await e.tick();
+  assert.equal(e.db.get('scheduledJobs', job.id).baselineHash, null, 'a failing first check is no baseline');
   e.state.now = minutes(2); e.state.results.push(exit(0, 'abc')); await e.tick();
-  assert.equal(wakes(e.db).length, 0);
-  e.state.now = minutes(4); e.state.results.push(exit(0, 'def')); await e.tick();
+  assert.equal(e.db.get('scheduledJobs', job.id).baselineHash, 'h-abc');
+  e.state.now = minutes(4); e.state.results.push(exit(128, 'fatal: network down')); await e.tick();
+  e.state.now = minutes(6); e.state.results.push(exit(0, 'abc')); await e.tick();
+  assert.equal(wakes(e.db).length, 0, 'a network blip is not a change');
+  e.state.now = minutes(8); e.state.results.push(exit(0, 'def')); await e.tick();
   assert.equal(wakes(e.db).length, 1);
   assert.equal(conditionOutcome('failure', exit(0)), 'wait');
   assert.equal(conditionOutcome('failure', exit(1)), 'fire');
@@ -247,4 +250,89 @@ test('help and rules name type when; the timer rule still drops for Workers with
     const rule = values.find(value => /^(Use wb timer only when given an explicit wall-clock time or recurrence requirement; |只有收到明确的墙钟时间\/周期需求才用 wb timer；).*type when/m.test(value));
     assert.ok(rule, `${language} scheduling rule mentions type when and keeps its prefix`);
   }
+});
+
+test('only a role with the device\'s full rights may set one, only for itself, and narrowing its rights stops the timer', async () => {
+  const e = env();
+  e.db.put('roles', { ...e.db.get('roles', 'b'), runtime: 'codex', permissionScope: 'project' });
+  const sandboxed = { ...e.builder, roleSnapshot: e.db.get('roles', 'b'), permissionScope: 'project' };
+  assert.throws(() => e.timers.execute(sandboxed, 'create', when()), /device permission|设备权限/);
+  e.db.put('roles', { ...e.db.get('roles', 'b'), runtime: 'codex', permissionScope: null, mode: 'workspace-write' });
+  assert.throws(() => e.timers.execute({ ...e.builder, permissionScope: null }, 'create', when()), /device permission|设备权限/, 'a legacy Codex sandbox');
+  e.db.put('roles', { ...e.db.get('roles', 'b'), runtime: 'claude' });
+  e.db.put('tasks', { id: 'tr', projectId: P, roleId: 'b', mode: 'read-only', status: 'in_progress' });
+  assert.throws(() => e.timers.execute({ ...e.builder, taskId: 'tr' }, 'create', when()), /device permission|设备权限/, 'a read-only turn');
+  assert.throws(() => e.timers.execute({ ...e.builder, reviewGuarded: true }, 'create', when()), /device permission|设备权限/, 'a review turn');
+  const sup = { id: 'rs', projectId: P, roleId: 'sup', roleSnapshot: e.db.get('roles', 'sup'), nodeId: 'w1', workspace: '/xxxxx/project' };
+  assert.throws(() => e.timers.execute(sup, 'create', when({ roleId: 'b' })), /only wake the role that sets it|只能叫醒设置它的角色/);
+  assert.ok(e.timers.execute(sup, 'create', when()));
+  // Rights narrowed after the timer was set: the next pass ends it without running the command.
+  const job = e.timers.execute(e.builder, 'create', when({ command: 'test -f x' }));
+  e.db.put('roles', { ...e.db.get('roles', 'b'), runtime: 'codex', permissionScope: 'project' });
+  const before = e.state.queries.length;
+  e.jobs.tick();
+  assert.equal(e.db.get('scheduledJobs', job.id), null);
+  assert.equal(e.state.queries.filter(q => q.input.command === 'test -f x').length, 0);
+  assert.match(wakes(e.db).find(m => m.scheduledJobId === job.id).text, /no longer has device permission|不再有设备权限/);
+  assert.ok(e.state.queries.length >= before);
+  assert.equal(fullDeviceRole({ runtime: 'codex', mode: 'danger-full-access' }), true);
+  assert.equal(fullDeviceRole({ runtime: 'grok' }), true);
+  assert.equal(fullDeviceRole({ runtime: 'claude', mode: 'read-only' }), false);
+});
+
+test('a paused condition timer ends quietly at its expiry; resuming a running one does not start a second check', async () => {
+  const e = env();
+  const job = e.timers.execute(e.builder, 'create', when({ expiresInMinutes: 5, enabled: false }));
+  assert.equal(job.enabled, true, 'condition timers are created running');
+  e.state.results.push(exit(1)); await e.tick();
+  e.state.now = minutes(1);
+  e.db.put('scheduledJobs', { ...e.db.get('scheduledJobs', job.id), checking: { id: 'busy', at: minutes(1).toISOString() } });
+  e.timers.execute(e.builder, 'resume', { id: job.id });
+  assert.equal(e.db.get('scheduledJobs', job.id).checking.id, 'busy', 'resume of a running timer keeps its check');
+  e.db.put('scheduledJobs', { ...e.db.get('scheduledJobs', job.id), checking: null });
+  e.timers.execute(e.builder, 'pause', { id: job.id });
+  e.state.now = minutes(6); await e.tick();
+  assert.equal(e.db.get('scheduledJobs', job.id), null);
+  assert.equal(wakes(e.db).length, 0);
+});
+
+test('rewording the command does not dodge the count: six condition wakes per role until a person writes', async () => {
+  const e = env();
+  for (let i = 0; i < 6; i++) {
+    e.timers.execute(e.builder, 'create', when({ command: `test -f ready #${i}` }));
+    e.state.results.push(exit(0)); e.state.now = minutes(i * 10); await e.tick();
+  }
+  assert.throws(() => e.timers.execute(e.builder, 'create', when({ command: 'test -f ready #7' })), /6 times|6 次/);
+});
+
+test('editing an auto-paused timer back on runs it; the pause notice refreshes the open chat', () => {
+  const e = env();
+  let touched = 0; e.jobs.rooms.touch = () => { touched++; };
+  const job = e.jobs.save(P, { name: 'Nightly', description: 'run the report', roleId: 'b', type: 'interval', intervalMinutes: 5 });
+  for (let i = 1; i <= 3; i++) e.db.put('scheduledOccurrences', { id: `f${i}`, projectId: P, conversationId: P, jobId: job.id, status: 'failed', taskIds: [], createdAt: minutes(i).toISOString() });
+  e.state.now = minutes(6); e.jobs.tick();
+  assert.equal(touched, 1);
+  const paused = e.db.get('scheduledJobs', job.id);
+  e.state.now = minutes(7);
+  const edited = e.jobs.save(P, { id: job.id, revision: paused.revision, name: 'Nightly', description: 'run the fixed report', roleId: 'b', type: 'interval', intervalMinutes: 5, enabled: true });
+  assert.equal(edited.autoPausedAt, null);
+  assert.ok(edited.resumedAt);
+  e.state.now = minutes(8); e.jobs.tick();
+  assert.equal(e.db.get('scheduledJobs', job.id).enabled, true);
+  assert.equal(wakes(e.db).length, 1, 'the fixed timer ran instead of pausing again');
+});
+
+test('the Worker check: stderr in order, background jobs do not hold it, runaway output and control characters', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'wb-timer-'));
+  try {
+    const hashes = new Set();
+    for (let i = 0; i < 20; i++) hashes.add((await runTimerCheck({ command: 'echo a; echo b >&2; echo c; echo d >&2', cwd: dir })).outputHash);
+    assert.equal(hashes.size, 1);
+    const started = Date.now();
+    const background = await runTimerCheck({ command: 'sleep 20 & echo ok', cwd: dir });
+    assert.deepEqual([background.exitCode, background.timedOut, background.output], [0, false, 'ok\n']);
+    assert.ok(Date.now() - started < 3000);
+    assert.equal((await runTimerCheck({ command: 'yes', cwd: dir, totalBytes: 100000 })).error, 'output_too_large');
+    assert.equal((await runTimerCheck({ command: 'printf "\\033[31mred\\033[0m\\000!"', cwd: dir })).output, 'red!');
+  } finally { await rm(dir, { recursive: true, force: true }); }
 });

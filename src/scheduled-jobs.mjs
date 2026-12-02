@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { progressFindings } from './timer-monitor.mjs';
 import {conversationIdOf,resolveConversationId,assertConversationRecord,conversationView} from './group-conversations.mjs';
 import { tr } from './i18n.mjs';
-import { CONDITION_LIMITS, CONDITION_UNTIL, conditionOutcome } from './timer-check.mjs';
+import { CONDITION_LIMITS, CONDITION_UNTIL, conditionOutcome, fullDeviceRole } from './timer-check.mjs';
 
 const SYSTEM_TIME_ZONE = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
 
@@ -117,7 +117,7 @@ function normalizeSchedule(input, now, previous, jobType = 'dispatch', target = 
 function checkSummary(check) {
   if (!check) return tr('scheduledJobs.conditionNotChecked');
   if (check.state) return tr(`scheduledJobs.conditionState.${check.state}`);
-  if (check.error) return tr('scheduledJobs.conditionCannotRun', { message: check.message || check.error });
+  if (check.error) return tr('scheduledJobs.conditionCannotRun', { message: check.error === 'output_too_large' ? tr('scheduledJobs.conditionTooMuchOutput') : check.message || check.error });
   if (check.timedOut) return tr('scheduledJobs.conditionTimedOut', { seconds: CONDITION_LIMITS.timeoutMs / 1000 });
   if (check.exitCode === 126 || check.exitCode === 127) return tr('scheduledJobs.conditionNotFound', { code: check.exitCode });
   return tr('scheduledJobs.conditionExit', { code: check.exitCode ?? '?' });
@@ -165,13 +165,17 @@ export class ScheduledJobs {
     const schedule = normalizeSchedule(input, now, old?.schedule, jobType, conditionTarget);
     if (schedule.type === 'when') this.#conditionGuards(projectId, conversationId, role.id, schedule, now);
     const scheduleChanged = !old || JSON.stringify(schedule) !== JSON.stringify(old.schedule);
-    const enabled = input.enabled === undefined ? old?.enabled ?? true : input.enabled;
+    // A condition timer is always created running: a paused one would only hold a slot until someone noticed it.
+    const enabled = schedule.type === 'when' ? true : input.enabled === undefined ? old?.enabled ?? true : input.enabled;
     if (typeof enabled !== 'boolean') throw new Error(tr('scheduledJobs.enabledMustBeBoolean'));
+    // Turning a paused timer back on (here or with Resume) clears an automatic pause and starts its failure count afresh.
+    const enabling = enabled && old && !old.enabled;
     const job = {
       id: old?.id || randomUUID(), projectId, conversationId, name, description, roleId: role.id, jobType, schedule, enabled,
       revision: (old?.revision || 0) + 1, manualSequence: old?.manualSequence || 0,
       activeFindingKeys: old?.activeFindingKeys || [], lastCheckAt: old?.lastCheckAt || null, lastCheckResult: old?.lastCheckResult || null,
       createdAt: old?.createdAt || iso(now), updatedAt: iso(now),
+      autoPausedAt: enabling ? null : old?.autoPausedAt || null, resumedAt: enabling ? iso(now) : old?.resumedAt || null,
       nextRunAt: scheduleChanged ? (schedule.type === 'when' ? iso(now) : nextRun(schedule, now)?.toISOString() || null) : old.nextRunAt,
       ...(schedule.type === 'when' ? { lastCheck: null, baselineHash: null, checking: null } : {})
     };
@@ -187,7 +191,7 @@ export class ScheduledJobs {
     if (typeof enabled !== 'boolean') throw new Error(tr('scheduledJobs.enabledMustBeBoolean2'));
     const now = iso(this.#now());
     // Resuming clears an automatic pause and starts its failure count afresh; a condition timer checks again right away.
-    const resumed = enabled ? { autoPausedAt: null, resumedAt: now, ...(job.schedule?.type === 'when' ? { nextRunAt: now, checking: null } : {}) } : {};
+    const resumed = enabled && !job.enabled ? { autoPausedAt: null, resumedAt: now, ...(job.schedule?.type === 'when' ? { nextRunAt: now, checking: null } : {}) } : {};
     const updated = this.db.put('scheduledJobs', { ...job, enabled, ...resumed, revision: job.revision + 1, updatedAt: now });
     if (!enabled) this.#cancelPending(id);
     return updated;
@@ -217,7 +221,12 @@ export class ScheduledJobs {
   tick() {
     const now = this.#now(); let changed = false;
     for (const snapshot of this.db.list('scheduledJobs')) {
-      if (snapshot.schedule?.type === 'when') { if (this.#conditionTick(snapshot, now)) changed = true; continue; }
+      if (snapshot.schedule?.type === 'when') {
+        // One broken record must not hold back the other timers.
+        try { if (this.#conditionTick(snapshot, now)) changed = true; }
+        catch (error) { console.error(tr('scheduledJobs.conditionCheckFailed'), error instanceof Error ? error.message : String(error)); }
+        continue;
+      }
       if (!snapshot.enabled || !snapshot.nextRunAt || new Date(snapshot.nextRunAt) > now || (snapshot.jobType !== 'monitor' && this.#hasActive(snapshot.id))) continue;
       const role = this.db.get('roles', snapshot.roleId);
       if (!role || role.projectId !== snapshot.projectId || role.archivedAt || !role.enabled || role.configured === false) continue;
@@ -312,19 +321,26 @@ export class ScheduledJobs {
     if (fired.filter(item => now.getTime() - Date.parse(item.createdAt) < 3600000).length >= CONDITION_LIMITS.firesPerHour)
       throw new Error(tr('scheduledJobs.conditionHourly', { count: CONDITION_LIMITS.firesPerHour }));
     const since = this.db.latestHumanMessageAt(projectId, conversationId) || '';
-    if (fired.filter(item => item.roleId === roleId && item.command === commandKey(schedule.command) && String(item.createdAt) > since).length >= CONDITION_LIMITS.rearms)
+    const sinceWritten = fired.filter(item => item.roleId === roleId && String(item.createdAt) > since);
+    if (sinceWritten.filter(item => item.command === commandKey(schedule.command)).length >= CONDITION_LIMITS.rearms)
       throw new Error(tr('scheduledJobs.conditionRearm', { count: CONDITION_LIMITS.rearms }));
+    // Rewording the command does not start a new count: any condition counts toward a per-role total.
+    if (sinceWritten.length >= CONDITION_LIMITS.roleWakes) throw new Error(tr('scheduledJobs.conditionRoleWakes', { count: CONDITION_LIMITS.roleWakes }));
   }
 
   /** One pass for a condition timer: fire on expiry, wait while its device is away, otherwise start a check on the device. */
   #conditionTick(job, now) {
-    if (!job.enabled || !job.nextRunAt) return false;
     const expired = now >= new Date(job.schedule.expiresAt);
+    // A timer someone paused just ends at its expiry; it wakes nobody.
+    if (!job.enabled) { if (!expired) return false; this.db.remove('scheduledJobs', job.id); return true; }
+    if (!job.nextRunAt) return false;
     if (!expired && new Date(job.nextRunAt) > now) return false;
     if (job.checking && now.getTime() - Date.parse(job.checking.at) < CHECK_STALE_MS) return false;
     if (expired) return this.db.transaction(() => this.#fireCondition(job, now, 'condition_expired', job.lastCheck));
     const role = this.db.get('roles', job.roleId);
     if (!role || role.projectId !== job.projectId || role.archivedAt || !role.enabled || role.configured === false) return false;
+    // The role's rights may have been narrowed since it set the timer: then the check must not run with the device's.
+    if (!fullDeviceRole(role)) return this.db.transaction(() => this.#fireCondition(job, now, 'condition_error', { at: iso(now), state: 'restricted' }));
     const { nodeId, cwd, command } = job.schedule, at = iso(now), next = nextRun(job.schedule, now).toISOString();
     const reachable = Boolean(this.query) && this.online(nodeId), capable = this.db.get('workers', nodeId)?.capabilities?.timerConditions === 1;
     if (!reachable || !capable) {
@@ -357,7 +373,7 @@ export class ScheduledJobs {
           output: String(result.output || '').slice(-1000), ...(result.error ? { error: String(result.error).slice(0, 40), message: String(result.message || '').slice(0, 300) } : {}) };
         const outcome = conditionOutcome(job.schedule.until, result, job.baselineHash);
         if (outcome !== 'wait') return this.#fireCondition({ ...job, checking: null, lastCheck }, now, outcome === 'fire' ? 'condition' : 'condition_error', lastCheck);
-        const baselineHash = job.baselineHash || (job.schedule.until === 'change' && !result.timedOut && typeof result.outputHash === 'string' ? result.outputHash : null);
+        const baselineHash = job.baselineHash || (job.schedule.until === 'change' && !result.timedOut && result.exitCode === 0 && typeof result.outputHash === 'string' ? result.outputHash : null);
         this.db.put('scheduledJobs', { ...job, checking: null, nextRunAt: next, lastCheck, baselineHash });
         return true;
       });
@@ -368,7 +384,9 @@ export class ScheduledJobs {
   /** Wakes the role once with what happened, then the timer is gone (its occurrence and message stay in the history). */
   #fireCondition(job, now, kind, lastCheck) {
     const at = iso(now), id = `${job.id}:${at}`, command = commandKey(job.schedule.command);
-    const condition = tr('scheduledJobs.conditionPhrase', { command: job.schedule.command, until: tr(`scheduledJobs.conditionUntil.${job.schedule.until}`) });
+    // The command is shown inline: backticks and line breaks would break the message's formatting.
+    const shown = job.schedule.command.replace(/`/g, "'").replace(/\s+/g, ' ');
+    const condition = tr('scheduledJobs.conditionPhrase', { command: shown, until: tr(`scheduledJobs.conditionUntil.${job.schedule.until}`) });
     const output = lastCheck?.output ? tr('scheduledJobs.conditionOutput', { output: lastCheck.output.replace(/\s+$/, '').replace(/`{3,}/g, "'''") }) : '';
     const text = tr({ condition: 'scheduledJobs.conditionMetText', condition_expired: 'scheduledJobs.conditionExpiredText', condition_error: 'scheduledJobs.conditionErrorText' }[kind],
       { name: job.name, condition, result: checkSummary(lastCheck), output, text: job.description }).slice(0, 12000);
@@ -396,6 +414,7 @@ export class ScheduledJobs {
     const updated = this.db.put('scheduledJobs', { ...job, enabled: false, autoPausedAt: at, revision: job.revision + 1, updatedAt: at });
     this.db.put('roomMessages', { id: `timer-paused-${job.id}-${Date.parse(at)}`, projectId: job.projectId, conversationId, sender: 'system', senderName: 'Workbench',
       kind: 'timer_paused', text: tr('scheduledJobs.autoPausedNotice', { name: job.name, count: 3 }), taskIds: [], createdAt: at });
+    this.rooms?.touch?.(job.projectId, conversationId);
     return updated;
   }
 
