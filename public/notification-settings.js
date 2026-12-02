@@ -90,3 +90,63 @@ export function startPresence({ api, chat, configured }) {
   const timer = setInterval(() => send(true), 30000);
   return { changed: () => send(false), stop: () => clearInterval(timer) };
 }
+
+/** An installed Mac workspace receives Home reminders even without a phone or relay subscription. */
+export function createDesktopAttention({ api, openChat }) {
+  const button = document.querySelector('#desktop-attention-button');
+  const supported = /Mac/.test(navigator.platform) && matchMedia('(display-mode: standalone)').matches
+    && !document.documentElement.dataset.share && typeof navigator.setAppBadge === 'function';
+  if (!button || !supported) return { refresh() {} };
+  const dialog = document.querySelector('#desktop-attention-dialog');
+  const list = dialog.querySelector('[data-desktop-items]'), status = dialog.querySelector('[data-desktop-status]');
+  let busy = false, snapshot, lastCount;
+  button.hidden = false;
+  function action(label, click) {
+    const el = document.createElement('button');
+    el.type = 'button'; el.className = 'secondary'; el.textContent = t(label);
+    el.onclick = async () => { try { await click(); } catch (error) { status.textContent = error.message; } };
+    return el;
+  }
+  function render(items) {
+    const next = JSON.stringify(items);
+    if (snapshot === next) return;
+    snapshot = next;
+    const count = items.length;
+    button.textContent = t('Needs attention') + (count ? ' · ' + count : '');
+    button.classList.toggle('has-attention', count > 0);
+    list.replaceChildren();
+    if (!count) list.textContent = t('Nothing needs your attention.');
+    for (const item of items) {
+      const row = document.createElement('article'), details = document.createElement('div');
+      const title = document.createElement('strong'), text = document.createElement('p');
+      title.textContent = [item.chat, item.role].filter(Boolean).join(' · ');
+      text.textContent = item.text; details.append(title, text); row.append(details);
+      if (item.projectId) row.append(action('Open', async () => { dialog.close(); await openChat(item); }));
+      if (item.kind !== 'approval') row.append(action('Acknowledge reminder', async () => {
+        await api('/api/notifications/desktop/ack', { method: 'POST', json: { ids: [item.id] } });
+        await refresh();
+      }));
+      list.append(row);
+    }
+  }
+  async function refresh() {
+    if (busy) return;
+    busy = true;
+    try {
+      const items = await api('/api/notifications/desktop');
+      render(items);
+      if (lastCount !== items.length) {
+        if (items.length) await navigator.setAppBadge(items.length); else await navigator.clearAppBadge();
+        lastCount = items.length;
+      }
+      status.textContent = '';
+    } catch (error) { status.textContent = error.message; }
+    finally { busy = false; }
+  }
+  button.onclick = () => { dialog.showModal(); void refresh(); };
+  dialog.querySelector('[data-desktop-test]').onclick = async () => {
+    try { await api('/api/notifications/desktop/test', {method:'POST', json:{}}); await refresh(); }
+    catch (error) { status.textContent = error.message; }
+  };
+  return { refresh };
+}

@@ -4764,3 +4764,11 @@ dialog:is(.message-queue-dialog, .native-ask-dialog, #wb-tray-dialog)::backdrop 
   #token-usage-form .usage-date > span { display: none; }
   #settings-page #token-usage-form .usage-date input { padding-inline: 10px 4px; font-size: 13px; }
 }
+
+/* The same attention count is visible in the workspace and on the Mac Dock. */
+#desktop-attention-button.has-attention { color: var(--accent); border-color: currentColor; }
+.desktop-attention-dialog { width: min(470px, 92vw); }
+.desktop-attention-dialog article, .desktop-attention-dialog footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 0; }
+.desktop-attention-dialog article { border-bottom: 1px solid var(--card-hairline); }
+.desktop-attention-dialog article p { margin: 4px 0 0; overflow-wrap: anywhere; }
+.desktop-attention-dialog button { flex-shrink: 0; }

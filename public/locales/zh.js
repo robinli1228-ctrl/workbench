@@ -2418,6 +2418,9 @@ export default {
   "since {time}": "{time} 起",
   "under a second": "不到 1 秒",
   // Phone notifications (public/notification-settings.js)
+  'Needs attention': '待关注',
+  'Nothing needs your attention.': '当前没有待关注事项。',
+  'Acknowledge reminder': '已知悉',
   'Phone notifications': '手机通知',
   'Sent through your own push server on the relay; the Android app shows them': '经中转服务器上你自建的推送服务发出，由安卓 App 显示',
   'Send test': '发送测试',

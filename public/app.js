@@ -9,7 +9,7 @@ import {renderRetiredCommandWarning} from './retired-commands.js';
 import {createConversationTaskUI} from './conversation-tasks.js';
 import {createDataSettingsUI} from './data-settings.js';
 import {createRemoteAccessSettingsUI} from './remote-access-settings.js';
-import {createNotificationSettings,startPresence} from './notification-settings.js';
+import {createDesktopAttention,createNotificationSettings,startPresence} from './notification-settings.js';
 import { t, getLanguage, setLanguage, onLanguageChange, syncLanguageWithBackend, dateLocale } from './i18n.js';
 import { trackLoading } from './load-bar.js';
 import {activityBlock,classifyStep,createPreviewSheet,taskBlock,stepTitle,elapsedText} from './native-transcript.js';
@@ -297,6 +297,9 @@ window.visualViewport?.addEventListener('resize', viewportHeight); window.addEve
 
 const remoteAccessUI=createRemoteAccessSettingsUI({root:document.querySelector('#remote-access-settings'),api});
 const notificationUI=createNotificationSettings({api});
+const desktopAttention=createDesktopAttention({api,openChat:async item=>{
+  selectProject(item.projectId,item.conversationId); render(); await refreshState({quiet:true});
+}});
 // Home skips notifying the group chat this page shows while it is visible; a share link never reports.
 const presence=startPresence({api,configured:()=>!document.documentElement.dataset.share&&notificationUI.configured(),
   chat:()=>document.body.dataset.navigationMode==='groups'&&app.view!=='settings'&&app.selectedProjectId?{projectId:app.selectedProjectId,conversationId:app.selectedConversationId||app.selectedProjectId}:null});
@@ -595,6 +598,7 @@ async function refreshState({ quiet = false } = {}) {
       app.stateCache=applyStateUpdate(null,update);
     }
     adoptState();
+    void desktopAttention.refresh();
     setError('');
     void conversationTaskUI.refresh();
     // File queries may wait on a remote Worker and must not block authoritative state refresh or later SSE merging.
