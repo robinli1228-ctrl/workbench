@@ -279,7 +279,9 @@ export function createNativeSessionUI({api,documentPreview,getData,onModeChange,
  let findState=null;
 
  // A narrowed left column (dragged below ~230px, or collapsed) drops the device/tool filters; the list keeps the width.
- const sidebar=document.querySelector('#project-sidebar');if(sidebar&&'ResizeObserver' in window)new ResizeObserver(()=>{filters.classList.toggle('is-narrow',sidebar.getBoundingClientRect().width<205);}).observe(sidebar);
+ const sidebar=document.querySelector('#project-sidebar');if(sidebar&&'ResizeObserver' in window)new ResizeObserver(()=>{const narrow=sidebar.getBoundingClientRect().width<205;filters.classList.toggle('is-narrow',narrow);
+  // A column too narrow for the filters (or collapsed) has no room for search either: close it and show the list.
+  if(narrow&&search.open)setSearchOpen(false);}).observe(sidebar);
  let selected=null,items=[],version=0,detailVersion=0,lastCatalog='',loading=false,pendingRefresh=false,listCopyRead=false,fromListCopy=false,listCopySaved='',modeValue=(()=>{try{const saved=sessionStorage.getItem('agent-workbench.navigation-mode');return saved==='groups'||saved==='sessions'?saved:'sessions';}catch{return 'sessions';}})(),lastRefresh=0,listSignature='',detailSignature='',detailMeta='';
  const active=()=>modeValue==='sessions';
  const endpoint=nodeId=>`/api/native-sessions/${encodeURIComponent(nodeId)}`;
@@ -536,6 +538,7 @@ export function createNativeSessionUI({api,documentPreview,getData,onModeChange,
   if(search.loading&&!search.data){results.append(el('p','workspace-note',t('Searching…')));return;}
   const data=search.data||{};
   if(data.error){results.append(el('p','workspace-note',data.error));return;}
+  if(data.noDevices){results.append(el('p','workspace-note',t('No device in this filter.')));return;}
   const sessions=data.sessions||[],searched=(data.devices||[]).reduce((sum,d)=>sum+(d.searched||0),0);
   results.append(el('p','native-search-count',t(sessions.length?'Found in {found} of {searched} sessions':'No session mentions it ({searched} searched)',{found:sessions.length,searched})));
   for(const entry of sessions){
@@ -547,6 +550,7 @@ export function createNativeSessionUI({api,documentPreview,getData,onModeChange,
    card.addEventListener('click',()=>void openSearchHit(item,entry.hits.map(hit=>hit.id),entry.count));
    results.append(card);
   }
+  if((data.devices||[]).some(d=>d.more))results.append(el('p','native-search-state',t('Only the newest matching sessions are listed; add more words to narrow it.')));
   const states=(data.devices||[]).map(d=>d.state==='offline'?t('{name} is offline: not searched',{name:d.name}):d.state==='unsupported'?t('{name} needs a Worker upgrade to be searched',{name:d.name})
    :d.state==='error'?`${d.name}: ${d.error}`:d.progress<1?t('{name} is still indexing ({percent}%); results may be incomplete',{name:d.name,percent:Math.floor(d.progress*100)}):'').filter(Boolean);
   if(states.length){const state=el('p','native-search-state');state.textContent=states.join('\n');results.append(state);}
@@ -554,10 +558,12 @@ export function createNativeSessionUI({api,documentPreview,getData,onModeChange,
  async function runSearch(){
   clearTimeout(search.timer);const query=searchInput.value.trim(),ticket=++search.ticket;search.query=query;
   if(!query){search.data=null;search.loading=false;renderSearch();return;}
+  const devices=workers().map(w=>w.id);
+  if(!devices.length){search.loading=false;search.data={noDevices:true};renderSearch();return;}
   search.loading=true;search.data=null;renderSearch();
   const scope=['created','group'].includes(device.value)?device.value:'all';
   try{
-   const data=await api(`/api/native-sessions-search?${new URLSearchParams({q:query,scope,tool:tool.value,devices:workers().map(w=>w.id).join(',')})}`);
+   const data=await api(`/api/native-sessions-search?${new URLSearchParams({q:query,scope,tool:tool.value,devices:devices.join(',')})}`);
    if(ticket!==search.ticket)return;search.data=data;
   }catch(error){if(ticket!==search.ticket)return;search.data={error:error.message};}
   search.loading=false;renderSearch();
@@ -567,11 +573,14 @@ export function createNativeSessionUI({api,documentPreview,getData,onModeChange,
   const known=items.find(row=>row.nodeId===item.nodeId&&row.runtime===item.runtime&&nativeId(row)===nativeId(item))||item;
   findState={key:key(known),ids,count,index:0,query:search.query};
   if(key(selected)!==key(known))await read(known);
+  // A part of an Agent-switched conversation opens as that conversation: the hit is then found in its earlier parts.
+  if(findState&&findState.key===key(known)&&selected&&key(selected)!==key(known))findState.key=key(selected);
   await focusHit();
  }
  /** The row a hit points at, or the nearest row before it (an answer is drawn inside its turn, under the prompt). */
  function locateHit(id){
   const exact=timeline.root.querySelector(`[data-history-id="${CSS.escape(id)}"]`);if(exact)return exact;
+  if(!id.includes(':'))return null;
   const [session,offsetText]=id.split(':'),target=Number(offsetText);let best=null,bestOffset=-1;
   for(const node of timeline.root.querySelectorAll('[data-history-id]')){const parts=node.dataset.historyId.split(':'),offset=Number(parts[1]);if(parts[0]===session&&offset<=target&&offset>bestOffset){best=node;bestOffset=offset;}}
   // The reply of that turn that contains the words, when it can be told apart; else the turn's prompt.
@@ -585,7 +594,8 @@ export function createNativeSessionUI({api,documentPreview,getData,onModeChange,
  async function focusHit(){
   const state=findState;if(!state||key(selected)!==state.key)return;
   const id=state.ids[state.index];let node=null;
-  for(let tries=0;tries<40&&findState===state&&key(selected)===state.key;tries++){node=locateHit(id);if(node||!timeline.hasOlder())break;await timeline.loadOlder();}
+  // Rows of the matched session only (an Agent-switched conversation shows several sessions).
+  for(let tries=0;tries<40&&findState===state&&key(selected)===state.key;tries++){node=locateHit(id);if(node||!timeline.canLoadOlder())break;await timeline.loadOlder();}
   if(findState!==state)return;
   for(const old of timeline.root.querySelectorAll('.native-search-target'))old.classList.remove('native-search-target');
   if(node){if(node.tagName==='DETAILS')node.open=true;node.classList.add('native-search-target');node.scrollIntoView({block:'center'});}
@@ -604,7 +614,10 @@ export function createNativeSessionUI({api,documentPreview,getData,onModeChange,
  searchToggle.addEventListener('click',()=>setSearchOpen(!search.open));
  searchClear.addEventListener('click',()=>setSearchOpen(false));
  searchInput.addEventListener('keydown',event=>{if(event.key==='Escape'){event.preventDefault();setSearchOpen(false);}else if(event.key==='Enter'&&!event.isComposing){event.preventDefault();void runSearch();}});
- searchInput.addEventListener('input',()=>{clearTimeout(search.timer);search.timer=setTimeout(()=>void runSearch(),600);});
+ // Typing waits for a pause; an input method still choosing characters waits for the choice.
+ const schedule=()=>{clearTimeout(search.timer);search.timer=setTimeout(()=>void runSearch(),600);};
+ searchInput.addEventListener('input',event=>{if(event.isComposing){clearTimeout(search.timer);return;}schedule();});
+ searchInput.addEventListener('compositionend',schedule);
  for(const control of [device,tool])control.addEventListener('change',()=>{if(search.open&&search.query)void runSearch();});
  /** Fetch at most two device catalogues at a time; one unavailable device must not hide the others. */
  /** A visible reload of the list shows the top bar; quiet background refreshes do not. */

@@ -370,11 +370,11 @@ body[data-navigation-mode="sessions"] #node-sidebar > :not(#native-session-sideb
 .native-session-filters select { appearance: none; width: 100%; min-width: 0; height: 34px; min-height: 34px; padding: 6px 22px 6px 9px; border: 1px solid #d4e3fa; border-radius: 8px; background: #f8fbff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%236e8199' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m3 4.5 3 3 3-3'/%3E%3C/svg%3E") no-repeat right 7px center / 12px; color: var(--muted); font-size: 12px; text-overflow: ellipsis; cursor: pointer; }
 .native-session-filters select:hover { border-color: #a9c8fc; background-color: #fff; }
 .native-session-filters select:focus-visible { outline: 2px solid #95baff; outline-offset: 1px; }
-.native-session-filters.has-search { grid-template-columns: minmax(0,1fr) minmax(0,1fr) 34px; }
-.native-search-toggle { width: 34px; height: 34px; min-height: 34px; padding: 0; display: grid; place-items: center; border: 1px solid #d4e3fa; border-radius: 8px; background: #f8fbff; color: #4b5d78; }
-.native-search-toggle:hover { border-color: #a9c8fc; background: #fff; }
-.native-search-toggle.is-active { border-color: #6d8ff8; background: #eef2ff; color: #3949c4; }
-.native-search-toggle svg { width: 18px; height: 18px; }
+.native-session-filters.has-search { grid-template-columns: minmax(0,1fr) minmax(0,1fr) 28px; align-items: center; }
+.native-session-filters .native-search-toggle { width: 28px; min-width: 0; height: 28px; min-height: 28px; padding: 0; display: grid; place-items: center; border: 1px solid #d4e3fa; border-radius: 8px; background: #f8fbff; color: #4b5d78; }
+.native-session-filters .native-search-toggle:hover { border-color: #a9c8fc; background: #fff; }
+.native-session-filters .native-search-toggle.is-active { border-color: #6d8ff8; background: #eef2ff; color: #3949c4; }
+.native-session-filters .native-search-toggle svg { width: 16px; height: 16px; }
 .native-search-row { display: flex; align-items: center; gap: 6px; margin: -4px 0 10px; padding: 0 4px 0 10px; border: 1.5px solid #6d8ff8; border-radius: 9px; background: #fff; flex-shrink: 0; }
 .native-search-row input, .native-search-row input:focus { flex: 1; min-width: 0; height: 34px; min-height: 34px; padding: 0; border: 0; outline: 0; box-shadow: none; background: transparent; font: inherit; }
 .native-search-row input::-webkit-search-cancel-button { display: none; }

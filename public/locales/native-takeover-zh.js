@@ -459,4 +459,6 @@ export default {
  "“{query}”: match {index} of {count}": "“{query}”：第 {index} 处，共 {count} 处",
  "Older match": "更早的一处",
  "Newer match": "更新的一处",
+ "No device in this filter.": "这个筛选下没有设备。",
+ "Only the newest matching sessions are listed; add more words to narrow it.": "只列出了最近的一批匹配会话；多写几个词可以缩小范围。",
 };

@@ -1,6 +1,6 @@
 import {WorkerLink,workerSocketOptions,currentSocketCallback,closeWorkerSocket} from './link-liveness.mjs';
 import {runTimerCheck,CONDITION_LIMITS} from './timer-check.mjs';
-import {NativeSessionIndex,registeredSources,snippetAt} from './native-session-index.mjs';
+import {NativeSessionIndex,registeredSources,snippetAt,inScope} from './native-session-index.mjs';
 import {WorkerFsHealth,fsFenced,fileQuery as isFileQuery,restartAllowed,restartIdle,collectFsEvidence,runHealthChild,boundedShutdown,createWorkerExit} from './worker-fs-health.mjs';
 import {pendingFileWaits} from './worker-coordinator.mjs';
 import { WebSocket } from 'ws';
@@ -94,7 +94,9 @@ acquireWorkerLock(data);
 await sweepOrganizerFolders(data);
 const db = new Store(join(data, 'worker.sqlite'));
 // Sessions page search: a rebuildable index of registered native sessions' messages; it resumes reading new history on start.
-const nativeIndex = new NativeSessionIndex({ path: join(data, 'native-search.sqlite') });nativeIndex.start();
+let nativeIndex = null;
+try { nativeIndex = new NativeSessionIndex({ path: join(data, 'native-search.sqlite') }); nativeIndex.start(); }
+catch (error) { console.error('Sessions search unavailable on this device:', error.message); }
 const identity = db.get('identity', 'node') || db.put('identity', { id: 'node', nodeId: process.env.NODE_ID || randomUUID() });
 // External session queue: turn facts per role session and short-lived reservations; nothing here writes to a CLI.
 const turnStates = new TurnStates({ nodeId: identity.nodeId }), queueSlots = new QueueSlots();
@@ -1021,22 +1023,26 @@ async function query(m,emit=send) {
     }
     // Sessions page search: registered sessions of the asked runtimes and scope, read through this device's message index.
     if(m.action==='native_search'){
-      const input=m.path||{},query=typeof input.query==='string'?input.query.trim().slice(0,200):'';
-      const scope=['created','group','all'].includes(input.scope)?input.scope:'all',runtimeList=(Array.isArray(input.runtimes)?input.runtimes:[]).filter(r=>['codex','claude','grok','agy'].includes(r));
+      if(!nativeIndex)throw new Error('Sessions search is unavailable on this device: its index cannot be opened.');
+      const input=m.path||{},query=typeof input.query==='string'?input.query.replace(/\0/g,'').trim().slice(0,200):'';
+      const valid=list=>(Array.isArray(list)?list:[]).filter(r=>['codex','claude','grok','agy'].includes(r));
+      const scope=['created','group','all'].includes(input.scope)?input.scope:'all',runtimeList=valid(input.runtimes),shown=new Set(valid(input.shown??input.runtimes));
       const staged=new Set(db.list('workerNativeAgentSwitches').filter(op=>!op.published).map(op=>op.leaseId)),registry=db.list('nativeCatalogEntries').filter(e=>!staged.has(e.id));
+      // Every registered session of every installed CLI keeps the index in step; the page's filters only narrow the results.
       const sources=[];
-      for(const runtime of runtimeList){const lists=input.lists?.[runtime]||{};sources.push(...await registeredSources(runtime,{scope,registry,managedSessions:Array.isArray(lists.managedSessions)?lists.managedSessions:[],adoptedSessions:Array.isArray(lists.adoptedSessions)?lists.adoptedSessions:[]}));}
-      nativeIndex.track(runtimeList,sources,{prune:scope==='all'});
+      for(const runtime of runtimeList){const lists=input.lists?.[runtime]||{};sources.push(...await registeredSources(runtime,{registry,managedSessions:Array.isArray(lists.managedSessions)?lists.managedSessions:[],adoptedSessions:Array.isArray(lists.adoptedSessions)?lists.adoptedSessions:[]}));}
+      nativeIndex.track(sources);
       // Catch up with what was written since the last pass (bounded), so the newest messages are found too.
       await nativeIndex.step(2*1024*1024).catch(()=>{});
-      const keys=sources.map(source=>`${source.runtime}:${source.sessionId}`),byKey=new Map(sources.map(source=>[`${source.runtime}:${source.sessionId}`,source]));
-      const sessions=[];
-      for(const entry of query?nativeIndex.search({query,keys}):[]){
+      const wanted=sources.filter(source=>shown.has(source.runtime)&&inScope(source.item,scope));
+      const keys=wanted.map(source=>`${source.runtime}:${source.sessionId}`),byKey=new Map(wanted.map(source=>[`${source.runtime}:${source.sessionId}`,source]));
+      const found=query?nativeIndex.search({query,keys}):{sessions:[],more:false},sessions=[];
+      for(const entry of found.sessions){
         const source=byKey.get(entry.key);if(!source)continue;
         const hits=[];for(const [i,hit] of entry.hits.entries())hits.push({id:`${source.sessionId}:${hit.offset}${hit.index?`:${hit.index}`:''}`,role:hit.role,at:hit.at,...(i<3?{snippet:await snippetAt(source.path,source.runtime,hit.offset,hit.index,query).catch(()=>'')}:{})});
         sessions.push({item:source.item,count:entry.count,hits});
       }
-      send({type:'reply',id:m.id,result:{sessions,searched:keys.length,progress:await nativeIndex.progress(keys)}});return;
+      send({type:'reply',id:m.id,result:{sessions,more:found.more,searched:keys.length,progress:await nativeIndex.progress(keys)}});return;
     }
     if(['native_sessions','native_session','native_tool_detail','native_terminal_preview','native_terminal_prepare'].includes(m.action)) {
       const input=m.path||{},runtime=input.runtime;

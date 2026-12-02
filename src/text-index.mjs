@@ -106,6 +106,35 @@ export class TextIndex {
     return { hits: hits.slice(0, limit), full: hits.length >= limit };
   }
 
+  /** One SQL condition matching any query variant (index for 3+ characters, a per-document check for shorter ones). */
+  #matchClause(variants) {
+    const parts = [], params = [];
+    for (const variant of variants) {
+      if ([...variant].length >= 3) { parts.push('d.id IN (SELECT rowid FROM body WHERE body MATCH ?)'); params.push(`"${variant.replace(/"/g, '""')}"`); }
+      else { parts.push("(SELECT text FROM body WHERE rowid=d.id) LIKE ? ESCAPE '\\'"); params.push(`%${variant.replace(/[\\%_]/g, '\\$&')}%`); }
+    }
+    return { clause: `(${parts.join(' OR ')})`, params };
+  }
+
+  /** Matching documents counted per `run` (newest hit first), at most `limit` groups; `more` says there were others. */
+  groups({ query, scopes, limit = 30 }) {
+    const variants = queryVariants(query);
+    if (!variants.length || !scopes?.length) return { groups: [], more: false };
+    const { clause, params } = this.#matchClause(variants);
+    const rows = this.db.prepare(`SELECT d.run AS run, COUNT(*) AS count, MAX(d.at) AS last FROM docs d WHERE d.scope IN (${scopes.map(() => '?').join(',')}) AND ${clause} GROUP BY d.run ORDER BY last DESC LIMIT ?`)
+      .all(...scopes, ...params, limit + 1);
+    return { groups: rows.slice(0, limit), more: rows.length > limit };
+  }
+
+  /** The newest matching documents of one scope. */
+  hits({ query, scope, limit = 200 }) {
+    const variants = queryVariants(query);
+    if (!variants.length) return [];
+    const { clause, params } = this.#matchClause(variants);
+    return this.db.prepare(`SELECT d.ref,d.kind,d.at,d.extra FROM docs d WHERE d.scope=? AND ${clause} ORDER BY d.at DESC LIMIT ?`).all(scope, ...params, limit)
+      .map(row => ({ ...row, extra: row.extra ? JSON.parse(row.extra) : null }));
+  }
+
   /** Documents of a scope whose text was cut for the index. */
   flagged(scope) { return this.statements.flagged.all(scope).map(row => ({ ...row, extra: row.extra ? JSON.parse(row.extra) : null })); }
 
