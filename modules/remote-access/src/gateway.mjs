@@ -123,6 +123,8 @@ export function createGateway({ config, auth, readHomeToken }) {
       }
       // 分享链接只归主人管：访客页面不显示分享 tab，这里也不放行，访客既看不到别的链接，也不能再生成新链接。
       if (shared && (pathname === '/api/shares' || pathname.startsWith('/api/shares/'))) return json(res, 403, { error: '访客不能管理分享链接' });
+      // Phone notifications are the owner's: a guest neither reads their settings or phone token nor counts as watching a chat.
+      if (shared && (pathname === '/api/notifications' || pathname.startsWith('/api/notifications/'))) return json(res, 403, { error: '访客不能使用通知设置' });
       // 只读分享只放行读取；页面另外藏起输入框，这里保证真的发不出去。
       if (shared?.share.mode === 'ro' && !['GET', 'HEAD'].includes(req.method)) return json(res, 403, { error: '这个分享是只读的' });
       if (pathname === '/_access/logout' && req.method === 'POST') {

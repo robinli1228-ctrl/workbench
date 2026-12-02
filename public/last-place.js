@@ -20,6 +20,19 @@ export function restorePlace(session,local) {
   return restored;
 }
 
+/**
+ * A phone notification opens `/?open=chat&project=…&conversation=…`: that group chat becomes this tab's place (before the saved
+ * copy is read) and the caller removes those three parameters from the address; anything else in it is left alone.
+ */
+export const LINK_KEYS=['open','project','conversation'];
+export function placeFromLink(address,session) {
+  const params=new URLSearchParams(address?.search||'');
+  const project=params.get('project'),conversation=params.get('conversation')||project;
+  if(params.get('open')!=='chat'||!project||project.length>200||conversation.length>200)return false;
+  session.setItem('agent-workbench.navigation-mode','groups');session.setItem('agent-workbench.project',project);session.setItem('agent-workbench.conversation',conversation);
+  return true;
+}
+
 /** Copy this tab's place; written only when it changed. A tab with no place at all never wipes the copy. */
 export function savePlace(session,local) {
   const place={};for(const key of PLACE_KEYS){const value=session.getItem(key);if(value)place[key]=value;}
@@ -30,6 +43,7 @@ export function savePlace(session,local) {
 export function rememberPlace(){if(!share)try{savePlace(sessionStorage,localStorage);}catch{ /* storage unavailable: the place lasts for this tab only */ }}
 
 if(!share&&globalThis.document){
+  try{if(placeFromLink(location,sessionStorage)){const params=new URLSearchParams(location.search);for(const key of LINK_KEYS)params.delete(key);const rest=params.toString();history.replaceState(history.state,'',`${location.pathname}${rest?`?${rest}`:''}${location.hash}`);}}catch{}
   try{restorePlace(sessionStorage,localStorage);}catch{}
   document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden')rememberPlace();});
   addEventListener('pagehide',rememberPlace);

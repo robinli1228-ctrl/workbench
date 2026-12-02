@@ -1,10 +1,10 @@
-const CACHE = 'agent-workbench-static-v221-release-259';
+const CACHE = 'agent-workbench-static-v222-release-259';
 const STATIC = [
   '/device-transport.js',
   '/native-side-ask.js', '/group-side-ask.js', '/source-sync-audit.js',
   '/conversation-tasks.js', '/conversation-task-state.js',
   '/remote-access-settings.js',
-  '/share-mode.js', '/jump-to-bottom.js', '/last-place.js', '/auto-save.js', '/boot-cache.js', '/share-settings.js',
+  '/share-mode.js', '/jump-to-bottom.js', '/last-place.js', '/auto-save.js', '/notification-settings.js', '/boot-cache.js', '/share-settings.js',
   '/group-conversations.js',
   '/model-usage.js',
   '/quota-state.js',

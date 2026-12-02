@@ -75,6 +75,7 @@ import { ConnectionNotices } from './connection-notices.mjs';
 import {ProactiveFollowup} from './proactive-followup.mjs';
 import {CliRecoveryHome} from './cli-session-recovery-home.mjs';
 import { TimerAgentActions } from './timer-agent.mjs';
+import { PushNotifications } from './push-notifications.mjs';
 import { inspectRunProgress } from './run-monitor.mjs';
 import { dispatchStallChecks } from './stall-checks.mjs';
 import { projectTerminalLock, nativeSessionProjectIds, nativeTerminalProject, terminalCommand, terminalLaunchView, TERMINAL_PREPARATION_TTL_MS } from './terminal-resume.mjs';
@@ -181,6 +182,7 @@ for(const task of db.list('tasks').filter(task=>task.origin==='chat'&&task.statu
 const scheduledJobs = new ScheduledJobs(db,rooms,{query:(target,action,input,timeout)=>workerQuery(target,action,input,timeout),online:id=>online(id),change:()=>change()});
 const proactiveFollowup=new ProactiveFollowup(db,rooms);
 const timerAgent = new TimerAgentActions(db,scheduledJobs);
+const pushNotifications = new PushNotifications({db});
 const executionPlans = new ExecutionPlans(db,calls,workerQuery,{
   request:(run,items)=>deliveries.request(run,{requestId:'planned-handoff',commit:items[0].commit,items,summary:tr('home.supervisorStageDeliveryContinueWith')}),
   receive:async(nodeId,repositories,records,projectId)=>{
@@ -717,6 +719,7 @@ function pageFileMap() {
   files['/last-place.js']='last-place.js';
   files['/boot-cache.js']='boot-cache.js';
   files['/auto-save.js']='auto-save.js';
+  files['/notification-settings.js']='notification-settings.js';
   files['/share-settings.js']='share-settings.js';
   files['/native-history-timeline.js']='native-history-timeline.js';
   files['/native-session-groups.js']='native-session-groups.js';
@@ -1227,6 +1230,12 @@ const server = http.createServer(async (req, res) => {
         }catch(error){let status='blocked';try{await workerQuery(claim,'terminal_release',{id:claim.id});status='released';}catch{}const current=db.get('terminalSessions',claim.id);db.transaction(()=>{if(!['released','cancelled'].includes(current?.status))db.put('terminalSessions',{...claim,status,error:error.message});if(fresh&&status==='released'){const catalog=db.get('nativeCatalogEntries',catalogEntryId);if(catalog)db.put('nativeCatalogEntries',{...catalog,status:'draft',modifiedAt:new Date().toISOString()});}});change();throw error;}
         });
       }
+      // Phone notifications through the person's own push server; tokens never reach the page except the read-only one, on request.
+      if (pathname === '/api/notifications' && req.method === 'GET') return json(res,pushNotifications.view());
+      if (pathname === '/api/notifications' && req.method === 'POST') { const b=await body(req,8000);return json(res,pushNotifications.configure({code:b.code,events:b.events})); }
+      if (pathname === '/api/notifications/test' && req.method === 'POST') return json(res,await pushNotifications.test());
+      if (pathname === '/api/notifications/subscription' && req.method === 'POST') return json(res,pushNotifications.subscription());
+      if (pathname === '/api/notifications/presence' && req.method === 'POST') { const b=await body(req,2000);return json(res,pushNotifications.presence(b.clientId,b)); }
       if (pathname === '/api/token-usage' && req.method === 'GET') {
         const nodeIds=(url.searchParams.get('nodeIds')||'').split(',').filter(Boolean);
         return json(res,tokenUsage.report({from:url.searchParams.get('from'),to:url.searchParams.get('to'),nodeIds}));
@@ -2117,6 +2126,7 @@ const maintenanceDaily = setInterval(() => void runHomeMaintenance(), 24 * 36000
 const sessionQueueTimer=setInterval(()=>{try{queuePump.tick();void queuePump.reconcileVerifications().then(changed=>{if(changed)change();}).catch(e=>console.error(e.message));}catch(e){console.error(e.message);}},2000);sessionQueueTimer.unref();
 const terminalMonitor=setInterval(()=>{void reconcileTerminals();},15000);terminalMonitor.unref();
 const sourceSyncTimer=setInterval(()=>{void sourceSync.tick().catch(e=>console.error(e.message));},1000);sourceSyncTimer.unref();
+const pushScanner=setInterval(()=>{try{pushNotifications.scan();}catch(e){console.error(tr('push.sendFailedLog'),e.message);}},3000);pushScanner.unref();
 const progressMonitor=setInterval(()=>{const flagged=inspectRunProgress(db,online),checked=dispatchStallChecks(db,rooms);if(flagged||checked)change();},60000);progressMonitor.unref();
 const usageCollector = setInterval(() => { for(const nodeId of sockets.keys())collectUsage(nodeId); }, 6*60*60*1000);
 server.listen(port, host, () => console.log(tr('home.agentWorkbenchHttpData', { host, port, data })));
