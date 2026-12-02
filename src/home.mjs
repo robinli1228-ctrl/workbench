@@ -976,6 +976,30 @@ const server = http.createServer(async (req, res) => {
         return await sendBufferedResponse(req,res,Buffer.from(JSON.stringify(view)),{ 'Content-Type':'application/json; charset=utf-8', 'Cache-Control':'no-store' });
       }
       if((pathname.includes('native-')||/^\/api\/agent\/side-asks\/[^/]+\/[^/]+$/.test(pathname)||/^\/api\/projects\/[^/]+\/(?:messages|runs)\/[^/]+\/side$/.test(pathname))&&await nativeTurns.http(req,res,{pathname,url,json,body}))return;
+      // Sessions page search: each online device searches its registered sessions (the same set the page lists) in its own index.
+      if (pathname === '/api/native-sessions-search' && req.method === 'GET') {
+        const query=(url.searchParams.get('q')||'').trim();
+        if(!query||query.length>200)throw new Error(tr('nativeSearch.invalidQuery'));
+        const scope=['created','group','all'].includes(url.searchParams.get('scope'))?url.searchParams.get('scope'):'all',tool=url.searchParams.get('tool')||'all';
+        // An explicit empty device list (a filter that matches no device) searches nothing.
+        const wanted=(url.searchParams.get('devices')||'').split(',').filter(Boolean),listed=url.searchParams.has('devices');
+        const devices=await Promise.all(db.list('workers').filter(w=>!w.removedAt&&(!listed||wanted.includes(w.id))).map(async worker=>{
+          const base={nodeId:worker.id,name:worker.name};
+          if(!online(worker.id))return {...base,state:'offline'};
+          if(worker.capabilities?.nativeSearch!==1)return {...base,state:'unsupported'};
+          // Every installed CLI keeps the device's index complete; results cover the CLIs the page lists for this filter
+          // (signed-in ones, or installed ones for the created-sessions filter).
+          const runtimes=['codex','claude','grok','agy'].filter(runtime=>(worker.runtimes||[]).some(r=>r.type===runtime&&r.installed!==false&&r.supported!==false));
+          const shown=runtimes.filter(runtime=>(tool==='all'||tool===runtime)&&(scope==='created'||(worker.runtimes||[]).some(r=>r.type===runtime&&r.available&&r.supported!==false)));
+          const lists=Object.fromEntries(runtimes.map(runtime=>[runtime,{managedSessions:managedNativeSessions(worker.id,runtime),adoptedSessions:adoptedNativeSessions(worker.id,runtime)}]));
+          try{
+            const result=await workerQuery({nodeId:worker.id},'native_search',{query,scope,runtimes,shown,lists},45000);
+            return {...base,state:'ok',searched:result.searched||0,progress:result.progress??1,more:Boolean(result.more),sessions:(result.sessions||[]).map(entry=>({...entry,item:{...entry.item,nodeId:worker.id}}))};
+          }catch(error){return {...base,state:'error',error:error.message};}
+        }));
+        const sessions=devices.flatMap(device=>device.sessions||[]).sort((a,b)=>String(b.hits[0]?.at||'').localeCompare(String(a.hits[0]?.at||'')));
+        return json(res,{query,devices:devices.map(({sessions:_sessions,...device})=>device),sessions});
+      }
       const nativeGit=pathname.match(/^\/api\/native-sessions\/([^/]+)\/git$/);
       if(nativeGit&&req.method==='GET'){
         // Read-only Git facts for the session's own registered working folder; the browser never supplies a path.
