@@ -39,6 +39,8 @@ export function historySearchInput(args, now = new Date()) {
     const arg = args[i];
     if (arg === '--') { words.push(...args.slice(i + 1)); break; }
     if (!arg.startsWith('--')) { words.push(arg); continue; }
+    // --steps takes no value: also search what roles said and did during their turns.
+    if (arg === '--steps') { input.steps = true; continue; }
     const value = args[i + 1];
     if (value === undefined || !['--role', '--file', '--since', '--until', '--limit', '--cursor'].includes(arg) || (arg !== '--role' && input[arg.slice(2)] !== undefined)) throw new Error(tr('wbTools.historySearchUsage'));
     i++;

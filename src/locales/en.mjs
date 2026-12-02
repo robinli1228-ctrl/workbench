@@ -553,7 +553,15 @@ Execution purpose: {purpose}. {p4}{p5}`,
   'history.invalidFileScope': 'file must be a path of at most 500 characters',
   'history.invalidTimeScope': '{label} is not a valid time',
   'history.timeScopeReversed': 'since must not be later than until',
-  'wbTools.historySearchUsage': 'Usage: wb history search [KEYWORDS] [--role ROLE]... [--file PATH] [--since TIME] [--until TIME] [--limit N] [--cursor ID]. TIME may be 30m, 2h, 3d, 1w, today, yesterday, 2026-10-20 or a full time; put keywords starting with -- after --.',
+  'history.stepsGuarded': `While an independent review is open for you, what roles did during their turns is not searched.`,
+  'history.stepsTooMany': `Too many matching steps: only the newest are shown; narrow it with --since/--until, --role or more words.`,
+  'history.stepsHint': `Few results: add --steps to also search what roles said and did during their turns.`,
+  'history.stepsNeedTerms': `--steps needs search terms.`,
+  'history.stepsUnavailable': `What roles did during their turns cannot be searched here.`,
+  'history.stepsIndexing': `The index of what roles did during their turns is still being built ({percent}%); results may be incomplete.`,
+  'history.atMustBeStep': `--at takes a step number (the "at" of a --steps search result).`,
+  'history.stepsNotReadable': `The steps of this run cannot be read here: it is not in this group chat, it is under independent review, or it is a private discussion.`,
+  'wbTools.historySearchUsage': 'Usage: wb history search [KEYWORDS] [--role ROLE]... [--file PATH] [--since TIME] [--until TIME] [--limit N] [--cursor ID] [--steps]. TIME may be 30m, 2h, 3d, 1w, today, yesterday, 2026-10-20 or a full time; put keywords starting with -- after --.',
   'nativeBranch.titleSuffix': 'branch',
   'nativeBranch.notice': 'This is a branch of the original session. The project folder has been copied to {target}; from now on work only in that folder and do not change the original folder {source}. Reply only: Branch ready.',
   'history.offsetMustBeNonNegative': 'offset must be a non-negative integer',
@@ -1617,10 +1625,11 @@ wb call --role ROLE --kind consult|direct|transfer --request-id STABLE_ID --text
 wb wait "RESUME SUMMARY"  Register which of your calls you are waiting for, then end the turn; the platform wakes you when all results are back, on timeout (30 minutes by default, counted from when the last of them starts; time queued behind the receiver's other work does not count), or when one still cannot start after 10 minutes. Write the summary in full sentences: whom you wait for, for what, and what you do when it is back. Or wb wait '{"summary":"...","requestIds":["ID"],"timeoutSeconds":1800}'
                      You are woken only when every listed request is back; to handle whichever returns first, wait on that one alone (only its ID in requestIds), then wait for the next.
 wb note TEXT         Leave a line in the group chat. Roles you @ in it are notified and answer (as a consult; the answer comes back to you). @ a role only when it must act; just name it otherwise
-wb history [TERMS] [--role ROLE] [--file PATH] [--since TIME] [--until TIME] [--limit N] [--cursor C]
+wb history [TERMS] [--role ROLE] [--file PATH] [--since TIME] [--until TIME] [--limit N] [--cursor C] [--steps]
                      Without terms, list the latest group-chat records; with terms, search. TIME: 30m, 2h, 3d, today, 2026-10-20
-wb history read ID [offset] [version]
-                     Read the full text of a message or of a run or call result; long text comes in parts, continue with the returned offset and version. For a run still going it gives its steps and the reply written so far
+                     --steps also searches what roles said and did during their turns (one line per step, no tool output), e.g. who edited a file: wb history src/home.mjs --steps
+wb history read ID [offset] [version]   wb history read RUN --at STEP
+                     Read the full text of a message or of a run or call result; long text comes in parts, continue with the returned offset and version. For a run still going it gives its steps and the reply written so far. --at shows the steps of a run around one step (the runId and at of a --steps result)
 wb history summary   Summary of the current group chat
 wb memory search [WORDS] [--type TYPE] [--cli claude|codex|grok|agy] [--device DEVICE] [--since TIME] [--limit N]
                      Search platform memory: one for the whole platform, shared by every project, role, CLI and device, and organized daily from all group chats by a background model. It holds what helps across projects: environment (devices, addresses, folders), accounts and secrets, lessons and fixes, procedures, personal details and platform-wide decisions; without words it lists everything. This project's own decisions and progress are in wb history search.
@@ -2030,7 +2039,7 @@ You personally do only the simplest things: answer a question directly, check on
   'wbCli.deviceReadDenied': 'Reading {device} is not allowed: its read access is "none". Change it under cross-device access in the project or session settings.',
   'wbCli.deviceWriteDenied': 'Writing {device} is not allowed: its write access is "none", or "project folder" with no project folder on that device. Change it under cross-device access in the project or session settings.',
   'wbCli.deviceWriteTooLarge': 'Write text of at most 1 MB; deliver larger files with a commit and wb deliver, or send them as an attachment.',
-  'wbCli.nativeHistoryUsage': `Usage: wb history [--project PROJECT] [--chat CHAT] [WORDS], wb history read ID [OFFSET VERSION] [--project PROJECT], or wb history --tasks [--project PROJECT] [--chat CHAT] [--status todo|in_progress|done|cancelled|all]`,
+  'wbCli.nativeHistoryUsage': `Usage: wb history [--project PROJECT] [--chat CHAT] [WORDS] [--steps], wb history read ID [OFFSET VERSION] [--project PROJECT], wb history read RUN --at STEP [--project PROJECT], or wb history --tasks [--project PROJECT] [--chat CHAT] [--status todo|in_progress|done|cancelled|all]`,
   'wbCli.nativeHistoryProject': 'Name the project with --project: {projects}',
   'wbCli.nativeHistoryChat': 'No such group chat; choose one of: {chats}',
   'wbCli.nativeHistoryDenied': 'This session may not read on any device (read access "none" everywhere), so it cannot read group chat history. Change it under cross-device access in the session settings.',
@@ -2044,7 +2053,7 @@ You personally do only the simplest things: answer a question directly, check on
   'wbCli.deviceUpgrade': 'Device {device} needs a Worker upgrade before wb device can read it',
   'wbCli.discussPeersUsage': `Usage: wb discuss peers ['{"view":"detail","includeArchived":true}']. Ask questions and request reviews with wb call.`,
   'wbCli.setupAssistantOnly': `wb setup is for the platform setup assistant only; see the team with wb discuss peers.`,
-  'wbCli.historyReadUsage': `Usage: wb history read ID [offset] [version]`,
+  'wbCli.historyReadUsage': `Usage: wb history read ID [offset] [version], or wb history read RUN --at STEP`,
   'wbTools.setupHelp': `Platform setup assistant:
 wb discuss peers     Devices, CLIs, models, role templates and project configuration (read-only)
 wb setup propose '<JSON>'  Submit a configuration card for the user to confirm`,

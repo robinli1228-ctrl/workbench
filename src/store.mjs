@@ -261,12 +261,20 @@ export class Store {
       if(!previous)value=tagMessage(this,value); // Session tagging from existing links; no-op while the project flag is off.
       if(!previous)this.db.prepare('INSERT OR IGNORE INTO room_message_receipts(message_id,project_id,received_at) VALUES(?,?,?)').run(value.id,value.projectId,now());
       this.db.prepare('INSERT INTO records VALUES(?,?,?) ON CONFLICT(kind,id) DO UPDATE SET data=excluded.data').run(kind,value.id,JSON.stringify(value));
-      this.recordChanged(kind);
+      this.recordChanged(kind);this.notifyRecord(kind,value.id);
       if(!previous&&value.collaborationSessionId)new SessionQueue(this,{now:this.queueNow||Date.now}).register(value); // no-op unless the session opted into broadcast
       return value;
     });
-    this.db.prepare('INSERT INTO records VALUES(?,?,?) ON CONFLICT(kind,id) DO UPDATE SET data=excluded.data').run(kind, value.id, JSON.stringify(value));this.recordChanged(kind);return value;
+    this.db.prepare('INSERT INTO records VALUES(?,?,?) ON CONFLICT(kind,id) DO UPDATE SET data=excluded.data').run(kind, value.id, JSON.stringify(value));this.recordChanged(kind);this.notifyRecord(kind,value.id);return value;
   }
+  /** Search indexes follow record writes: a listener only notes the id (it must be cheap and never fail a write). */
+  addRecordListener(fn){(this.recordListeners||=[]).push(fn);}
+  notifyRecord(kind,id){if(!this.recordListeners)return;for(const fn of this.recordListeners){try{fn(kind,id);}catch(error){console.error('Record listener failed:',error.message);}}}
+  /** A run's events within a sequence range, in order (reading around one step). */
+  eventsBetween(runId,from,to){return this.db.prepare('SELECT data FROM events WHERE run_id=? AND seq>=? AND seq<=? ORDER BY seq').all(runId,from,to).map(r=>JSON.parse(r.data));}
+  eventById(id){const row=this.db.prepare('SELECT data FROM events WHERE id=?').get(id);return row?JSON.parse(row.data):null;}
+  /** Events after a rowid, in insertion order, for an index following them. */
+  eventsAfterRow(rowid,limit=500){return this.db.prepare('SELECT rowid AS row,data FROM events WHERE rowid>? ORDER BY rowid LIMIT ?').all(rowid,limit).map(r=>({row:r.row,event:JSON.parse(r.data)}));}
   /** A monotonic Home receipt survives edits, imports, deletion and restarts without trusting a device timestamp. */
   /** Home receipt order per message: the tie-breaker for messages created in the same millisecond. */
   receiptSeqs(projectId){return new Map(this.db.prepare('SELECT message_id,seq FROM room_message_receipts WHERE project_id=?').all(projectId).map(r=>[r.message_id,r.seq]));}
@@ -283,7 +291,7 @@ export class Store {
   /** The newest receipt of a project, from the index alone. */
   projectReceiptCursor(projectId){return this.db.prepare('SELECT COALESCE(MAX(seq),0) AS seq FROM room_message_receipts WHERE project_id=?').get(projectId).seq;}
   messageArrivals(projectId,after,conversationId=projectId){return this.db.prepare("SELECT r.data,m.seq,m.received_at FROM room_message_receipts m JOIN records r ON r.kind='roomMessages' AND r.id=m.message_id WHERE m.project_id=? AND m.seq>? AND COALESCE(NULLIF(json_extract(r.data,'$.conversationId'),''),m.project_id)=? ORDER BY m.seq").all(projectId,after,conversationId).map(r=>({...JSON.parse(r.data),receiptSeq:r.seq,receivedAt:r.received_at}));}
-  remove(kind, id) { if(this.revisionTracking)this.readRevision([]);this.db.prepare('DELETE FROM records WHERE kind=? AND id=?').run(kind, id);this.recordChanged(kind); }
+  remove(kind, id) { if(this.revisionTracking)this.readRevision([]);this.db.prepare('DELETE FROM records WHERE kind=? AND id=?').run(kind, id);this.recordChanged(kind);this.notifyRecord(kind,id); }
   /** A synchronous transaction makes the check and the creation a single operation, avoiding duplicate claims. */
   transaction(fn) {
     const depth=this.transactionDepth||0,savepoint=`nested_${depth}`;
@@ -514,6 +522,8 @@ export class Store {
       const e = { ...event, createdAt: event.createdAt || now() };
       const inserted = this.db.prepare('INSERT OR IGNORE INTO events VALUES(?,?,?,?)').run(e.id, e.runId, e.seq, JSON.stringify(e));
       if (!inserted.changes) return r;
+      // Steps and messages are followed by the history index (by id: event row numbers are reused after deletions).
+      if (e.type === 'tool' || e.type === 'message') this.notifyRecord('events', e.id);
       if (e.seq <= r.lastSeq) return r;
       const next = { ...settlePropagation(this,r,e.type==='status'?e.payload:{}), lastSeq: e.seq, updatedAt: now() };
       if (e.type === 'status' && !terminal.has(r.status)) {

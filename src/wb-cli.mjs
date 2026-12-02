@@ -73,6 +73,8 @@ export async function main(argv = process.argv.slice(2)) {
         const project=option('--project'),chat=option('--chat');
         if(args.includes('--tasks')){args.splice(args.indexOf('--tasks'),1);const status=option('--status');if(args.length)throw new Error(tr('wbCli.nativeHistoryUsage'));
           return out(traditionalRecord(await agentRequest('/api/agent/native-history',{action:'tasks',project,chat,...(status?{status}:{})})));}
+        if(args[0]==='read'&&args.includes('--at')){const at=option('--at');if(!args[1]||args.length!==2||!/^\d+$/.test(at||''))throw new Error(tr('wbCli.nativeHistoryUsage'));
+          return out(traditionalRecord(await agentRequest('/api/agent/native-history',{action:'read',project,chat,id:args[1],at:Number(at)})));}
         if(args[0]==='read'){if(!args[1]||args.length>4||args[2]!==undefined&&!/^\d+$/.test(args[2]))throw new Error(tr('wbCli.nativeHistoryUsage'));return out(historyPage(await agentRequest('/api/agent/native-history',{action:'read',project,chat,id:args[1],offset:args[2]===undefined?0:Number(args[2]),version:args[3]})));}
         return out(traditionalRecord(await agentRequest('/api/agent/native-history',{action:'search',project,chat,...historySearchInput(args[0]==='search'?args.slice(1):args)})));
       }
@@ -115,6 +117,10 @@ export async function main(argv = process.argv.slice(2)) {
     if (cmd === 'setup') throw new Error(tr('wbCli.setupAssistantOnly'));
     if (cmd === 'history' && sub === 'search') return out(traditionalRecord(await agentRequest('/api/agent/history/search',{runId:process.env.WB_RUN_ID,...historySearchInput(rest)})));
     if (cmd === 'history' && sub === 'read') {
+      // wb history read RUN --at STEP: what a turn did around one step (a step a --steps search returned).
+      const atIndex=rest.indexOf('--at');
+      if(atIndex>=0){const args=[...rest];const [,value]=args.splice(atIndex,2);if(args.length!==1||!/^\d+$/.test(value||''))throw new Error(tr('wbCli.historyReadUsage'));
+        return out(traditionalRecord(await agentRequest('/api/agent/history/read',{runId:process.env.WB_RUN_ID,kind:'auto',id:args[0],at:Number(value)})));}
       if(!rest[0]||rest.length>3)throw new Error(tr('wbCli.historyReadUsage'));
       return out(historyPage(await agentRequest('/api/agent/history/read',{runId:process.env.WB_RUN_ID,kind:'auto',id:rest[0],offset:rest[1]===undefined?0:Number(rest[1]),version:rest[2]})));
     }

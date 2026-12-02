@@ -25,7 +25,7 @@ export function sentText(key,params={}) {
  * Records a CLI reads through wb tools (chat tasks, chat history) as it reads its turn input: the prose fields people wrote
  * in Simplified come back in Traditional. Ids, paths, versions and every other field stay exactly as stored.
  */
-const PROSE_FIELDS=new Set(['title','description','resultSummary','reason','summary','content','text','question','answer','note']);
+const PROSE_FIELDS=new Set(['title','description','resultSummary','reason','summary','content','text','question','answer','note','hint']);
 export function traditionalRecord(value,depth=0){
   if(depth>8||!value||typeof value!=='object')return value;
   if(Array.isArray(value))return value.map(item=>traditionalRecord(item,depth+1));

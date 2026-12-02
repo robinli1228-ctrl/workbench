@@ -553,7 +553,15 @@ mode 为 parallel 或 serial；purpose 为 plan/audit/develop/test/merge/migrati
   'history.invalidFileScope': 'file 必须是最多 500 字符的路径',
   'history.invalidTimeScope': '{label} 不是有效时间',
   'history.timeScopeReversed': 'since 不能晚于 until',
-  'wbTools.historySearchUsage': '用法：wb history search [关键词] [--role 角色]... [--file 路径] [--since 时间] [--until 时间] [--limit 数字] [--cursor 编号]。时间可写 30m、2h、3d、1w、today、yesterday、2026-10-20 或完整时间；以 -- 开头的关键词放在 -- 之后。',
+  'history.stepsGuarded': `你正处在独立审查中，暂时不能搜各角色运行过程中的步骤。`,
+  'history.stepsTooMany': `匹配的步骤太多，只列出最新的一部分；用 --since/--until、--role 或更多关键词缩小范围。`,
+  'history.stepsHint': `结果很少：加 --steps 还能搜各角色运行过程中说的话和做过的步骤。`,
+  'history.stepsNeedTerms': `--steps 需要搜索关键词。`,
+  'history.stepsUnavailable': `这里不能搜各角色运行过程中的步骤。`,
+  'history.stepsIndexing': `运行过程的索引还在建立（{percent}%），结果可能不全。`,
+  'history.atMustBeStep': `--at 后面写步骤号（--steps 搜索结果里的 at）。`,
+  'history.stepsNotReadable': `看不到这次运行的过程：它不在本群聊、正在独立审查，或是私下讨论。`,
+  'wbTools.historySearchUsage': '用法：wb history search [关键词] [--role 角色]... [--file 路径] [--since 时间] [--until 时间] [--limit 数字] [--cursor 编号] [--steps]。时间可写 30m、2h、3d、1w、today、yesterday、2026-10-20 或完整时间；以 -- 开头的关键词放在 -- 之后。',
   'nativeBranch.titleSuffix': '分支',
   'nativeBranch.notice': '这是从原会话分出的分支。项目文件夹已复制到 {target}，之后只在这个文件夹里工作，不要再修改原文件夹 {source}。请只回复：分支已就绪。',
   'history.offsetMustBeNonNegative': 'offset 必须是非负整数',
@@ -1617,10 +1625,11 @@ wb call --role 角色 --kind consult|direct|transfer --request-id 稳定编号 -
 wb wait "续接摘要"   登记你在等哪些派出的结果，然后结束本轮；结果都回来、超时（默认 30 分钟，从最后一个开始执行时算起，排在对方其他工作后面的时间不算）或对方 10 分钟仍无法开始时，平台叫醒你。摘要写完整的句子：在等谁、等什么、回来后做什么。也可 wb wait '{"summary":"...","requestIds":["编号"],"timeoutSeconds":1800}'
                      列出的几个请求要全部返回才叫醒你；想先处理先回来的，就只等那一个（requestIds 只写它的编号），处理完再等下一个。
 wb note 文字         在群里留一句话。文字里 @ 的角色会收到通知并回应（按 consult 处理，回复交回给你）；只在需要对方处理时 @，单纯提到用名字就行
-wb history [关键词] [--role 角色] [--file 路径] [--since 时间] [--until 时间] [--limit N] [--cursor C]
+wb history [关键词] [--role 角色] [--file 路径] [--since 时间] [--until 时间] [--limit N] [--cursor C] [--steps]
                      不带关键词列出最近的群聊记录；带关键词搜索。时间写法：30m、2h、3d、today、2026-10-20
-wb history read 编号 [offset] [version]
-                     读一条消息或一次运行、派活结果的全文；长文分段，续读时带上一次返回的 offset 和 version。运行还没结束时，给出它目前的步骤和已写出的回复
+                     --steps 还搜各角色运行过程中说的话和做过的步骤（每步一行，不含工具输出），比如谁改过某个文件：wb history src/home.mjs --steps
+wb history read 编号 [offset] [version]   wb history read 运行编号 --at 步骤
+                     读一条消息或一次运行、派活结果的全文；长文分段，续读时带上一次返回的 offset 和 version。运行还没结束时，给出它目前的步骤和已写出的回复。--at 看某次运行在某一步前后做了什么（--steps 结果里的 runId 和 at）
 wb history summary   当前群聊的摘要
 wb memory search [关键词] [--type 类型] [--cli claude|codex|grok|agy] [--device 设备] [--since 时间] [--limit N]
                      查平台记忆：全平台一份，所有项目、角色、CLI、设备共用，后台整理模型每天从各群聊里整理。记的是跨项目有用的事：环境（设备、地址、目录）、账号与密钥、教训和解决办法、固定流程、个人信息、全平台的决定等；不带关键词列出全部。本项目自己的决定和进度用 wb history search 查。
@@ -2030,7 +2039,7 @@ wb 表示这个完整前缀；每次调用都使用本轮前缀，不复用历�
   'wbCli.deviceReadDenied': '{device} 不允许查看：这台设备的查看权限是“不可”。可在项目设置或会话设置的跨设备权限里修改。',
   'wbCli.deviceWriteDenied': '{device} 不允许写入：这台设备的写入权限是“不可”，或者设成了“项目目录”而这台设备上没有项目目录。可在项目设置或会话设置的跨设备权限里修改。',
   'wbCli.deviceWriteTooLarge': '写入内容须是文本，且不超过 1 MB；更大的文件请提交后用 wb deliver，或作为附件传送。',
-  'wbCli.nativeHistoryUsage': `用法：wb history [--project 项目] [--chat 群聊] [关键词]，wb history read 编号 [偏移 版本] [--project 项目]，或 wb history --tasks [--project 项目] [--chat 群聊] [--status todo|in_progress|done|cancelled|all]`,
+  'wbCli.nativeHistoryUsage': `用法：wb history [--project 项目] [--chat 群聊] [关键词] [--steps]，wb history read 编号 [偏移 版本] [--project 项目]，wb history read 运行编号 --at 步骤 [--project 项目]，或 wb history --tasks [--project 项目] [--chat 群聊] [--status todo|in_progress|done|cancelled|all]`,
   'wbCli.nativeHistoryProject': '请用 --project 指定项目：{projects}',
   'wbCli.nativeHistoryChat': '没有这个群聊，可选：{chats}',
   'wbCli.nativeHistoryDenied': '这个会话在所有设备上的查看权限都是“不可”，不能读群聊记录。可在会话设置的跨设备权限里修改。',
@@ -2044,7 +2053,7 @@ wb 表示这个完整前缀；每次调用都使用本轮前缀，不复用历�
   'wbCli.deviceUpgrade': '设备 {device} 的 Worker 需要升级后才能用 wb device 读取',
   'wbCli.discussPeersUsage': `用法：wb discuss peers ['{"view":"detail","includeArchived":true}']。提问和审核用 wb call。`,
   'wbCli.setupAssistantOnly': `wb setup 只给平台配置助手使用；查看团队用 wb discuss peers。`,
-  'wbCli.historyReadUsage': `用法：wb history read 编号 [offset] [version]`,
+  'wbCli.historyReadUsage': `用法：wb history read 编号 [offset] [version]，或 wb history read 运行编号 --at 步骤`,
   'wbTools.setupHelp': `平台配置助手：
 wb setup catalog     查看设备、CLI、模型、角色模板和项目配置（只读）
 wb setup propose '<JSON>'  提交配置卡片，等用户确认`,
