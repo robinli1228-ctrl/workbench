@@ -119,7 +119,6 @@ export function createDesktopAttention({ api, openChat }) {
   const dialog = document.querySelector('#desktop-attention-dialog');
   const list = dialog.querySelector('[data-desktop-items]'), status = dialog.querySelector('[data-desktop-status]');
   let busy = false, snapshot, lastCount;
-  button.hidden = false;
   function action(label, click) {
     const el = document.createElement('button');
     el.type = 'button'; el.className = 'secondary'; el.textContent = t(label);
@@ -131,6 +130,7 @@ export function createDesktopAttention({ api, openChat }) {
     if (snapshot === next) return;
     snapshot = next;
     const count = items.length;
+    button.hidden = count === 0;
     button.textContent = t('Needs attention') + (count ? ' · ' + count : '');
     button.classList.toggle('has-attention', count > 0);
     list.replaceChildren();
