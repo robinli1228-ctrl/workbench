@@ -14,7 +14,7 @@ export function createNotificationSettings({ api, root = document.querySelector(
   const remove = root.querySelector('[data-push-remove]'), test = root.querySelector('[data-push-test]');
   const deviceRow = root.querySelector('[data-push-device-row]'), deviceState = root.querySelector('[data-push-device-state]'), device = root.querySelector('[data-push-device]');
   const switches = [...root.querySelectorAll('[data-push-event]')];
-  let view = null, busy = false;
+  let view = null, queue = Promise.resolve();
   const say = (text, error = false) => { notice.textContent = text || ''; notice.hidden = !text; notice.classList.toggle('is-error', error); };
   const render = () => {
     const on = Boolean(view?.configured);
@@ -27,22 +27,27 @@ export function createNotificationSettings({ api, root = document.querySelector(
     deviceRow.hidden = !app;
     if (app) {
       let state = 'off'; try { state = String(app.pushState() || 'off'); } catch {}
-      deviceState.textContent = t({ on: 'On', blocked: 'Notifications blocked in Android settings', off: 'Off' }[state] || 'Off');
+      deviceState.textContent = t({ on: 'On', blocked: 'Notifications blocked in Android settings', refused: 'The push server refused this phone; turn it on again', off: 'Off' }[state] || 'Off');
       device.textContent = t(state === 'on' ? 'Turn off' : 'Turn on');
       device.disabled = !on && state !== 'on';
       device.dataset.state = state;
     }
   };
-  async function run(action) {
-    if (busy) return; busy = true; say('');
-    try { await action(); } catch (error) { say(error.message, true); } finally { busy = false; render(); }
+  // Actions run one after another; one made while another runs waits for it instead of being dropped. Resolves true on success.
+  function run(action) {
+    const next = queue.then(async () => {
+      say('');
+      try { await action(); return true; } catch (error) { say(error.message, true); return false; } finally { render(); }
+    });
+    queue = next.catch(() => {});
+    return next;
   }
   const save = json => run(async () => { view = await api('/api/notifications', { method: 'POST', json }); });
 
   code.addEventListener('change', () => {
     const value = code.value.trim();
     if (!value) return;
-    void save({ code: value }).then(() => { if (view?.configured && !notice.classList.contains('is-error')) { code.value = ''; say(t('Saved. Send a test notification to check.')); } });
+    void save({ code: value }).then(saved => { if (saved && code.value.trim() === value) { code.value = ''; say(t('Saved. Send a test notification to check.')); } });
   });
   code.addEventListener('keydown', event => { if (event.key === 'Enter' && !event.isComposing) { event.preventDefault(); code.dispatchEvent(new Event('change')); } });
   remove.addEventListener('click', () => { if (window.confirm(t('Stop sending phone notifications? The push server keeps running.'))) void save({ code: '' }); });
@@ -61,14 +66,15 @@ export function createNotificationSettings({ api, root = document.querySelector(
   async function refresh() {
     try { view = await api('/api/notifications'); render(); return view; } catch { return null; }
   }
+  // A code pasted on another device is noticed here within five minutes (the page then starts reporting what it shows).
+  setInterval(() => { if (document.visibilityState === 'visible') void refresh(); }, 300000);
   return { refresh, configured: () => Boolean(view?.configured) };
 }
 
 /** Reports the visible group chat every 30 s and on every change; nothing is sent while notifications are not set up. */
 export function startPresence({ api, chat, configured }) {
-  let id = '';
-  try { id = sessionStorage.getItem('agent-workbench.presence-id') || ''; if (!id) { id = crypto.randomUUID().replace(/-/g, ''); sessionStorage.setItem('agent-workbench.presence-id', id); } }
-  catch { id = Math.random().toString(36).slice(2, 14).padEnd(12, '0'); }
+  // One id per page load: a duplicated tab copies sessionStorage, so an id kept there would make two tabs one.
+  const id = (globalThis.crypto?.randomUUID?.() || `${Date.now()}${Math.random()}`).replace(/[^A-Za-z0-9]/g, '').slice(0, 32).padEnd(12, '0');
   let last = '';
   const send = (force = false) => {
     if (!configured()) return;
@@ -77,8 +83,8 @@ export function startPresence({ api, chat, configured }) {
     const text = JSON.stringify(body);
     if (!force && text === last) return;
     last = text;
-    if (!body.visible && navigator.sendBeacon) { navigator.sendBeacon('/api/notifications/presence', new Blob([text], { type: 'application/json' })); return; }
-    void api('/api/notifications/presence', { method: 'POST', json: body }).catch(() => {});
+    // keepalive lets the "hidden" report finish while the page goes to the background, with the page's own credentials.
+    void api('/api/notifications/presence', { method: 'POST', json: body, keepalive: true }).catch(() => {});
   };
   document.addEventListener('visibilitychange', () => send(true));
   const timer = setInterval(() => send(true), 30000);

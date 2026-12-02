@@ -7,12 +7,13 @@ import { conversationIdOf } from './group-conversations.mjs';
  * modules/remote-access/ops/install-push.sh). The install script prints one code with the server address, a topic, a
  * publish-only token for Home and a read-only token for phones; Home keeps it private (`pushNotifications` records, never in
  * the page state). Every few seconds Home reads what arrived since its cursor and sends at most one notification per event:
- * - answer: a role waits for the person (a question card, or a reply that asks for confirmation);
- * - reply: a role's turn ended with a reply in a group chat;
+ * - answer: a role waits for the person (a question or permission card, or a reply that asks for confirmation);
+ * - reply: a role's turn ended with a reply in a group chat (a stopped turn notifies nothing);
  * - failure: a role's turn failed, or a device dropped while roles were working on it.
- * A chat the person is looking at right now (a visible page reported it in the last 45 s) is skipped. Notifications of one chat
- * share a sequence ID, so a phone shows the newest one instead of a pile. Nothing is sent before a code is pasted, and pasting
- * one starts from the current point: history is never sent.
+ * A chat the person is looking at right now (a visible page reported it in the last 45 s) is skipped. Within a chat each kind
+ * has its own sequence ID, so the phone shows the newest reply instead of a pile, and a later reply never hides a waiting
+ * answer. Nothing is sent before a code is pasted, and pasting one starts from the current point: history is never sent.
+ * Replies are limited to 20 a minute; answers and failures always go out.
  */
 export const PUSH_EVENTS = Object.freeze(['answer', 'reply', 'failure']);
 const PRESENCE_MS = 45000, PER_MINUTE = 20, RETRIES = [5000, 30000], TEXT_LIMIT = 180;
@@ -46,7 +47,7 @@ export class PushNotifications {
   }
 
   #config() { return this.db.get('pushNotifications', 'config'); }
-  #state() { return this.db.get('pushNotifications', 'state') || { id: 'state', seq: 0, questionAt: '' }; }
+  #state() { return this.db.get('pushNotifications', 'state') || { id: 'state', seq: 0, approvals: [] }; }
 
   /** What the settings page may see: never a token. */
   view() {
@@ -65,7 +66,8 @@ export class PushNotifications {
       const parsed = parsePushCode(code);
       this.db.transaction(() => {
         this.db.put('pushNotifications', { id: 'config', ...parsed, events: merged, configuredAt: this.now().toISOString() });
-        this.db.put('pushNotifications', { id: 'state', seq: this.db.latestReceiptSeq(), questionAt: this.now().toISOString() });
+        // Cards already waiting and messages already there count as seen: only what comes next is sent.
+        this.db.put('pushNotifications', { id: 'state', seq: this.db.latestReceiptSeq(), approvals: this.db.pendingApprovals().map(item => item.id) });
       });
       return this.view();
     }
@@ -106,22 +108,24 @@ export class PushNotifications {
     const config = this.#config();
     if (!config?.url) return 0;
     const state = this.#state(), items = [];
+    // Messages: Home's own arrival sequence, so nothing is skipped or repeated across restarts.
     const receipts = this.db.receiptsSince(state.seq, 200);
     for (const { seq, message } of receipts) {
       state.seq = seq;
       const item = this.#fromMessage(message);
       if (item) items.push(item);
     }
-    let questionAt = state.questionAt || '';
-    for (const approval of this.db.pendingQuestionsSince(questionAt)) {
-      questionAt = String(approval.createdAt || questionAt) > questionAt ? String(approval.createdAt) : questionAt;
-      const run = this.db.get('runs', approval.runId);
-      if (!run?.projectId) continue;
-      const question = approval.questions?.[0]?.question || approval.questions?.[0]?.header || '';
-      items.push({ kind: 'answer', projectId: run.projectId, conversationId: conversationIdOf(run), role: run.roleSnapshot?.name || '', text: question });
+    // Cards: by id, not by the Worker's clock. An id is remembered while its card is pending; answered cards never return.
+    const pending = this.db.pendingApprovals(), seen = new Set(state.approvals || []);
+    let cardsChanged = pending.length !== seen.size || pending.some(card => !seen.has(card.id));
+    for (const card of pending) {
+      if (seen.has(card.id)) continue;
+      const run = this.db.get('runs', card.runId);
+      if (!run?.projectId || this.db.get('projects', run.projectId)?.systemConfig) continue;
+      items.push({ kind: 'answer', projectId: run.projectId, conversationId: conversationIdOf(run), role: run.roleSnapshot?.name || '', text: cardText(card) });
     }
-    state.questionAt = questionAt;
-    if (receipts.length || questionAt !== this.#state().questionAt) this.db.put('pushNotifications', { ...state, id: 'state' });
+    state.approvals = pending.map(card => card.id);
+    if (receipts.length || cardsChanged) this.db.put('pushNotifications', { ...state, id: 'state' });
     let queued = 0;
     for (const item of items) {
       if (config.events?.[item.kind] === false || this.#watched(item.projectId, item.conversationId)) continue;
@@ -131,11 +135,14 @@ export class PushNotifications {
   }
 
   #fromMessage(message) {
-    if (!message?.projectId || message.visibility === 'internal') return null;
+    if (!message?.projectId || message.visibility === 'internal' || this.db.get('projects', message.projectId)?.systemConfig) return null;
     const projectId = message.projectId, conversationId = conversationIdOf(message);
     if (message.sender === 'agent' && String(message.id).startsWith('result-')) {
-      const run = this.db.get('runs', String(message.id).slice('result-'.length));
-      const kind = message.kind === 'user_question' ? 'answer' : run?.status === 'failed' ? 'failure' : 'reply';
+      const runId = String(message.id).slice('result-'.length), run = this.db.get('runs', runId);
+      // A turn someone stopped (the person, or a role correcting it) is not news.
+      if (run?.status === 'interrupted') return null;
+      const needsInput = message.kind === 'user_question' || this.db.get('runReports', runId)?.verdict === 'needs_input';
+      const kind = needsInput ? 'answer' : run?.status === 'failed' ? 'failure' : 'reply';
       return { kind, projectId, conversationId, role: message.senderName || run?.roleSnapshot?.name || '', text: message.text };
     }
     if (message.sender === 'system' && message.kind === 'connection_lost') return { kind: 'failure', projectId, conversationId, role: '', text: message.text };
@@ -157,7 +164,8 @@ export class PushNotifications {
       : item.kind === 'reply' ? tr('push.titleReply', { chat, role: item.role || tr('push.someone') }) : tr('push.appName');
     const text = plainLine(item.text) || tr('push.openToSee');
     const origin = new URL(config.url).origin;
-    const key = item.projectId ? `${item.projectId}:${item.conversationId}` : 'test';
+    // One sequence per chat and kind: the newest reply replaces the older reply, never a waiting answer or a failure.
+    const key = item.projectId ? `${item.projectId}:${item.conversationId}:${item.kind}` : 'test';
     return {
       topic: config.topic, title, message: item.kind === 'reply' || !item.role ? text : `${item.role}: ${text}`,
       priority: item.kind === 'reply' || item.kind === 'test' ? 3 : 4, tags: [item.kind],
@@ -166,12 +174,21 @@ export class PushNotifications {
     };
   }
 
-  /** Sends one notification; a failed send is retried twice, then dropped. Never logs a token. */
+  /** Sends one notification; a failed send is retried twice (while the same code is set), then dropped. Never logs a token. */
   async #deliver(config, item, { retry = true, attempt = 0 } = {}) {
-    const at = this.now().getTime();
-    this.sent = this.sent.filter(time => at - time < 60000);
-    if (attempt === 0 && this.sent.length >= PER_MINUTE) return false;
-    if (attempt === 0) this.sent.push(at);
+    if (attempt === 0 && item.kind === 'reply') {
+      const at = this.now().getTime();
+      this.sent = this.sent.filter(time => at - time < 60000);
+      if (this.sent.length >= PER_MINUTE) {
+        if (!this.limited) { this.limited = true; this.log.error?.(tr('push.limitedLog', { count: PER_MINUTE })); }
+        return false;
+      }
+      this.limited = false; this.sent.push(at);
+    }
+    if (attempt > 0) {
+      const current = this.#config();
+      if (!current?.url || current.configuredAt !== config.configuredAt) return false;
+    }
     try {
       const response = await this.fetch(`${config.url}/`, { method: 'POST', headers: { authorization: `Bearer ${config.send}`, 'content-type': 'application/json' },
         body: JSON.stringify(this.#payload(config, item)), signal: AbortSignal.timeout(10000) });
@@ -187,4 +204,12 @@ export class PushNotifications {
       return false;
     }
   }
+}
+
+/** What a waiting card asks: the first question, or the command / file change a CLI wants to make. */
+function cardText(card) {
+  if (card.kind === 'question') return card.questions?.[0]?.question || card.questions?.[0]?.header || '';
+  const item = card.params?.item || {}, command = item.command || card.params?.command;
+  if (String(card.method || '').includes('fileChange')) return tr('push.approveFiles');
+  return command ? tr('push.approveCommand', { command: Array.isArray(command) ? command.join(' ') : String(command) }) : tr('push.approveSomething');
 }

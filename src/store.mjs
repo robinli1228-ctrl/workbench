@@ -86,6 +86,7 @@ export class Store {
       CREATE INDEX IF NOT EXISTS records_pending_call_results ON records(id) WHERE kind='coordinationRequests' AND ${pendingCallResult};
       CREATE INDEX IF NOT EXISTS records_conflict_runs ON records(json_extract(data,'$.sourceConflictId')) WHERE kind='runs' AND json_extract(data,'$.sourceConflictId') IS NOT NULL;
       CREATE INDEX IF NOT EXISTS records_unresolved_recoveries ON records(id) WHERE kind='cliRecoveries' AND ${unresolvedRecovery};
+      CREATE INDEX IF NOT EXISTS records_pending_approvals ON records(id) WHERE kind='approvals' AND json_extract(data,'$.status')='pending';
       CREATE INDEX IF NOT EXISTS records_pending_commands ON records(id) WHERE kind='commands' AND ${pendingCommand};
       CREATE INDEX IF NOT EXISTS records_native_driver_read ON records(json_extract(data,'$.projectId'),json_extract(data,'$.roleId'),json_extract(data,'$.nativeSession.id')) WHERE kind='runs';`);
   }
@@ -273,8 +274,8 @@ export class Store {
   /** Phone notifications: the newest receipt of any project, and the messages after a cursor in arrival order. */
   latestReceiptSeq(){return this.db.prepare('SELECT COALESCE(MAX(seq),0) AS seq FROM room_message_receipts').get().seq;}
   receiptsSince(after,limit=200){return this.db.prepare("SELECT m.seq AS seq,r.data AS data FROM room_message_receipts m JOIN records r ON r.kind='roomMessages' AND r.id=m.message_id WHERE m.seq>? ORDER BY m.seq LIMIT ?").all(after,limit).map(r=>({seq:r.seq,message:JSON.parse(r.data)}));}
-  /** Question cards still waiting for the person, created after a time (ISO). */
-  pendingQuestionsSince(createdAt=''){return this.db.prepare("SELECT data FROM records WHERE kind='approvals' AND json_extract(data,'$.kind')='question' AND json_extract(data,'$.status')='pending' AND COALESCE(json_extract(data,'$.createdAt'),'')>? ORDER BY json_extract(data,'$.createdAt') LIMIT 50").all(createdAt).map(r=>JSON.parse(r.data));}
+  /** Cards still waiting for the person (questions and permission requests), from a partial index of pending ones only. */
+  pendingApprovals(){return this.db.prepare("SELECT data FROM records INDEXED BY records_pending_approvals WHERE kind='approvals' AND json_extract(data,'$.status')='pending' LIMIT 200").all().map(r=>JSON.parse(r.data));}
   /** The newest receipt of a project, from the index alone. */
   projectReceiptCursor(projectId){return this.db.prepare('SELECT COALESCE(MAX(seq),0) AS seq FROM room_message_receipts WHERE project_id=?').get(projectId).seq;}
   messageArrivals(projectId,after,conversationId=projectId){return this.db.prepare("SELECT r.data,m.seq,m.received_at FROM room_message_receipts m JOIN records r ON r.kind='roomMessages' AND r.id=m.message_id WHERE m.project_id=? AND m.seq>? AND COALESCE(NULLIF(json_extract(r.data,'$.conversationId'),''),m.project_id)=? ORDER BY m.seq").all(projectId,after,conversationId).map(r=>({...JSON.parse(r.data),receiptSeq:r.seq,receivedAt:r.received_at}));}

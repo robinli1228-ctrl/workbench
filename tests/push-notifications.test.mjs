@@ -5,7 +5,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Store } from '../src/store.mjs';
 import { PushNotifications, parsePushCode, plainLine } from '../src/push-notifications.mjs';
-import { placeFromLink } from '../public/last-place.js';
+import { placeFromLink, LINK_KEYS } from '../public/last-place.js';
 
 const P = 'p1', SEND = `tk_${'a'.repeat(29)}`, READ = `tk_${'b'.repeat(29)}`;
 const code = (data = {}) => `wbpush:${Buffer.from(JSON.stringify({ url: 'https://relay.example.com/wb-push', topic: 'wb-0123456789ab', send: SEND, read: READ, ...data })).toString('base64url')}`;
@@ -51,7 +51,8 @@ test('history is never sent; replies, questions and failures that arrive afterwa
   e.message('lost', { sender: 'system', kind: 'connection_lost', text: 'Debian dropped while Builder was working' });
   e.message('h1', { sender: 'human', text: 'ok' });
   e.message('internal', { sender: 'agent', senderName: 'Builder', visibility: 'internal', id: 'result-x', text: 'hidden' });
-  e.db.put('approvals', { id: 'q1', runId: 'r1', kind: 'question', status: 'pending', createdAt: '2026-12-02T10:00:01Z', questions: [{ question: 'Which branch?' }] });
+  // Cards go by id, whatever the Worker's clock says (this one claims a time before the code was pasted).
+  e.db.put('approvals', { id: 'q1', runId: 'r1', kind: 'question', status: 'pending', createdAt: '2020-01-01T00:00:00Z', questions: [{ question: 'Which branch?' }] });
   assert.equal(e.push.scan(), 5);
   await e.flush();
   const bodies = e.sent.map(item => item.body);
@@ -68,11 +69,12 @@ test('history is never sent; replies, questions and failures that arrive afterwa
   assert.equal(bodies[0].click, 'https://relay.example.com/?open=chat&project=p1&conversation=p1');
   assert.equal(bodies[1].click, 'https://relay.example.com/?open=chat&project=p1&conversation=c2');
   assert.deepEqual([bodies[0].priority, bodies[2].priority], [3, 4]);
-  // One sequence per chat, so the phone replaces the older notification of that chat.
-  assert.equal(bodies[0].sequence_id, bodies[2].sequence_id);
+  // One sequence per chat and kind: a later reply would replace a reply, never the waiting answer.
+  assert.notEqual(bodies[0].sequence_id, bodies[2].sequence_id);
+  assert.equal(bodies[2].sequence_id, bodies[4].sequence_id);
   assert.notEqual(bodies[0].sequence_id, bodies[1].sequence_id);
   assert.match(bodies[0].sequence_id, /^wb[0-9a-f]{24}$/);
-  // Nothing new: nothing sent again.
+  // Nothing new: nothing sent again, the waiting card included.
   assert.equal(e.push.scan(), 0);
 });
 
@@ -106,9 +108,9 @@ test('a test goes out at once; a failing push server is retried twice and logged
   assert.deepEqual(e.scheduled, [], 'a test is not retried');
   for (let i = 0; i < 25; i++) e.message(`result-x${i}`, { sender: 'agent', senderName: 'Builder', text: `n${i}` });
   e.push.scan(); await e.flush();
-  assert.equal(e.sent.length, 1 + 19, 'the test counted toward the minute');
+  assert.equal(e.sent.length, 1 + 20, 'the test does not count toward the minute');
   assert.deepEqual(e.scheduled.slice(0, 2), [5000, 5000]);
-  assert.equal(e.errors.length, 1);
+  assert.equal(e.errors.length, 2, 'one send failure and one limit notice');
   assert.doesNotMatch(e.errors[0], /tk_/);
 });
 
@@ -120,4 +122,54 @@ test('notification text is one plain line; a notification link opens its group c
   assert.deepEqual(Object.fromEntries(store), { 'agent-workbench.navigation-mode': 'groups', 'agent-workbench.project': 'p1', 'agent-workbench.conversation': 'c2' });
   assert.equal(placeFromLink({ search: '?share=group&projectId=p1' }, session), false);
   assert.equal(placeFromLink({ search: '?open=chat' }, session), false);
+  assert.deepEqual(LINK_KEYS, ['open', 'project', 'conversation']);
+});
+
+test('cards already waiting when the code is pasted are not sent; permission requests and needs-input replies are answers; stopped turns and the platform assistant notify nothing', async () => {
+  const e = env();
+  e.db.put('runs', { id: 'r1', projectId: P, conversationId: P, roleSnapshot: { name: 'Builder' }, status: 'running' });
+  e.db.put('approvals', { id: 'old', runId: 'r1', kind: 'question', status: 'pending', questions: [{ question: 'old?' }] });
+  e.push.configure({ code: code() });
+  e.db.put('approvals', { id: 'r1:7', runId: 'r1', status: 'pending', method: 'item/commandExecution/requestApproval', params: { item: { command: 'rm -rf build' } } });
+  e.db.put('approvals', { id: 'r1:8', runId: 'r1', status: 'pending', method: 'item/fileChange/requestApproval', params: {} });
+  e.db.put('runs', { id: 'r2', projectId: P, roleSnapshot: { name: 'Builder' }, status: 'succeeded' });
+  e.db.put('runReports', { id: 'r2', verdict: 'needs_input' });
+  e.message('result-r2', { sender: 'agent', senderName: 'Builder', text: 'Your confirmation is needed: deploy?' });
+  e.db.put('runs', { id: 'r3', projectId: P, roleSnapshot: { name: 'Builder' }, status: 'interrupted' });
+  e.message('result-r3', { sender: 'agent', senderName: 'Builder', text: 'Run stopped' });
+  e.db.put('projects', { id: 'sys', name: 'Platform', systemConfig: true });
+  e.message('result-r4', { projectId: 'sys', conversationId: 'sys', sender: 'agent', senderName: 'Assistant', text: 'set up done' });
+  assert.equal(e.push.scan(), 3);
+  await e.flush();
+  assert.deepEqual(e.sent.map(item => [item.body.tags[0], item.body.message]), [
+    ['answer', 'Builder: Your confirmation is needed: deploy?'],
+    ['answer', 'Builder: wants to run: rm -rf build'],
+    ['answer', 'Builder: wants to change files; approve or decline in the chat']
+  ]);
+  // Answered cards leave the list; the remembered ids shrink with them.
+  e.db.put('approvals', { ...e.db.get('approvals', 'r1:7'), status: 'approved' });
+  e.push.scan();
+  assert.deepEqual(e.db.get('pushNotifications', 'state').approvals.sort(), ['old', 'r1:8']);
+});
+
+test('only replies are limited; answers and failures always go out; a retry stops once the code changed', async () => {
+  const e = env();
+  e.push.configure({ code: code() });
+  for (let i = 0; i < 25; i++) e.message(`result-x${i}`, { sender: 'agent', senderName: 'Builder', text: `n${i}` });
+  e.db.put('runs', { id: 'f1', projectId: P, roleSnapshot: { name: 'Builder' }, status: 'failed' });
+  e.message('result-f1', { sender: 'agent', senderName: 'Builder', text: 'Run failed' });
+  e.push.scan(); await e.flush();
+  assert.equal(e.sent.filter(item => item.body.tags[0] === 'reply').length, 20);
+  assert.equal(e.sent.filter(item => item.body.tags[0] === 'failure').length, 1);
+  assert.equal(e.errors.length, 1, 'the limit is logged once');
+  // A send that failed is not retried with an old code.
+  const failing = env({ ok: false }), retries = [];
+  failing.push.schedule = (fn, ms) => { retries.push(fn); return null; };
+  failing.push.configure({ code: code() });
+  failing.message('result-y', { sender: 'agent', senderName: 'Builder', text: 'y' });
+  failing.push.scan(); await failing.flush();
+  assert.equal(failing.sent.length, 1);
+  failing.push.configure({ code: '' });
+  retries[0](); await failing.flush();
+  assert.equal(failing.sent.length, 1);
 });

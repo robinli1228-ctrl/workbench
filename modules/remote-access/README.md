@@ -21,7 +21,7 @@ node src/cli.mjs open-settings --config xxxxx
 
 ## Phone notifications (optional)
 
-`ops/install-push.sh` installs the push server phones subscribe to, on this same relay: `sudo bash install-push.sh`. It runs ntfy on loopback behind the existing site at `/wb-push/`, with token-only access, and prints one `wbpush:` line to paste into Home: Settings → Basic Settings → Phone notifications. The Android app then turns notifications on for that phone. Running it again keeps the same topic and tokens.
+`ops/install-push.sh` installs the push server phones subscribe to, on this same relay: `sudo bash install-push.sh`. It runs ntfy on loopback behind the existing site at `/wb-push/`, with token-only access, and prints one `wbpush:` line to paste into Home: Settings → Basic Settings → Phone notifications. The Android app then turns notifications on for that phone. Running it again keeps the same topic and tokens; `--rotate` revokes every old token and prints a new code.
 
 ## Security and behavior
 

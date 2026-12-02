@@ -1571,6 +1571,7 @@ export default {
   'On': '已开启',
   'Off': '未开启',
   'Notifications blocked in Android settings': '安卓设置里禁止了通知',
+  'The push server refused this phone; turn it on again': '推送服务拒绝了这台手机的订阅，请重新开启',
   'Paste a new code to replace it': '粘贴新的配置码可替换',
   'Paste the code from the install script': '粘贴安装脚本打印的配置码',
   'Saved. Send a test notification to check.': '已保存。可以发一条测试通知检查一下。',

@@ -6,7 +6,10 @@
 # - Nobody can read or write without a token: Home gets a publish-only token, phones a read-only one, for one random topic.
 # - Messages are kept 12 hours so a phone that was offline catches up. No web app, no sign-up.
 # - Safe to run again: the topic and tokens are kept in /etc/ntfy/workbench-push.env and printed again.
+# - sudo bash install-push.sh --rotate revokes every old token and makes a new topic and tokens (paste the new code into Home
+#   and turn notifications on again on each phone).
 set -euo pipefail
+ROTATE=0; [ "${1:-}" = "--rotate" ] && ROTATE=1
 VERSION=2.38.3
 PORT=2586
 STATE=/etc/ntfy/workbench-push.env
@@ -77,7 +80,25 @@ ProtectKernelModules=true
 WantedBy=multi-user.target
 EOF
 
-# 3. One topic and two tokens, created once.
+# ntfy creates its user database on first start; the user and token commands below need it.
+chown -R ntfy:ntfy /var/lib/ntfy /var/cache/ntfy
+systemctl daemon-reload
+systemctl enable ntfy >/dev/null 2>&1
+systemctl restart ntfy
+wait_ntfy() { for _ in $(seq 1 20); do curl -fsS -o /dev/null "http://127.0.0.1:$PORT/v1/health" 2>/dev/null && return 0; sleep 1; done; echo "ntfy did not start: journalctl -u ntfy"; exit 1; }
+wait_ntfy
+
+# 3. One topic and two tokens, created once (or again with --rotate, revoking every old token first).
+if [ "$ROTATE" = 1 ] && [ -f "$STATE" ]; then
+  # shellcheck disable=SC1090
+  . "$STATE"
+  for user in wb-home wb-phone; do
+    for token in $(ntfy token list "$user" 2>/dev/null | grep -oE 'tk_[A-Za-z0-9]{29}'); do ntfy token remove "$user" "$token" >/dev/null; done
+    ntfy access --reset "$user" "$TOPIC" >/dev/null 2>&1 || true
+  done
+  rm -f "$STATE"
+  echo "Old topic and tokens revoked."
+fi
 if [ -f "$STATE" ]; then
   # shellcheck disable=SC1090
   . "$STATE"
@@ -93,16 +114,20 @@ else
   [ -n "$SEND" ] && [ -n "$READ" ] || { echo "Could not create the tokens."; exit 1; }
   (umask 077; printf 'TOPIC=%s\nSEND=%s\nREAD=%s\n' "$TOPIC" "$SEND" "$READ" > "$STATE")
 fi
+# Tokens are stored in the user database and messages in the cache: readable by ntfy only.
 chown -R ntfy:ntfy /var/lib/ntfy /var/cache/ntfy
-systemctl daemon-reload
-systemctl enable --now ntfy >/dev/null 2>&1
+chmod 750 /var/lib/ntfy /var/cache/ntfy
+find /var/lib/ntfy /var/cache/ntfy -type f -exec chmod 640 {} +
 systemctl restart ntfy
+wait_ntfy
 
 # 4. nginx: forward /wb-push/ to ntfy inside the remote-access site; roll back if nginx rejects it.
 mkdir -p "$(dirname "$SNIPPET")"
 cat > "$SNIPPET" <<EOF
 # Workbench push server (ntfy), written by install-push.sh. The prefix is stripped: ntfy sees /<topic>/json and POST /.
 location ^~ /wb-push/ {
+    # Only publishing and topic streams are needed; the account API (which could mint more tokens) stays closed.
+    location ^~ /wb-push/v1/ { return 403; }
     proxy_pass http://127.0.0.1:$PORT/;
     proxy_http_version 1.1;
     proxy_set_header Host \$http_host;
@@ -117,19 +142,22 @@ location ^~ /wb-push/ {
     client_max_body_size 64k;
 }
 EOF
+CHANGED=0
 if ! grep -q 'workbench-push.conf' "$SITE"; then
+  CHANGED=1
   cp -a "$SITE" "$SITE.before-push"
   awk -v line="    include $SNIPPET;" '/shared:WorkbenchAccessTLS/{tls=1} tls && !done && /^[[:space:]]*location \/ \{/{print line; done=1} {print}' "$SITE.before-push" > "$SITE"
   grep -q 'workbench-push.conf' "$SITE" || { cp -a "$SITE.before-push" "$SITE"; echo "Could not find 'location / {' in the TLS server block of $SITE."; exit 1; }
 fi
 if ! nginx -t >/dev/null 2>&1; then
-  [ -f "$SITE.before-push" ] && cp -a "$SITE.before-push" "$SITE"
-  nginx -t || true; echo "nginx rejected the change; the site was restored."; exit 1
+  # Only this run's own edit is undone; an older backup could revert later changes to the site.
+  if [ "$CHANGED" = 1 ]; then cp -a "$SITE.before-push" "$SITE"; nginx -t || true; echo "nginx rejected the change; the site was restored."
+  else nginx -t || true; echo "nginx -t fails (the site already had the push include); nothing was changed."; fi
+  exit 1
 fi
 systemctl reload nginx
 
 # 5. Check it end to end: through nginx with the public name, and that a request without a token is refused.
-for _ in 1 2 3 4 5 6 7 8 9 10; do curl -fsS -o /dev/null "http://127.0.0.1:$PORT/v1/health" 2>/dev/null && break; sleep 1; done
 RESOLVE="$HOST:$HTTPS_PORT:127.0.0.1"
 curl -fsS --resolve "$RESOLVE" -o /dev/null -H "Authorization: Bearer $SEND" -H 'content-type: application/json' \
   -d "{\"topic\":\"$TOPIC\",\"title\":\"Workbench\",\"message\":\"push server installed\",\"tags\":[\"install\"]}" "$ORIGIN/wb-push/" \
@@ -138,6 +166,8 @@ curl -fsS --resolve "$RESOLVE" -H "Authorization: Bearer $READ" "$ORIGIN/wb-push
   || { echo "Reading through nginx failed."; exit 1; }
 ANON=$(curl -s --resolve "$RESOLVE" -o /dev/null -w '%{http_code}' "$ORIGIN/wb-push/$TOPIC/json?poll=1")
 [ "$ANON" = 403 ] || [ "$ANON" = 401 ] || { echo "Warning: a request without a token got HTTP $ANON."; }
+ACCOUNT=$(curl -s --resolve "$RESOLVE" -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $READ" "$ORIGIN/wb-push/v1/account")
+[ "$ACCOUNT" = 403 ] || { echo "Warning: the account API answered HTTP $ACCOUNT through nginx."; }
 
 CODE=$(printf '{"url":"%s/wb-push","topic":"%s","send":"%s","read":"%s"}' "$ORIGIN" "$TOPIC" "$SEND" "$READ" | base64 | tr -d '\n=' | tr '+/' '-_')
 echo
