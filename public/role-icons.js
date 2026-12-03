@@ -532,7 +532,7 @@ export function bindDescriptionNotes(anchor, sources, { key, visible = () => tru
   mark.addEventListener('mouseenter', show); mark.addEventListener('mouseleave', later);
   mark.addEventListener('focus', show); mark.addEventListener('blur', hide);
   mark.addEventListener('click', event => { event.stopPropagation(); show(); });
-  document.addEventListener('keydown', event => { if (event.key === 'Escape' && hint) { hide(); event.stopPropagation(); } }, true);
+  document.addEventListener('keydown', event => { if (event.key === 'Escape' && hint) { hide(); event.preventDefault(); event.stopPropagation(); } }, true);
   document.addEventListener('pointerdown', event => { if (hint && !mark.contains(event.target) && !hint.contains(event.target)) hide(); });
   window.addEventListener('scroll', event => { if (hint && !hint.contains(event.target)) hide(); }, true); window.addEventListener('resize', hide);
   const observer = new MutationObserver(sync);

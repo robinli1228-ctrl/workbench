@@ -345,7 +345,7 @@ export function taskBlock(turn,t,{live=false}={}){
 /** The file sheet over the transcript. With onSide (Sessions page, desktop), "Open on the right" moves what it shows into the right-side Preview tab. */
 export function createPreviewSheet(host,t,{onSide=null,canSide=()=>Boolean(onSide)}={}){
  let sheet=null;
- const onKey=e=>{if(e.key==='Escape'&&sheet)close();};
+ const onKey=e=>{if(e.key==='Escape'&&sheet){e.preventDefault();close();}};
  const close=()=>{sheet?.remove();sheet=null;host.classList.remove('has-preview');document.removeEventListener('keydown',onKey);};
  function frame(path,{icon='read',kind='',actions=[],side=null}){
   close();sheet=el('aside','nt-sheet');sheet.setAttribute('aria-label',path);
