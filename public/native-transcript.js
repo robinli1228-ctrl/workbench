@@ -345,8 +345,14 @@ export function taskBlock(turn,t,{live=false}={}){
 /** The file sheet over the transcript. With onSide (Sessions page, desktop), "Open on the right" moves what it shows into the right-side Preview tab. */
 export function createPreviewSheet(host,t,{onSide=null,canSide=()=>Boolean(onSide)}={}){
  let sheet=null;
- const onKey=e=>{if(e.key==='Escape'&&sheet){e.preventDefault();close();}};
- const close=()=>{sheet?.remove();sheet=null;host.classList.remove('has-preview');document.removeEventListener('keydown',onKey);};
+ // Escape (and Back on a phone) closes the sheet only while it shows and no dialog was opened over it. It listens before
+ // the drawers do, so a sheet inside a drawer closes before the drawer.
+ const onKey=e=>{
+  if(e.key!=='Escape'||!sheet||e.defaultPrevented||!sheet.getClientRects().length||host.closest('[inert]'))return;
+  if([...document.querySelectorAll('dialog[open]')].some(dialog=>!dialog.contains(host)))return;
+  e.preventDefault();close();
+ };
+ const close=()=>{sheet?.remove();sheet=null;host.classList.remove('has-preview');document.removeEventListener('keydown',onKey,true);};
  function frame(path,{icon='read',kind='',actions=[],side=null}){
   close();sheet=el('aside','nt-sheet');sheet.setAttribute('aria-label',path);
   const head=el('header','nt-sheet-head'),name=el('div','nt-sheet-name');name.append(stepIcon(icon),el('strong','',basename(path)));name.translate=false;
@@ -358,7 +364,7 @@ export function createPreviewSheet(host,t,{onSide=null,canSide=()=>Boolean(onSid
   const copy=el('button','nt-sheet-btn');copy.type='button';copy.textContent=t('Copy path');copy.addEventListener('click',()=>void copyText(copy,path).catch(()=>{}));
   const x=el('button','nt-sheet-btn is-close');x.type='button';x.setAttribute('aria-label',t('Close'));x.textContent='\u00d7';x.addEventListener('click',close);
   head.append(copy,x);
-  const body=el('div','nt-sheet-body');sheet.append(head,body);host.append(sheet);host.classList.add('has-preview');document.addEventListener('keydown',onKey);
+  const body=el('div','nt-sheet-body');sheet.append(head,body);host.append(sheet);host.classList.add('has-preview');document.addEventListener('keydown',onKey,true);
   return body;
  }
  return {close,

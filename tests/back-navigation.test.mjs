@@ -20,6 +20,8 @@ class Node extends EventTarget {
     return null;
   }
   close() { this.open = false; this.closed = (this.closed || 0) + 1; }
+  matches(selector) { assert.equal(selector, '[data-back-hold]'); return Boolean(this.hold); }
+  getClientRects() { return this.hidden ? [] : [{}]; }
 }
 
 function page() {
@@ -65,4 +67,22 @@ test('a layer inside a dialog that answers Escape (a file preview) closes before
   assert.equal(back(), true); assert.equal(preview, false); assert.equal(run.open, true);
   assert.equal(back(), true); assert.equal(run.open, false);
   assert.equal(back(), false);
+});
+
+test('a running handoff ignores Back; the dialog the middle of the screen shows is the top one', () => {
+  const { doc, dialog } = page();
+  const underneath = dialog(), handoff = dialog();
+  handoff.hold = true;
+  let cancelled = 0; handoff.addEventListener('cancel', () => cancelled++);
+  const back = createBackNavigation({ doc }).back;
+  assert.equal(back(), true); assert.equal(handoff.open, true); assert.equal(cancelled, 0, 'Back does not cancel the handoff');
+  // A dialog created earlier but opened on top: the hit test finds it even though it is earlier in the page.
+  handoff.hold = false; handoff.close();
+  const top = dialog(), other = dialog();
+  doc.defaultView = { innerWidth: 400, innerHeight: 800 };
+  doc.elementFromPoint = () => new Node(underneath, 'p');
+  assert.equal(back(), true); assert.equal(underneath.open, false); assert.equal(top.open, true); assert.equal(other.open, true);
+  // Without a hit, a hidden open dialog is not taken for the top one.
+  doc.elementFromPoint = () => null; other.hidden = true;
+  assert.equal(back(), true); assert.equal(top.open, false); assert.equal(other.open, true);
 });

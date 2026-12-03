@@ -7,7 +7,8 @@ const prefix='wb.cli-switch.';
 /** Shared by work-role and supervisor forms; only Home decides whether a switch committed. */
 export function createRoleSwitchUI({api,refreshState}) {
   let active=null,timer=null,heartbeat=null,sequence=0;
-  const dialog=document.createElement('dialog');dialog.className='role-switch-dialog';
+  // Back on a phone leaves a running handoff alone; only its Cancel button stops it.
+  const dialog=document.createElement('dialog');dialog.className='role-switch-dialog';dialog.dataset.backHold='';
   const heading=document.createElement('div'),actions=document.createElement('div');heading.className='dialog-heading';actions.className='form-actions';
   const title=document.createElement('h2'),status=document.createElement('p'),detail=document.createElement('p'),cancelButton=document.createElement('button');
   title.textContent=t('Handoff and switch');status.setAttribute('role','status');detail.style.whiteSpace='pre-wrap';cancelButton.type='button';cancelButton.className='secondary';cancelButton.textContent=t('Cancel switch');

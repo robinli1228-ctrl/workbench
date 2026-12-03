@@ -238,7 +238,7 @@ function createMobileDrawers() {
   document.addEventListener('keydown', event => {
     const panel = document.body.dataset.mobilePanel;
     if (!media.matches || panel === 'chat' || document.querySelector('dialog[open]')) return;
-    if (event.key === 'Escape') { event.preventDefault(); set('chat'); }
+    if (event.key === 'Escape' && !event.defaultPrevented) { event.preventDefault(); set('chat'); }
     if (event.key === 'Tab') {
       const items = focusable(panels[panel]);
       if (event.shiftKey && document.activeElement === items[0]) { event.preventDefault(); items.at(-1)?.focus(); }
@@ -305,7 +305,7 @@ if(!document.documentElement.dataset.share)void notificationUI.refresh();
 // The Android app's Back button asks the page first: close the top layer; at the main chat the app goes to the background.
 const backNavigation=createBackNavigation({layers:[
   {open:()=>app.view==='settings',close:closeSettings},
-  {open:()=>!dom.projectFormPanel.hidden,close:()=>showProjectForm(false)},
+  {open:()=>!dom.projectFormPanel.hidden&&dom.projectFormPanel.getClientRects().length>0,close:()=>showProjectForm(false)},
   {open:()=>nativeSessionUI.findShown(),close:()=>nativeSessionUI.closeFind()}]});
 window.workbenchBack=()=>backNavigation.back();
 function openSettings(value = 'general') {
