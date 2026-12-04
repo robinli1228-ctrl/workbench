@@ -2198,7 +2198,6 @@ notesAuto 为 true 时，你还负责维护 projectNotes。只从这些消息里
   'push.notConfigured': `手机通知还没设置：先粘贴推送安装脚本打印的配置码。`,
   'push.invalidPresence': `页面上报的内容无效。`,
   'push.appName': `Agent 工作台`,
-  'push.desktopTest': `这台 Mac 已收到测试通知。`,
   'push.sendFailedLog': `手机通知没有发出：`,
   'push.titleAnswer': `{chat} · 等你回答`,
   'push.titleFailure': `{chat} · 出错了`,

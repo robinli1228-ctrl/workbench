@@ -4764,12 +4764,23 @@ dialog:is(.message-queue-dialog, .native-ask-dialog, #wb-tray-dialog)::backdrop 
 }
 
 /* The same attention count is visible in the workspace and on the Mac Dock. */
-#desktop-attention-button.has-attention { color: var(--accent); border-color: currentColor; }
+/* Something needs the user: a red dot on the app icon at the top left (wide) or on the project button (phones). */
+.brand-mark-wrap { position: relative; display: inline-flex; flex: none; }
+.attention-dot { position: absolute; top: -4px; right: -4px; z-index: 2; width: 12px; height: 12px; min-height: 0; padding: 0; border: 2px solid #fff; border-radius: 50%; background: #e5484d; box-shadow: 0 0 0 1px rgb(229 72 77 / 25%); cursor: pointer; }
+.attention-dot[hidden] { display: none; }
+.attention-dot::before { content: ""; position: absolute; inset: -10px; }
+.attention-dot.is-mobile { display: none; }
+@media (max-width: 1000px) {
+  .topbar { position: relative; }
+  .attention-dot.is-mobile:not([hidden]) { display: block; top: 8px; right: auto; left: 38px; }
+}
 .desktop-attention-dialog { width: min(470px, 92vw); }
 .desktop-attention-dialog article, .desktop-attention-dialog footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 0; }
 .desktop-attention-dialog article { border-bottom: 1px solid var(--card-hairline); }
 .desktop-attention-dialog article p { margin: 4px 0 0; overflow-wrap: anywhere; }
 .desktop-attention-dialog button { flex-shrink: 0; }
+.desktop-attention-dialog [data-desktop-status]:empty { display: none; }
+.desktop-attention-dialog article:last-of-type { border-bottom: 0; }
 
 /* Native sizing keeps multiline composition responsive without measuring layout in the input event. */
 @supports (field-sizing: content) {
