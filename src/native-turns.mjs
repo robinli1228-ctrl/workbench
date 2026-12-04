@@ -1,6 +1,6 @@
 import {randomUUID,createHash} from 'node:crypto';
 import {giteeRepository} from './repository.mjs';
-import {traditionalInput,traditionalAnswers} from './input-language.mjs';
+import {traditionalInput,traditionalAnswers,sentText} from './input-language.mjs';
 
 /**
  * Takeover turns: the user continues one exact native CLI session from the Sessions page.
@@ -43,6 +43,22 @@ export const PAGE_INSTRUCTIONS_VERSION=createHash('sha256').update(PAGE_INSTRUCT
 const TOOL_INSTRUCTIONS='This session is now also driven from a Workbench page. '+PAGE_TOOLS;
 const PAGE_INSTRUCTION_SETS={claude:PAGE_INSTRUCTIONS,codex:PAGE_INSTRUCTIONS,grok:TOOL_INSTRUCTIONS,agy:TOOL_INSTRUCTIONS};
 /** The page instructions a runtime gets, with their version (a hash of the text), or null. */
+/**
+ * The page instructions of a session, with its project's notes when it belongs to a project. The version covers both, so
+ * an edit of the notes is sent once with the next turn and an unchanged text is not sent again. Once a session has had
+ * notes, an emptied one says so (`notes: 'removed'`), so the old notes do not linger as if they still held.
+ */
+export function sessionInstructions(runtime,notes='',delivered=null){
+ const page=pageInstructionsFor(runtime);
+ if(!page)return null;
+ const variant=(extra,notes)=>{const text=`${page.text}\n\n${extra}`;return {version:createHash('sha256').update(text).digest('hex').slice(0,16),text,notes};};
+ // The block sits inside a system-reminder: the notes cannot close it early.
+ if(notes)return variant(`${sentText('minimal.projectNotes')}\n${traditionalInput(notes).replace(/<(\/?system-reminder)/gi,'\\u003c$1')}`,'notes');
+ // The removal is said once: it stands while it is what the session has, and a later page text goes without it.
+ const removed=variant(sentText('minimal.projectNotesRemoved'),'removed');
+ if(delivered?.notes==='notes'||(delivered?.notes==='removed'&&delivered.version===removed.version))return removed;
+ return page;
+}
 export const pageInstructionsFor=runtime=>{const text=PAGE_INSTRUCTION_SETS[runtime];return text?{version:text===PAGE_INSTRUCTIONS?PAGE_INSTRUCTIONS_VERSION:createHash('sha256').update(text).digest('hex').slice(0,16),text}:null;};
 /** The prompt a CLI receives: the page instructions block (when this turn carries it), then the person's words. */
 export const withPageInstructions=(prompt,instructions)=>instructions?.text?`<system-reminder>\nWorkbench page instructions, version ${instructions.version}:\n${instructions.text}\n</system-reminder>\n\n${prompt}`:prompt;
@@ -156,7 +172,7 @@ export function nativeTurnView(turn){
 
 /** Home side: validation, idempotent creation, occupancy checks, attachment binding and event intake. */
 export class NativeTurnsHome{
- constructor({db,send,online,change,assertIdle,attachments=null,leases=null,gitCredential=null,fsFenced=()=>false}){Object.assign(this,{db,send,online,change,assertIdle,attachments,leases,gitCredential,fsFenced});db.db.exec("CREATE INDEX IF NOT EXISTS native_turn_session ON records(json_extract(data,'$.nodeId'),json_extract(data,'$.runtime'),json_extract(data,'$.sessionId')) WHERE kind='nativeTurns'; CREATE INDEX IF NOT EXISTS native_turn_client ON records(json_extract(data,'$.clientTurnId')) WHERE kind='nativeTurns';");
+ constructor({db,send,online,change,assertIdle,attachments=null,leases=null,gitCredential=null,fsFenced=()=>false,projectNotesFor=()=>''}){Object.assign(this,{db,send,online,change,assertIdle,attachments,leases,gitCredential,fsFenced,projectNotesFor});db.db.exec("CREATE INDEX IF NOT EXISTS native_turn_session ON records(json_extract(data,'$.nodeId'),json_extract(data,'$.runtime'),json_extract(data,'$.sessionId')) WHERE kind='nativeTurns'; CREATE INDEX IF NOT EXISTS native_turn_client ON records(json_extract(data,'$.clientTurnId')) WHERE kind='nativeTurns';");
   // Sidebar reads must not parse finished turns' event bodies on every workspace refresh.
   db.db.exec("CREATE INDEX IF NOT EXISTS native_turn_active ON records(id) WHERE kind='nativeTurns' AND json_extract(data,'$.status') IN ('starting','running','stopping')");
   // The left list also marks a session whose turn waits for the user's answer.
@@ -253,16 +269,17 @@ export class NativeTurnsHome{
   if(!this.leases)this.assertIdle({runtime,sessionId});
   const handoff=turn.control?null:this.handoffFor?.({nodeId,runtime,sessionId});
   // A message whose supplement did not settle before its reply ended (a stop) starts as its own turn.
-  const {supplementOf:_supplement,withdrawing:_withdrawing,...base}=turn,started={...base,status:'queued',phase:'queued',waitingReason:null,deferReason:null,updatedAt:now(),...(handoff?{handoffId:handoff.id}:{})};
+  // A turn sent again (deferred by a full device) decides its instructions afresh, never keeping the first send's.
+  const {supplementOf:_supplement,withdrawing:_withdrawing,instructionsVersion:_version,instructionsNotes:_notes,instructionsAt:_at,...base}=turn,started={...base,status:'queued',phase:'queued',waitingReason:null,deferReason:null,updatedAt:now(),...(handoff?{handoffId:handoff.id}:{})};
   this.db.put('nativeTurns',started);
   this.db.put('nativeTakeovers',{id:key,nodeId,runtime,sessionId,status:'open',...(lease?{leaseId:lease.leaseId}:{}),updatedAt:now()});
   const settings=this.settings(nodeId,runtime,sessionId);
   // The first page turn of a session (or the first after the instructions changed) carries them; a control turn never does.
-  const pageInstructions=pageInstructionsFor(runtime),delivered=this.db.get('nativePageInstructions',key)?.version===pageInstructions?.version;
+  const record=this.db.get('nativePageInstructions',key),pageInstructions=sessionInstructions(runtime,this.projectNotesFor({nodeId,runtime,sessionId}),record),delivered=record?.version===pageInstructions?.version;
   // An older Worker would drop them unseen; it gets none, and nothing is marked delivered.
   const capable=this.db.get('workers',nodeId)?.capabilities?.nativePageInstructions===1;
-  const instructions=capable&&!delivered&&!turn.control&&pageInstructions?pageInstructions:null;
-  if(instructions)this.db.put('nativeTurns',{...started,instructionsVersion:instructions.version});
+  const instructions=capable&&!delivered&&!turn.control&&pageInstructions?{version:pageInstructions.version,text:pageInstructions.text}:null;
+  if(instructions)this.db.put('nativeTurns',{...started,instructionsVersion:instructions.version,instructionsAt:now(),...(pageInstructions.notes?{instructionsNotes:pageInstructions.notes}:{})});
   this.send(nodeId,{type:'native_turn',id:turn.id,deferCapacity:true,runtime,sessionId,prompt:turn.prompt,...(instructions?{instructions}:{}),...(handoff?{handoff}:{}),attachments:turn.attachments||[],...(settings.model?{model:settings.model}:{}),...(settings.effort?{effort:settings.effort}:{}),...(turn.control?{control:turn.control}:{}),...(gitCredential?{gitCredential}:{}),...(lease||{})});
   this.change();return started;
  }
@@ -443,7 +460,8 @@ export class NativeTurnsHome{
   const next=applyNativeTurnEvent(turn,m.event);if(next!==turn)this.db.put('nativeTurns',next);
   if(next.handoffId&&next.inputDeliveryState==='accepted')this.db.put('nativeHandoffDeliveries',{id:`${nodeId}/${next.handoffId}/${turn.sessionId}`,nodeId,runtime:turn.runtime,sessionId:turn.sessionId,handoffId:next.handoffId,deliveredAt:now()});
   // Only explicit input acceptance proves delivery: interruption can also happen before any input is sent.
-  if(next.instructionsVersion&&next.instructionsVersion===pageInstructionsFor(turn.runtime)?.version&&next.inputDeliveryState==='accepted'&&turn.inputDeliveryState!=='accepted'){const key=sessionKey(nodeId,turn.runtime,turn.sessionId);this.db.put('nativePageInstructions',{id:key,nodeId,runtime:turn.runtime,sessionId:turn.sessionId,version:next.instructionsVersion,deliveredAt:now()});}
+  // The version this turn carried is what the session now has; a newer one (notes edited since) is sent with the next turn.
+  if(next.instructionsVersion&&next.inputDeliveryState==='accepted'&&turn.inputDeliveryState!=='accepted'&&!(String(this.db.get('nativePageInstructions',sessionKey(nodeId,turn.runtime,turn.sessionId))?.at||'')>String(next.instructionsAt||''))){const key=sessionKey(nodeId,turn.runtime,turn.sessionId);this.db.put('nativePageInstructions',{id:key,nodeId,runtime:turn.runtime,sessionId:turn.sessionId,version:next.instructionsVersion,...(next.instructionsNotes?{notes:next.instructionsNotes}:{}),...(next.instructionsAt?{at:next.instructionsAt}:{}),deliveredAt:now()});}
   if(next.status!==turn.status){if(!ACTIVE.has(next.status)&&next.status!=='stopping'){
    const key=sessionKey(nodeId,turn.runtime,turn.sessionId),current=this.db.get('nativeTakeovers',key);
    if(this.leases&&m.event.resident===false&&current?.status==='open'&&this.process(nodeId,turn.runtime,turn.sessionId)){
