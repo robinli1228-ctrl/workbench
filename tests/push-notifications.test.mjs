@@ -100,15 +100,12 @@ test('switched-off events and a chat someone is watching are skipped; a stale pa
   assert.throws(() => e.push.presence('x', {}), /Invalid|无效/);
 });
 
-test('a test goes out at once; a failing push server is retried twice and logged once; at most 20 a minute', async () => {
+test('a failing push server is retried twice and logged once; at most 20 a minute', async () => {
   const e = env({ ok: false });
-  assert.rejects(() => e.push.test(), /not set up|还没设置/);
   e.push.configure({ code: code() });
-  await assert.rejects(() => e.push.test(), /push server|推送服务/);
-  assert.deepEqual(e.scheduled, [], 'a test is not retried');
   for (let i = 0; i < 25; i++) e.message(`result-x${i}`, { sender: 'agent', senderName: 'Builder', text: `n${i}` });
   e.push.scan(); await e.flush();
-  assert.equal(e.sent.length, 1 + 20, 'the test does not count toward the minute');
+  assert.equal(e.sent.length, 20);
   assert.deepEqual(e.scheduled.slice(0, 2), [5000, 5000]);
   assert.equal(e.errors.length, 2, 'one send failure and one limit notice');
   assert.doesNotMatch(e.errors[0], /tk_/);

@@ -149,15 +149,6 @@ export class PushNotifications {
     return null;
   }
 
-  /** A test notification, sent at once whatever the events and presence. */
-  async test() {
-    const config = this.#config();
-    if (!config?.url) throw new Error(tr('push.notConfigured'));
-    const ok = await this.#deliver(config, { kind: 'test', projectId: null, conversationId: null, role: '', text: tr('push.testText') }, { retry: false });
-    if (!ok) throw new Error(tr('push.sendFailed'));
-    return { ok: true };
-  }
-
   #payload(config, item) {
     const chat = item.projectId ? this.#chatName(item.projectId, item.conversationId) : tr('push.appName');
     const title = item.kind === 'answer' ? tr('push.titleAnswer', { chat }) : item.kind === 'failure' ? tr('push.titleFailure', { chat })
@@ -165,10 +156,10 @@ export class PushNotifications {
     const text = plainLine(item.text) || tr('push.openToSee');
     const origin = new URL(config.url).origin;
     // One sequence per chat and kind: the newest reply replaces the older reply, never a waiting answer or a failure.
-    const key = item.projectId ? `${item.projectId}:${item.conversationId}:${item.kind}` : 'test';
+    const key = `${item.projectId}:${item.conversationId}:${item.kind}`;
     return {
       topic: config.topic, title, message: item.kind === 'reply' || !item.role ? text : `${item.role}: ${text}`,
-      priority: item.kind === 'reply' || item.kind === 'test' ? 3 : 4, tags: [item.kind],
+      priority: item.kind === 'reply' ? 3 : 4, tags: [item.kind],
       sequence_id: `wb${createHash('sha256').update(key).digest('hex').slice(0, 24)}`,
       ...(item.projectId ? { click: `${origin}/?open=chat&project=${encodeURIComponent(item.projectId)}&conversation=${encodeURIComponent(item.conversationId)}` } : {})
     };

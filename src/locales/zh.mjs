@@ -2197,8 +2197,6 @@ notesAuto 为 true 时，你还负责维护 projectNotes。只从这些消息里
   'push.notConfigured': `手机通知还没设置：先粘贴推送安装脚本打印的配置码。`,
   'push.invalidPresence': `页面上报的内容无效。`,
   'push.appName': `Agent 工作台`,
-  'push.testText': `测试通知：这台手机能显示，就说明通知可以用了。`,
-  'push.sendFailed': `推送服务没有接收这条通知；请检查它是否在运行、配置码是否是最新的。`,
   'push.sendFailedLog': `手机通知没有发出：`,
   'push.titleAnswer': `{chat} · 等你回答`,
   'push.titleFailure': `{chat} · 出错了`,

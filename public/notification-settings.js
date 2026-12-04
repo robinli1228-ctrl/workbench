@@ -11,7 +11,7 @@ const APP = () => (typeof window !== 'undefined' && window.WorkbenchApp && typeo
 export function createNotificationSettings({ api, root = document.querySelector('#push-settings') }) {
   if (!root) return { refresh() {} };
   const code = root.querySelector('#push-code'), status = root.querySelector('[data-push-status]'), notice = root.querySelector('[data-push-notice]');
-  const remove = root.querySelector('[data-push-remove]'), test = root.querySelector('[data-push-test]');
+  const remove = root.querySelector('[data-push-remove]');
   const deviceRow = root.querySelector('[data-push-device-row]'), deviceState = root.querySelector('[data-push-device-state]'), device = root.querySelector('[data-push-device]');
   const switches = [...root.querySelectorAll('[data-push-event]')];
   let view = null, queue = Promise.resolve();
@@ -21,7 +21,7 @@ export function createNotificationSettings({ api, root = document.querySelector(
     status.textContent = on ? t('Set') : t('Not set');
     status.classList.toggle('is-on', on);
     code.placeholder = on ? t('Paste a new code to replace it') : t('Paste the code from the install script');
-    remove.hidden = !on; test.disabled = !on;
+    remove.hidden = !on;
     for (const input of switches) { input.checked = view?.events?.[input.dataset.pushEvent] !== false; input.disabled = !on; }
     const app = APP();
     deviceRow.hidden = !app;
@@ -47,12 +47,11 @@ export function createNotificationSettings({ api, root = document.querySelector(
   code.addEventListener('change', () => {
     const value = code.value.trim();
     if (!value) return;
-    void save({ code: value }).then(saved => { if (saved && code.value.trim() === value) { code.value = ''; say(t('Saved. Send a test notification to check.')); } });
+    void save({ code: value }).then(saved => { if (saved && code.value.trim() === value) { code.value = ''; say(t('Saved')); } });
   });
   code.addEventListener('keydown', event => { if (event.key === 'Enter' && !event.isComposing) { event.preventDefault(); code.dispatchEvent(new Event('change')); } });
   remove.addEventListener('click', () => { if (window.confirm(t('Stop sending phone notifications? The push server keeps running.'))) void save({ code: '' }); });
   for (const input of switches) input.addEventListener('change', () => void save({ events: { [input.dataset.pushEvent]: input.checked } }));
-  test.addEventListener('click', () => void run(async () => { await api('/api/notifications/test', { method: 'POST', json: {} }); say(t('Test notification sent.')); }));
   device.addEventListener('click', () => void run(async () => {
     const app = APP(); if (!app) return;
     if (device.dataset.state === 'on') { app.disablePush(); return; }

@@ -12,7 +12,6 @@ export function createRemoteAccessSettingsUI({root,api}) {
   const dialog=$('[data-relay-dialog]'),form=$('[data-relay-config]'),toggle=$('[data-relay-toggle]'),notice=$('[data-relay-notice]');
   const feedback=$('[data-relay-dialog-feedback]'),dirty=new Set();
   let state=null,busy=false,loading=null;
-  setActionIcon($('[data-relay-test]'),'diagnose',t('Test connection'));
   setActionIcon($('[data-relay-refresh]'),'refresh',t('Refresh status'));
   setActionIcon($('[data-relay-edit]'),'edit',t('Edit remote access'));
   const message=value=>{notice.textContent=t(value||'');notice.hidden=!value;};
@@ -34,7 +33,7 @@ export function createRemoteAccessSettingsUI({root,api}) {
     chip($('[data-relay-status]'),phase());
     toggle.checked=state?.tunnel?.enabled===true;toggle.disabled=busy||!ready;
     const label=t(toggle.checked?'Disable remote access':'Enable remote access');toggle.setAttribute('aria-label',label);toggle.closest('label').title=label;
-    for(const name of ['data-relay-test','data-relay-edit'])$(`[${name}]`).disabled=busy||!ready;
+    $('[data-relay-edit]').disabled=busy||!ready;
     $('[data-relay-refresh]').disabled=busy||!local;
     $('[data-relay-host]').textContent=ready&&state.host?state.host:t('Not set');
     $('[data-relay-host]').classList.toggle('muted',!(ready&&state.host));
@@ -92,7 +91,6 @@ export function createRemoteAccessSettingsUI({root,api}) {
     },{report:dialogMessage}).then(done=>{if(done){dialog.close();message(enable?'Remote access status updated.':'Settings saved.');}});
   });
   toggle.addEventListener('change',()=>void action(async()=>{await call(state?.tunnel?.enabled?'/stop':'/start',{});message('Remote access status updated.');}));
-  $('[data-relay-test]').addEventListener('click',()=>void action(async()=>{const result=await call('/test',{});message(result.ok?'Relay connection test passed.':'Relay connection test failed.');}));
   $('[data-relay-refresh]').addEventListener('click',()=>void refresh());
   $('[data-relay-edit]').addEventListener('click',()=>{dirty.clear();dialogMessage('');paint();dialog.showModal();form.elements.host.focus();});
   for(const button of [$('[data-relay-cancel]'),$('#close-remote-access-dialog')])button.addEventListener('click',()=>dialog.close());
