@@ -493,7 +493,8 @@ export function bindQuotaDetails(mark, getDetails, title = 'Quota details') {
     window.addEventListener('scroll', hide, true); window.addEventListener('resize', hide);
   };
   mark.addEventListener('mouseenter', show); mark.addEventListener('mouseleave', hide);
-  mark.addEventListener('focus', show); mark.addEventListener('blur', hide);
+  // Keyboard focus shows it; the focus a drawer gives its first control when a tap opens it does not.
+  mark.addEventListener('focus', () => { if (mark.matches(':focus-visible')) show(); }); mark.addEventListener('blur', hide);
   mark.addEventListener('click', event => { event.stopPropagation(); hide(); openQuotaDetails(getDetails,title); });
 }
 
@@ -530,7 +531,8 @@ export function bindDescriptionNotes(anchor, sources, { key, visible = () => tru
     hint.addEventListener('mouseenter', () => clearTimeout(hideTimer)); hint.addEventListener('mouseleave', later);
   };
   mark.addEventListener('mouseenter', show); mark.addEventListener('mouseleave', later);
-  mark.addEventListener('focus', show); mark.addEventListener('blur', hide);
+  // Keyboard focus shows it; the focus a drawer gives its first control when a tap opens it does not.
+  mark.addEventListener('focus', () => { if (mark.matches(':focus-visible')) show(); }); mark.addEventListener('blur', hide);
   mark.addEventListener('click', event => { event.stopPropagation(); show(); });
   document.addEventListener('keydown', event => { if (event.key === 'Escape' && hint) { hide(); event.preventDefault(); event.stopPropagation(); } }, true);
   document.addEventListener('pointerdown', event => { if (hint && !mark.contains(event.target) && !hint.contains(event.target)) hide(); });
