@@ -151,7 +151,8 @@ export function runInputGroups(input) {
 export function contextUsageLabel(context) {
   if(!context || context.uncoveredCount===undefined)return '';
   const state={running:'Organizing',queued:'Queued for background organizing',idle:'Idle',failed:'Update failed'}[context.organizer?.status]||'Not enabled';
-  const summary=context.version?t('Summary {v} · covers through {v2}', { v: context.version.slice(0,8), v2: context.coveredThroughMessageId||t('no complete message yet') }):'No summary available';
+  let summary=context.version?t('Summary {v} · covers through {v2}', { v: context.version.slice(0,8), v2: context.coveredThroughMessageId||t('no complete message yet') }):'No summary available';
+  if(context.organizer?.skippedBatches)summary+=t(' · {count} batches skipped after three timeouts', {count:context.organizer.skippedBatches});
   return t('At dispatch: {state} · {summary} · {uncoveredCount} supplemental messages this round{v}{v2}{v3}{v4}', { state, summary, uncoveredCount: context.sentUncoveredCount??context.uncoveredCount, v: context.inheritedMessageCount?t(' · {inheritedMessageCount} inherited', { inheritedMessageCount: context.inheritedMessageCount }):'', v2: context.excerptCount?t(' ({excerptCount} excerpted, with a link to the full text)', { excerptCount: context.excerptCount }):'', v3: context.omittedCount?t(' · {omittedCount} more viewable by page', { omittedCount: context.omittedCount }):'', v4: context.partialThrough?t(' · long-message organizing incomplete'):'' });
 }
 

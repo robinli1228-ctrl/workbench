@@ -101,7 +101,9 @@ function withSteps() {
   return { ...e, index, history: new History(db, { index }) };
 }
 
-test('--steps finds what a role said and did during its turn: no tool output, no final answer, keys masked, hidden turns left out', () => {
+test('--steps finds what a role said and did during its turn: no tool output, no final answer, keys masked, hidden turns left out', t => {
+  // Store.event uses the local wall clock for run.updatedAt. Pin it for this fixed-date ordering fixture.
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-12-02T10:20:00Z') });
   const { history, index } = withSteps();
   assert.equal(index.stepsProgress(), 1);
   const stepsOf = result => result.items.filter(item => item.source === 'step');

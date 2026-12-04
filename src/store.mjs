@@ -39,6 +39,12 @@ const unresolvedRecovery = "COALESCE(json_extract(data,'$.state'),'')!='resolved
 const isolatedRun = "COALESCE(json_extract(data,'$.execution.isolated'),0) NOT IN (0,'')";
 const pendingCommand = "COALESCE(json_extract(data,'$.acked'),0) IN (0,'')";
 
+// Legacy messages with no conversation ID belong to the project's original chat.
+const roomProject = "json_extract(data,'$.projectId')";
+const roomConversation = `CASE WHEN COALESCE(json_extract(data,'$.conversationId'),0) IN (0,'') THEN ${roomProject} ELSE json_extract(data,'$.conversationId') END`;
+const organizerSource = "kind='roomMessages' AND COALESCE(json_extract(data,'$.kind'),'')!='summary'";
+const organizerRoom = `${organizerSource} AND ${roomProject}=? AND ${roomConversation}=?`;
+
 /** SQLite is the persistent record kept separately by Home and each Worker; files are not shared across machines. */
 export class Store {
   constructor(file) {
@@ -70,6 +76,8 @@ export class Store {
       CREATE TABLE IF NOT EXISTS room_message_receipts(seq INTEGER PRIMARY KEY AUTOINCREMENT,message_id TEXT NOT NULL UNIQUE,project_id TEXT NOT NULL,received_at TEXT NOT NULL);
       CREATE INDEX IF NOT EXISTS room_receipts_project ON room_message_receipts(project_id,seq);
       CREATE INDEX IF NOT EXISTS conversation_task_scope ON records(json_extract(data,'$.projectId'),json_extract(data,'$.conversationId'),json_extract(data,'$.status')) WHERE kind='conversationTasks';
+      CREATE INDEX IF NOT EXISTS records_organizer_room ON records(${roomProject},${roomConversation}) WHERE ${organizerSource};
+      CREATE INDEX IF NOT EXISTS records_summary_jobs ON records(json_extract(data,'$.status'),json_extract(data,'$.projectId'),json_extract(data,'$.conversationId')) WHERE kind='summaryJobs';
       CREATE INDEX IF NOT EXISTS records_kind_project ON records(kind,json_extract(data,'$.projectId'));
       CREATE INDEX IF NOT EXISTS records_source_command_batch ON records(json_extract(data,'$.projectId'),json_extract(data,'$.batchId')) WHERE kind='sourceSyncCommands';
       CREATE INDEX IF NOT EXISTS records_source_command_pending ON records(json_extract(data,'$.projectId'),json_extract(data,'$.nodeId')) WHERE kind='sourceSyncCommands' AND ${pendingSourceCommand};
@@ -197,7 +205,45 @@ export class Store {
    * platform-internal messages, finalReply keeps only a role turn's final reply (`result-<run>`).
    */
   latestConversationMessageId(projectId,conversationId,{visibleOnly=false,finalReply=false}={}) {
-    return this.db.prepare(`SELECT id FROM records WHERE kind='roomMessages' AND json_extract(data,'$.projectId')=? AND CASE WHEN COALESCE(json_extract(data,'$.conversationId'),0) IN (0,'') THEN json_extract(data,'$.projectId') ELSE json_extract(data,'$.conversationId') END=? AND COALESCE(json_extract(data,'$.kind'),'')!='summary'${visibleOnly?" AND COALESCE(json_extract(data,'$.visibility'),'')!='internal'":''}${finalReply?" AND id LIKE 'result-%' AND json_extract(data,'$.sender')='agent'":''} ORDER BY rowid DESC LIMIT 1`).get(projectId,conversationId)?.id||null;
+    return this.db.prepare(`SELECT id FROM records INDEXED BY records_organizer_room WHERE ${organizerRoom}${visibleOnly?" AND COALESCE(json_extract(data,'$.visibility'),'')!='internal'":''}${finalReply?" AND id LIKE 'result-%' AND json_extract(data,'$.sender')='agent'":''} ORDER BY rowid DESC LIMIT 1`).get(projectId,conversationId)?.id||null;
+  }
+  /** Compare message cursors in insertion order; reject IDs from another room and derived summaries. */
+  organizerMessagePosition(projectId,conversationId,id) {
+    return this.db.prepare(`SELECT rowid FROM records WHERE id=? AND ${organizerRoom}`).get(id,projectId,conversationId)?.rowid;
+  }
+  /** Each organizer batch has at most twenty sources. Read the next window directly from its room's index. */
+  *organizerMessages(projectId,conversationId,after,through,limit=20) {
+    const rows=this.db.prepare(`SELECT data FROM records INDEXED BY records_organizer_room WHERE ${organizerRoom} AND rowid>? AND rowid<=? ORDER BY rowid LIMIT ?`)
+      .iterate(projectId,conversationId,after,through,limit);
+    for(const row of rows)yield JSON.parse(row.data);
+  }
+  organizerRecent(projectId,conversationId,through) {
+    return this.db.prepare(`SELECT id,json_extract(data,'$.sender') AS sender FROM records INDEXED BY records_organizer_room WHERE ${organizerRoom} AND rowid<=? ORDER BY rowid DESC LIMIT 10`)
+      .all(projectId,conversationId,through).reverse().map(({id,sender})=>({id,text:'',sender:sender??undefined}));
+  }
+  /** Recovery reads running jobs only; per-room lookups also serve bounded legacy timeout recovery. */
+  runningSummaryJobs() {
+    return this.db.prepare("SELECT data FROM records INDEXED BY records_summary_jobs WHERE kind='summaryJobs' AND json_extract(data,'$.status')='running' ORDER BY rowid").all().map(row=>JSON.parse(row.data));
+  }
+  recentSummaryJobs(projectId,conversationId,status,limit) {
+    return this.db.prepare("SELECT data FROM records INDEXED BY records_summary_jobs WHERE kind='summaryJobs' AND json_extract(data,'$.status')=? AND json_extract(data,'$.projectId')=? AND json_extract(data,'$.conversationId')=? ORDER BY rowid DESC LIMIT ?")
+      .all(status,projectId,conversationId,limit).map(row=>JSON.parse(row.data));
+  }
+  /** Only upgrade recovery uses chronological attempts across all statuses, including success and preemption. */
+  lastSummaryAttempts(projectId,conversationId) {
+    return this.db.prepare("SELECT data FROM records INDEXED BY records_kind_project WHERE kind='summaryJobs' AND json_extract(data,'$.projectId')=? AND json_extract(data,'$.conversationId')=? ORDER BY rowid DESC LIMIT 3")
+      .all(projectId,conversationId).map(row=>JSON.parse(row.data));
+  }
+  /** A rewind reads compact gap evidence only, so old cutoffs and edited long messages never resend skipped text. */
+  organizerSkippedRanges(projectId,conversationId) {
+    const rows=this.db.prepare("SELECT json_extract(data,'$.skippedRanges') AS ranges FROM records INDEXED BY records_summary_jobs WHERE kind='summaryJobs' AND json_extract(data,'$.status')='skipped' AND json_extract(data,'$.projectId')=? AND json_extract(data,'$.conversationId')=? ORDER BY rowid")
+      .iterate(projectId,conversationId);
+    const messages=new Map();
+    for(const row of rows)for(const range of JSON.parse(row.ranges||'[]')) {
+      if(!messages.has(range.id))messages.set(range.id,[]);
+      messages.get(range.id).push(range);
+    }
+    return messages;
   }
   /** When a person last wrote in this chat (ISO time), or null; timer reminders are posted as the owner and do not count. */
   latestHumanMessageAt(projectId,conversationId=projectId) {
@@ -465,7 +511,7 @@ export class Store {
         if(run.reviewGuarded&&this.get('workers',nodeId)?.capabilities?.sessionQueue!==2)throw new Error(tr('store.reviewWorkerUpgradeRequired'));
         const context=view.get('conversationContexts',`${task.projectId}:${task.conversationId||task.projectId}`);
         const source=task.sourceMessageId?view.get('roomMessages',task.sourceMessageId):null;
-        const messages=view.list('roomMessages').filter(message=>message.projectId===task.projectId && (message.conversationId||message.projectId)===(task.conversationId||task.projectId) && message.kind!=='summary');
+        const messages=view.listProject('roomMessages',task.projectId).filter(message=>(message.conversationId||message.projectId)===(task.conversationId||task.projectId) && message.kind!=='summary');
         const quote=task.quoteMessageId?view.get('roomMessages',task.quoteMessageId):null;
         const request=task.requestId?this.get('coordinationRequests',task.requestId):null;
         // Results that reached this role since its last accepted turn travel with this input, never as a separate task.

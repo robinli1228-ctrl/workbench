@@ -1,3 +1,4 @@
+import {parseQuotaResetDate} from './quota-state.js';
 // First: a share link points the saved selection at the shared chat or session before anything below reads it.
 import './share-mode.js';
 import {rememberPlace} from './last-place.js';
@@ -130,6 +131,7 @@ app.settingsTab = 'general';
 const groupListNote=create('p','workspace-note');groupListNote.id='group-list-note';groupListNote.hidden=true;dom.projectList.before(groupListNote);
 bindDescriptionNotes(document.querySelector('#inspector-title'),[document.querySelector('#role-refresh-feedback'),document.querySelector('#role-sidebar-note')],{key:'roles',visible:()=>document.body.dataset.navigationMode==='groups',watch:[document.body,document.querySelector('#inspector-roles')]});
 const projectOrder=createListOrder({container:dom.projectList,scope:'projects',onEnd:()=>renderProjects(),onError:message=>{groupListNote.textContent=message;groupListNote.hidden=false;setError(message);}});
+let nextRoleClockChange=Infinity;
 const roleOrder=createListOrder({container:dom.roleList,scope:()=>`roles:${app.selectedProjectId||''}`,onEnd:()=>renderRoles(),onError:setError});
 
 const statusLabels = {
@@ -581,7 +583,7 @@ async function readState(path) {
 }
 
 /** Refresh authoritative state while keeping the user's current selection and unsubmitted forms. */
-async function refreshState({ quiet = false } = {}) {
+async function refreshState({ quiet = false, background = false } = {}) {
   if (app.loadingState) {
     app.pendingStateRefresh = true;
     return new Promise(resolve => app.refreshWaiters.push(resolve));
@@ -600,13 +602,15 @@ async function refreshState({ quiet = false } = {}) {
     if(app.stateCache?.projectId===requestedProject&&app.stateCache?.conversationId===requestedConversation)params.set('cursor',app.stateCache.cursor);
     let update=await read(`/api/state?${params}`);
     if(generation!==app.stateGeneration||requestedProject!==app.selectedProjectId||requestedConversation!==app.selectedConversationId){app.pendingStateRefresh=true;return;}
+    const previousCache=app.stateCache;
     try {app.stateCache=update.schema===1?applyStateUpdate(app.stateCache,update):{projectId:requestedProject||update.projects?.[0]?.id||null,cursor:null,state:update};}
     catch {
       params.delete('cursor');update=await read(`/api/state?${params}`);
       if(generation!==app.stateGeneration||requestedProject!==app.selectedProjectId||requestedConversation!==app.selectedConversationId){app.pendingStateRefresh=true;return;}
       app.stateCache=applyStateUpdate(null,update);
     }
-    adoptState();
+    if(background && previousCache===app.stateCache && app.view==='workspace' && !document.querySelector('dialog[open]'))refreshUnchangedWorkspace();
+    else adoptState();
     void desktopAttention.refresh();
     setError('');
     void conversationTaskUI.refresh();
@@ -687,6 +691,15 @@ const saveStateLater = savedLater(() => {
   if (!app.stateCache?.state || !app.lastStateAt || app.stateCache.cursor === savedStateCursor) return;
   savedStateCursor = app.stateCache.cursor; void bootWrite('state', app.stateCache);
 });
+
+/** Polls with an identical Home cursor still retry live reads and update open independent views. */
+function refreshUnchangedWorkspace() {
+  renderSyncDot();
+  if(Date.now()>=nextRoleClockChange)renderRoles();
+  inspector.render();
+  if(!nativeSessionUI.active())void room.refresh(app.data,app.selectedProjectId,app.selectedConversationId,true).then(reportChatRead);
+  nativeSessionUI.sync();
+}
 
 function render() {
   renderSyncDot();
@@ -898,6 +911,11 @@ function renderRoles() {
   if (!dom.roleList) return;
   if(roleOrder.active())return;
   roleRefresh.update();
+  const now=Date.now();
+  nextRoleClockChange=Infinity;
+  function clockBoundary(timestamp) {
+    if(timestamp>now)nextRoleClockChange=Math.min(nextRoleClockChange,timestamp);
+  }
   dom.roleList.replaceChildren();
   const project = getCurrentProject();
   const supervisor = project && app.data.supervisorRoles?.find(r => r.id === project.supervisorRoleId && r.projectId === project.id);
@@ -925,6 +943,16 @@ function renderRoles() {
   for (const role of roles) {
     const worker = app.data.workers.find(w => w.id === role.nodeId);
     const runtime = worker?.runtimes?.find(r => r.type === role.runtime);
+    // Stale probes, expiring warm slots and quota resets can change the card without a new Home cursor.
+    const checked=Date.parse(roleRefresh.getCheck(role)?.report?.checkedAt);
+    for(const stamp of [checked,Date.parse(runtime?.checkedAt)]){
+      clockBoundary(stamp+600001);clockBoundary(stamp-60000);
+    }
+    for(const slot of worker?.warmSessions||[])if(slot.roleId===role.id)clockBoundary(Date.parse(slot.idleUntil));
+    const roleQuota=quotaForRole(runtime,worker,role.model);
+    for(const window of [runtime?.quota?.fiveHour,runtime?.quota?.weekly,roleQuota?.fiveHour,roleQuota?.weekly])clockBoundary(Date.parse(window?.resetsAt));
+    const weeklyReset=parseQuotaResetDate(roleQuota?.weekly?.resetsAt,now)?.getTime();
+    clockBoundary(weeklyReset-86400000);clockBoundary(weeklyReset+3600001);
     // A warm process belongs to one role session (one chat); another chat's idle process does not let this chat continue warm.
     const warm=worker?.online && worker.warmSessions?.some(s=>s.roleId===role.id && (app.data.roleSessions||[]).some(session=>session.id===s.id) && Date.parse(s.idleUntil)>Date.now());
     const activity = roleActivity(role, app.data.tasks || [], app.data.runs || [],{requests:app.data.requests||[],warm,worker:worker||null,check:roleRefresh.getCheck(role)});
@@ -986,7 +1014,7 @@ function renderRoles() {
     const takeover=(app.data.terminalSessions||[]).find(s=>s.projectId===role.projectId&&s.nodeId===role.nodeId);
     if(takeover)activityRow.firstChild.textContent=takeover.processState==='unknown'?'Terminal takeover · process state unverified':takeover.processState==='active'?'Terminal CLI running · return after stopping':'Terminal takeover · refresh to check the process';
     if (configured) {
-      const quota = roleNameQuota(quotaForRole(runtime, worker, role.model), { stale: Boolean(runtime?.quotaStale || runtime?.quotaStatus !== 'ok') });
+      const quota = roleNameQuota(roleQuota, { stale: Boolean(runtime?.quotaStale || runtime?.quotaStatus !== 'ok') });
       if (quota.childElementCount) activityRow.append(quota);
     }
     card.append(agentWatermarkEl(role.runtime), head, ids, activityRow);
@@ -1714,6 +1742,10 @@ const RUN_INPUT_METHOD={claude:'Claude system prompt (--append-system-prompt)',c
 function renderRunInput(task, snapshot,run) {
   const section = create('section', 'run-log-content');
   const input = displayRunInput(task, snapshot);
+  const skipped=run?.contextPacket?.context?.organizer?.skippedBatches;
+  if(skipped && (input.groups || run?.minimalInstructions===1)) {
+    section.append(create('p','run-log-note',t('Conversation summary skipped {count} batches after three timeouts; the original messages remain in history.',{count:skipped})));
+  }
   if(input.groups)return renderGroupedRunInput(section,input);
   // Minimal turns do not send the conversation context, so the dispatch-time context line would describe input that was never sent.
   const contextNote=run?.minimalInstructions===1?'':contextUsageLabel(run?.contextPacket?.context);
@@ -2146,7 +2178,7 @@ function disconnectUpdates() {
 
 function startPolling() {
   if (app.pollTimer) return;
-  app.pollTimer = setInterval(() => refreshState({ quiet: true }), POLL_INTERVAL);
+  app.pollTimer = setInterval(() => refreshState({ quiet: true, background: true }), POLL_INTERVAL);
 }
 
 /** A resumed PWA must verify its data immediately; this does not reload the page or discard drafts. */
@@ -2165,7 +2197,7 @@ function startSse() {
     app.pollTimer = null;
     void refreshState();
   });
-  source.addEventListener('change', () => refreshState({ quiet: true }));
+  source.addEventListener('change', () => refreshState({ quiet: true, background: true }));
   source.onerror = () => {
     source.close();
     if (app.eventSource === source) app.eventSource = null;

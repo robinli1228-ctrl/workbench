@@ -1272,6 +1272,7 @@ Attachments: {p1} (the body does not include the attachments' full text)`,
   'runContext.openItems': 'open items',
   'runContext.groupChatBackgroundUpdateHas': 'Group-chat background update: the {label} has been cleared, replacing the old background for that item; this does not change this turn\'s instruction or execution permissions.',
   'runContext.unknown2': 'unknown',
+  'runContext.skippedOrganizerBatches': '{count} source batches were skipped after three organizer timeouts. Their contents are absent from the summary and can be read in chat history.',
   'runContext.groupChatBackgroundSummaryCovering': `Group-chat background summary ({status}, covering up to {p2}; background only):
 {recentSummary}`,
   'runContext.goalFromGroupChatBackground': 'Goal from the group-chat background (not this turn\'s instruction; the original requirement of this turn at the top governs): {text}',

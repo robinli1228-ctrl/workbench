@@ -25,7 +25,7 @@ import {createMentionInput} from './mention-input.js';
 import { elapsedEl, formatElapsed } from './elapsed.js';
 import {createLocalBrowser} from './local-browser.js';
 import {classifyStep,toolFilePaths} from './native-transcript.js';
-import { SEND_LABELS, uncertainSend, sendStateOf, sendLocked, lookupFailureState, sameSend } from './send-state.js';
+import { SEND_LABELS, uncertainSend, sendStateOf, sendLocked, lookupFailureState, sameSend, createSendRecovery } from './send-state.js';
 import { pastesAsFile, pastedTextName } from './pasted-text.js';
 import {answerContent,answerPlainText,questionsContent,questionsPlainText} from './question-answer.js';
 
@@ -104,18 +104,63 @@ export function createRoleRefresh({api,refreshState,getData,getProject,button,fe
   return {refresh,refreshTerminals,update,getCheck:role=>{const check=checks.get(role.id);return check?.binding===binding(role)?check:null;}};
 }
 
-/** Keep the full streamed body; the CLI completion snapshot replaces the current segment to avoid duplicating delta and snapshot. */
+// Keep committed paragraphs separate from the incomplete segment: a CLI snapshot can replace either.
+function streamBuffer() { return { committed:'', lastParagraph:'', pending:'', tool:'' }; }
+function appendEvent(buffer,event) {
+  const p=event.payload||{}, text=p.text||p.message||'';
+  if(event.type==='text')buffer.pending+=text;
+  else if(event.type==='message'&&text){
+    if(p.phase==='final_answer'){buffer.committed='';buffer.lastParagraph='';buffer.pending=text;}
+    else {
+      if(buffer.lastParagraph!==text){
+        buffer.committed+=(buffer.committed?'\n\n':'')+text;
+        buffer.lastParagraph=text;
+      }
+      buffer.pending='';
+    }
+  }else if(event.type==='tool')buffer.tool=p.text||p.name||'Working';
+}
+function streamBody(buffer){
+  return (buffer.committed+(buffer.committed&&buffer.pending?'\n\n':'')+buffer.pending).trim() || (buffer.tool?t('{tool}…',{tool:buffer.tool}):'');
+}
+
+/** Reconstruct text for a saved event window or a newly selected post-answer segment. */
 export function extractLiveText(events) {
-  const paragraphs=[]; let pending='', tool='';
-  for(const event of events || []) {
-    const p=event.payload || {}, text=p.text || p.message || '';
-    if(event.type==='text')pending+=text;
-    else if(event.type==='message' && text) {
-      if(p.phase==='final_answer') { paragraphs.length=0; pending=text; }
-      else { if(paragraphs.at(-1)!==text)paragraphs.push(text); pending=''; }
-    } else if(event.type==='tool')tool=p.text || p.name || 'Working';
+  const buffer=streamBuffer();
+  for(const event of events||[])appendEvent(buffer,event);
+  return streamBody(buffer);
+}
+
+/** Ordered deltas append in place. An overlap or out-of-order receipt rebuilds the canonical sequence once. */
+export function mergeLiveEvents(previous,incoming){
+  if(previous&&!incoming.length)return previous;
+  let live=previous, last=previous?.seq??-Infinity;
+  for(const event of incoming){
+    if(event.seq<=last){
+      incoming=[...new Map([...(previous?.events||[]),...incoming].map(e=>[e.seq,e])).values()].sort((a,b)=>a.seq-b.seq);
+      live=null;break;
+    }
+    last=event.seq;
   }
-  return [...paragraphs,pending].filter(Boolean).join('\n\n').trim() || (tool?t('{tool}…', { tool }):'');
+  live??={events:[],buffer:streamBuffer(),segment:null,seq:0,text:'',paths:null};
+  for(const event of incoming){
+    live.events.push(event);live.seq=event.seq;appendEvent(live.buffer,event);
+    if(live.segment&&event.seq>live.segment.after)appendEvent(live.segment.buffer,event);
+    if(event.type==='tool')live.paths=null;
+  }
+  live.text=streamBody(live.buffer);
+  return live;
+}
+
+/** Only the crossing of an answered question changes the start of the visible stream. */
+export function liveTextAfter(live,after){
+  if(!live||!after)return live?.text||'';
+  if(live.segment?.after!==after){
+    const buffer=streamBuffer();
+    for(const event of live.events)if(event.seq>after)appendEvent(buffer,event);
+    live.segment={after,buffer};
+  }
+  return streamBody(live.segment.buffer);
 }
 
 /** A chat notice for a failed final state must not overwrite the streamed body already received. */
@@ -461,7 +506,7 @@ export function createRoomUI({ api, documentPreview, refreshState, openTask, sto
     if (!removable && !preview) card.append(iconAction('transfer', 'Send to device', () => openAttachmentTransfer(item)));
     if (removable) card.append(closeIcon(button('', () => {
       const d = drafts[ownerId]; if (d?.pending || sendingProject === ownerId) return;
-      d.attachments = (d.attachments || []).filter(a=>a.id!==item.id); saveDrafts(); composer();
+      d.attachments = (d.attachments || []).filter(a=>a.id!==item.id); composer();
     },'attachment-remove'), t('Remove attachment')));
     return card;
   }
@@ -521,12 +566,12 @@ export function createRoomUI({ api, documentPreview, refreshState, openTask, sto
     for (const file of incoming) {
       try {
         const item = await api(`/api/projects/${encodeURIComponent(targetProjectId)}/attachments`, {method:'POST',body:file,headers:{'Content-Type':'application/octet-stream','X-File-Name':encodeURIComponent(file.name || 'pasted-image.png')}});
-        (d.attachments ||= []).push(item); saveDrafts();
+        (d.attachments ||= []).push(item);
       } catch(e) { setError(e.message); }
       finally { uploadCounts.set(id,Math.max(0,(uploadCounts.get(id)||0)-1)); if (id===scopeId) composer(); }
     }
   }
-  /** Save a recoverable text draft first, then upload; on failure the card keeps the original text and sending without the attachment is blocked. */
+  /** Keep the original text in the draft before uploading, so an upload failure can be retried from the card. */
   function uploadTextFile(entry, ownerId) {
     if (textUploads.has(entry.id)) return textUploads.get(entry.id);
     const d = drafts[ownerId];
@@ -538,7 +583,7 @@ export function createRoomUI({ api, documentPreview, refreshState, openTask, sto
         (d.attachments ||= []).push({ ...item, pastedText: true });
         d.textFiles = d.textFiles.filter(value => value.id !== entry.id);
       } catch (error) { entry.error = error.message; }
-      finally { textUploads.delete(entry.id); saveDrafts(); if (ownerId === scopeId) composer(); }
+      finally { textUploads.delete(entry.id); if (ownerId === scopeId) composer(); }
     });
     textUploads.set(entry.id, job); return job;
   }
@@ -552,7 +597,7 @@ export function createRoomUI({ api, documentPreview, refreshState, openTask, sto
     if (!busy) {
       card.append(iconAction('refresh',entry.error ? 'Retry upload' : 'Upload', () => { void uploadTextFile(entry, ownerId); }));
       card.append(closeIcon(button('', () => {
-        drafts[ownerId].textFiles = drafts[ownerId].textFiles.filter(value => value.id !== entry.id); saveDrafts(); composer();
+        drafts[ownerId].textFiles = drafts[ownerId].textFiles.filter(value => value.id !== entry.id); composer();
       }, 'attachment-remove'), t('Remove attachment')));
     }
     if (entry.error) card.title = entry.error;
@@ -564,9 +609,7 @@ export function createRoomUI({ api, documentPreview, refreshState, openTask, sto
     if ((d.attachments?.length || 0) + (d.textFiles?.length || 0) + (uploadCounts.get(ownerId) || 0) >= 6) { setError('Attachments are full; the long text stays in the input box. Remove an attachment first'); return null; }
     if (new Blob([text]).size > 20 * 1024 * 1024) { setError('Text exceeds the 20 MB per-attachment limit; the original is kept, please split it before sending'); return null; }
     const entry = { id: crypto.randomUUID(), name: pastedTextName(text), text };
-    const previous = d.text;
     (d.textFiles ||= []).push(entry); d.text = remaining;
-    if (!saveDrafts()) { d.textFiles.pop(); d.text = previous; return null; }
     d.inlineLongText = false;
     input.value = remaining; hideMentionMenu();
     void uploadTextFile(entry, ownerId); composer(); return entry;
@@ -596,8 +639,14 @@ export function createRoomUI({ api, documentPreview, refreshState, openTask, sto
   inputField.addEventListener('drop',e=>{inputField.classList.remove('is-dragging');if(e.dataTransfer?.files.length){e.preventDefault();void uploadFiles(e.dataTransfer.files);}});
   // Respect the compact CSS baseline while retaining automatic growth for actual text.
   // Measuring the box forces a layout of the whole page; it is measured again only when its text changed (or the window did).
-  let sizedFor=null;
-  function resizeInput() { sizedFor=input.value; input.style.height='auto'; input.style.height=`${Math.min(120,Math.max(parseFloat(getComputedStyle(input).minHeight),input.scrollHeight))}px`;mentionInput.refresh(); }
+  const manualInputSizing = !CSS.supports('field-sizing', 'content');
+  let sizedFor = null;
+  function resizeInput() {
+    if (!manualInputSizing || input.value === sizedFor) return;
+    sizedFor = input.value;
+    input.style.height = 'auto';
+    input.style.height = `${input.scrollHeight}px`;
+  }
   let mentionChoices = [];
   let mentionIndex = 0;
   let mentionRange = null;
@@ -608,12 +657,7 @@ export function createRoomUI({ api, documentPreview, refreshState, openTask, sto
   let data = {}, projectId = null, conversationId = null, scopeId = null, editingProjectId = null, editingRoleId = null;
   let sendingProject = null, savingRole = false;
   let preferredModel = '', preferredRuntime = 'codex', preferredEffort = '', checkingRuntime = false;
-  let drafts;
-  try { drafts = JSON.parse(sessionStorage.getItem('agent-workbench.chat-drafts')) || {}; } catch { drafts = {}; }
-  const saveDrafts = () => {
-    try { sessionStorage.setItem('agent-workbench.chat-drafts', JSON.stringify(drafts)); return true; }
-    catch { setError('Not enough browser draft storage; the original text is still on this page. Copy a backup first and do not close the page'); return false; }
-  };
+  const recovery = createSendRecovery('agent-workbench.chat-drafts'), { drafts } = recovery;
   const draft = () => drafts[scopeId] ||= { projectId, text: '', replyToId: null, replyLabel: '' };
   const queueEditing=new Set();
   /** Save the recall identity first so a lost response can be retried without dispatching or losing the original. */
@@ -621,7 +665,7 @@ export function createRoomUI({ api, documentPreview, refreshState, openTask, sto
     const ownerId=scopeId,d=draft();
     if(d.queueEdit||d.pending||sendingProject||uploadCounts.get(ownerId)||d.text?.trim()||d.attachments?.length||d.textFiles?.length||d.replyToId){setError('Keep or send the current draft before editing a queued message');return;}
     d.queueEdit={projectId,conversationId,taskId:task.id,commandId:crypto.randomUUID()};
-    if(!saveDrafts()){delete d.queueEdit;return;}
+    if(!recovery.save(ownerId)){delete d.queueEdit;setError('Browser storage is unavailable. The queued message was not recalled');return;}
     await finishQueueEdit(ownerId);
   }
   async function finishQueueEdit(ownerId) {
@@ -631,9 +675,9 @@ export function createRoomUI({ api, documentPreview, refreshState, openTask, sto
       const result=await api(`/api/projects/${encodeURIComponent(pending.projectId)}/tasks/${encodeURIComponent(pending.taskId)}/edit-queued`,{method:'POST',json:{commandId:pending.commandId,conversationId:pending.conversationId}});
       const message=result.message,quote=result.replySource;
       drafts[ownerId]={projectId:pending.projectId,text:message.text||'',attachments:message.attachments||[],replyToId:message.replyToId||null,replyLabel:quote?`${quote.senderName}: ${quote.text}`:'Quoting an earlier message',inlineLongText:true};
-      saveDrafts();if(ownerId===scopeId){input.value=drafts[ownerId].text;setError('');composer();input.focus();}
+      recovery.save(ownerId);if(ownerId===scopeId){input.value=drafts[ownerId].text;setError('');composer();input.focus();}
       await refreshState({quiet:true});
-    }catch(error){if(error.status>=400&&error.status<500){delete d.queueEdit;saveDrafts();}setError(error.message);}
+    }catch(error){if(error.status>=400&&error.status<500){delete d.queueEdit;recovery.save(ownerId);}setError(error.message);}
     finally{queueEditing.delete(ownerId);if(ownerId===scopeId)composer();}
   }
   // Send lifecycle per draft scope (see send-state.js). Home already treats a repeated clientMessageId idempotently.
@@ -771,13 +815,15 @@ export function createRoomUI({ api, documentPreview, refreshState, openTask, sto
     } catch (error) {
       // 401/403/429 or an unreachable Home say nothing about the original POST: stay unknown and look again later.
       if (drafts[ownerId]?.pending?.clientMessageId === sent.clientMessageId) drafts[ownerId].sendState = lookupFailureState(error);
-    } finally { verifying.delete(ownerId); saveDrafts(); if (ownerId === scopeId) composer(); drawSend(ownerId); }
+    } finally { verifying.delete(ownerId); recovery.save(ownerId); if (ownerId === scopeId) composer(); drawSend(ownerId); }
   }
-  const mentionInput=createMentionInput(input,()=>{
-    const names=[...(data.roles||[]),...(data.supervisorRoles||[])].filter(r=>r.projectId===projectId&&!r.archivedAt).map(r=>r.name);
-    if(data.projects?.find(p=>p.id===projectId)?.supervisorRoleId)names.push('Manager','manager','\u4e3b\u7ba1','Supervisor','supervisor','\u603b\u7ba1');
-    return names;
-  });
+  let mentionNames = [];
+  const mentionInput = createMentionInput(input, () => mentionNames);
+  function refreshMentionNames(id) {
+    const names=[...(data.roles||[]),...(data.supervisorRoles||[])].filter(r=>r.projectId===id&&!r.archivedAt).map(r=>r.name);
+    if(data.projects?.find(p=>p.id===id)?.supervisorRoleId)names.push('Manager','manager','\u4e3b\u7ba1','Supervisor','supervisor','\u603b\u7ba1');
+    mentionNames = names;
+  }
   const hasMention=text=>/(?:^|[\s,.!?;:(\uff0c\u3002\uff01\uff1f\u3001\uff1b\uff1a\uff08])@([\p{L}\p{N}_-]+)/u.test(text);
   const taskProgress=(task,run)=>{
     const request=run?.discussionDeliveryId?null:data.requests?.find(r=>r.id===(run?.requestId||task?.requestId));
@@ -814,20 +860,20 @@ export function createRoomUI({ api, documentPreview, refreshState, openTask, sto
     for (const entry of d.textFiles || []) attachTray.append(textDraftCard(entry, scopeId));
     if (uploadCounts.get(scopeId)) attachTray.append(create('span','attachment-uploading','Uploading attachments…'));
     attachTray.hidden = !attachTray.childElementCount;
-    if (input.value !== sizedFor) resizeInput();
+    resizeInput();
     quoteBar.replaceChildren(); quoteBar.hidden = !d.replyToId;
     if (d.replyToId && !echoed) quoteBar.append(create('span', '', t('Quoting {replyLabel}', { replyLabel: d.replyLabel })), iconAction('close', 'Cancel quote', () => {
       if (d.pending || busy) return;
       if(d.replyMention&&input.value.startsWith(d.replyMention)){input.value=input.value.slice(d.replyMention.length);d.text=input.value;}
       delete d.replyMention;
-      d.replyToId = null; d.replyLabel = ''; delete d.discussion;saveDrafts(); composer();
+      d.replyToId = null; d.replyLabel = ''; delete d.discussion;composer();
     }));
   }
 
   function liveText(runId) {
     const live=liveByRun.get(runId),after=partSeq(runId);
     // After an answer the live card shows only what the role says from then on; the earlier part is its own card.
-    return after&&live?extractLiveText(live.events.filter(e=>e.seq>after)):live?.text || '';
+    return liveTextAfter(live,after);
   }
   async function pullLive(runId) {
     if (!runId || liveFetching.has(runId)) return;
@@ -835,12 +881,12 @@ export function createRoomUI({ api, documentPreview, refreshState, openTask, sto
     try {
       const prior=liveByRun.get(runId);
       const result = await api(`/api/runs/${encodeURIComponent(runId)}/events?after=${prior?.seq || 0}`);
-      const events = [...new Map([...(prior?.events || []),...(Array.isArray(result?.events)?result.events:[])].map(e=>[e.seq,e])).values()].sort((a,b)=>a.seq-b.seq);
-      const text = extractLiveText(events);
-      const prev = liveByRun.get(runId);
-      liveByRun.set(runId, { text, events, seq:events.at(-1)?.seq || 0, at: Date.now() });
+      const incoming=Array.isArray(result?.events)?result.events:[];
+      if(!incoming.length)return;
+      const after=partSeq(runId), previousText=liveTextAfter(prior,after), live=mergeLiveEvents(prior,incoming);
+      liveByRun.set(runId,live);
       updateLiveFullscreen();
-      if (text !== (prev?.text || '') && projectId) renderMessages();
+      if(projectId && (liveTextAfter(live,after)!==previousText || incoming.some(event=>event.type==='tool')))renderMessages();
     } catch {
       if(fullscreenView?.runId===runId)fullscreenView.heading.textContent='Live reply · connection unavailable; content already received is kept';
     } finally { liveFetching.delete(runId); }
@@ -859,7 +905,7 @@ export function createRoomUI({ api, documentPreview, refreshState, openTask, sto
     }
     Object.assign(d, { text:input.value,replyToId: m.id, replyLabel: t('{senderName}: {v}', { senderName: m.senderName, v: m.text.slice(0, 100) }) });
     delete d.discussion;
-    saveDrafts(); composer(); input.focus();
+    composer(); input.focus();
   }
 
   /** Fills the composer with "@role … continue" (the user still sends it); an unsent draft is kept after it. */
@@ -867,7 +913,7 @@ export function createRoomUI({ api, documentPreview, refreshState, openTask, sto
     if(draft().pending||draft().queueEdit||sendingProject===scopeId)return;
     const roles=names.filter(name=>(data.roles||[]).some(r=>r.projectId===projectId&&r.name===name));if(!roles.length)return;
     const lead=`${roles.map(name=>`@${name}`).join(' ')} ${t('Continue')}`,rest=input.value.trim();if(rest.startsWith(lead)){input.focus();return;}
-    input.value=rest?`${lead}\n${rest}`:lead;draft().text=input.value;saveDrafts();composer();resizeInput();input.focus();
+    input.value=rest?`${lead}\n${rest}`:lead;draft().text=input.value;composer();input.focus();
   }
 
   function avatarFor(roleOrRuntime, name) {
@@ -997,7 +1043,11 @@ export function createRoomUI({ api, documentPreview, refreshState, openTask, sto
   const filePathsByRun=new Map(),filePathsLoading=new Map();
   const eventPaths=events=>{const tools=new Map();for(const event of events||[]){const item=event.type==='tool'&&event.payload?.item,id=item&&(item.id||item.tool_use_id);if(id)tools.set(id,{...tools.get(id),...item});}
     return toolFilePaths([...tools.values()].map(item=>classifyStep(item,'succeeded')));};
-  const filePathsFor=runId=>[...new Set([...(filePathsByRun.get(runId)?.paths||[]),...eventPaths(liveByRun.get(runId)?.events)])];
+  const filePathsFor=runId=>{
+    const live=liveByRun.get(runId);
+    if(live && live.paths===null)live.paths=eventPaths(live.events);
+    return [...new Set([...(filePathsByRun.get(runId)?.paths||[]),...(live?.paths||[])])];
+  };
   /** Old group cards load only their own Run on an explicit file click; retain paths, not full tool outputs. */
   async function loadFilePaths(runId){
     if(!runId)return;const saved=filePathsByRun.get(runId),lastSeq=liveByRun.get(runId)?.seq||0;
@@ -1304,7 +1354,7 @@ export function createRoomUI({ api, documentPreview, refreshState, openTask, sto
     }
     const actions = [],discussionActions=[];
     if(discussion?.canReply) {
-      actions.push(iconAction('quote','Reply to this question',()=>{quoteReply(m,{mentionSender:false});draft().discussion={threadId:discussion.thread.id,expectedQuestionId:discussion.questionId,revision:discussion.thread.revision,directionRevision:discussion.thread.directionRevision};saveDrafts();}));
+      actions.push(iconAction('quote','Reply to this question',()=>{quoteReply(m,{mentionSender:false});draft().discussion={threadId:discussion.thread.id,expectedQuestionId:discussion.questionId,revision:discussion.thread.revision,directionRevision:discussion.thread.directionRevision};}));
     } else actions.push(iconAction('quote', 'Reply', () => quoteReply(m)));
     if(discussion?.canReply||discussion?.canResume) {
       discussionActions.push(iconAction('check',discussion.canResume?'Changes verified; continue the original task':'Mark question as handled',async b=>{
@@ -1533,18 +1583,24 @@ export function createRoomUI({ api, documentPreview, refreshState, openTask, sto
     }
     unsavedCopies.clear();
   }, 8000);
-  async function refresh(nextData, nextProjectId, nextConversationId=nextProjectId) {
+  async function refresh(nextData, nextProjectId, nextConversationId=nextProjectId, unchanged=false) {
     data = nextData;
+    refreshMentionNames(nextProjectId);
     roleHistory.refresh();
     if (roleDialog.open && !savingRole && !checkingRuntime) renderDeviceOptions(roleForm.elements.nodeId.value);
     if (projectId !== nextProjectId || conversationId!==nextConversationId) {
       if(messageFullscreen?.open)messageFullscreen.close();
+      hideMentionMenu();
       projectId = nextProjectId;
       conversationId=nextConversationId;scopeId=conversationId===projectId?projectId:JSON.stringify([projectId,conversationId]);
       if (projectId) input.value = draft().pending && !draft().pending.discussion ? '' : draft().text || '';
     }
     if (!projectId) return;
-    messageQueue.update(data,projectId);composer(); renderMessages(); renderQuestions();
+    mentionInput.refresh();
+    // A newly queued send may cross its 30s display boundary while the server state is unchanged.
+    if(!unchanged || draft().pending || waitingSends.size || (data.tasks||[]).some(t=>t.projectId===projectId && t.status==='ready')){
+      messageQueue.update(data,projectId);composer();renderMessages();renderQuestions();
+    }
     if (draft().pending && sendState(draft()) !== 'failed') void verifyPending(scopeId);
     for (const run of (data.runs || []).filter(r => r.projectId === projectId && ['starting', 'running', 'waiting_user', 'stopping'].includes(r.status))) {
       void pullLive(run.id);
@@ -1614,8 +1670,10 @@ export function createRoomUI({ api, documentPreview, refreshState, openTask, sto
   }
 
   function mentionQuery() {
-    const caret = input.selectionStart ?? input.value.length;
-    const before = input.value.slice(0, caret);
+    const text = input.value;
+    if (!text.includes('@')) return null;
+    const caret = input.selectionStart ?? text.length;
+    const before = text.slice(0, caret);
     const match = before.match(/(^|[\s,.!?;:(\u3001\uFF0C\u3002\uFF01\uFF1F\uFF1B\uFF1A\uFF08])@([\p{L}\p{N}_-]*)$/u);
     if (!match) return null;
     return { start: match.index + match[1].length, end: caret, query: match[2] };
@@ -1623,8 +1681,8 @@ export function createRoomUI({ api, documentPreview, refreshState, openTask, sto
 
   function hideMentionMenu() {
     if (!mentionMenu) return;
-    mentionMenu.hidden = true;
-    mentionMenu.replaceChildren();
+    if (!mentionMenu.hidden) mentionMenu.hidden = true;
+    if (mentionMenu.hasChildNodes()) mentionMenu.replaceChildren();
     mentionChoices = [];
     mentionRange = null;
   }
@@ -1637,7 +1695,7 @@ export function createRoomUI({ api, documentPreview, refreshState, openTask, sto
     resizeInput();
     const pos = start + name.length + 2;
     input.setSelectionRange(pos, pos);
-    if (projectId) { draft().text = next; saveDrafts(); }
+    if (projectId) draft().text = next;
     hideMentionMenu();
     input.focus();
   }
@@ -1679,20 +1737,44 @@ export function createRoomUI({ api, documentPreview, refreshState, openTask, sto
     // Editing the automatic prefix makes it user-owned, even if the same mention is later retyped.
     if(d?.replyMention&&(start<d.replyMention.length||start===end&&start===d.replyMention.length&&e.inputType==='deleteContentBackward'))delete d.replyMention;
   });
-  input.addEventListener('input', e => {
-    resizeInput();
-    if (projectId) { if(draft().replyMention&&!input.value.startsWith(draft().replyMention))delete draft().replyMention;draft().text = input.value; saveDrafts(); }
-    if (projectId && !e.isComposing && !draft().inlineLongText && longTextFileName(input.value) && attachComposerText()) return;
+  let composingMessage = false, compositionCommit = 0;
+  function captureDraftText() {
+    if (!projectId) return;
+    const d = draft();
+    if (d.replyMention && !input.value.startsWith(d.replyMention)) delete d.replyMention;
+    d.text = input.value;
+  }
+  function commitInput() {
+    if (projectId && !draft().inlineLongText && longTextFileName(input.value) && attachComposerText()) return;
     mentionIndex = 0;
     renderMentionMenu();
+  }
+  input.addEventListener('compositionstart', () => {
+    composingMessage = true;
+    cancelAnimationFrame(compositionCommit);
+    hideMentionMenu();
+  });
+  input.addEventListener('input', e => {
+    resizeInput();
+    captureDraftText();
+    if (composingMessage || e.isComposing) return;
+    cancelAnimationFrame(compositionCommit);
+    commitInput();
   });
   input.addEventListener('compositionend', () => {
-    if (projectId && !draft().inlineLongText && longTextFileName(input.value)) attachComposerText();
+    composingMessage = false;
+    const ownerId = scopeId;
+    // Some engines deliver the final input after compositionend.
+    compositionCommit = requestAnimationFrame(() => {
+      if (ownerId !== scopeId) return;
+      captureDraftText();
+      commitInput();
+    });
   });
   input.addEventListener('click', () => renderMentionMenu());
   input.addEventListener('blur', () => setTimeout(hideMentionMenu, 120));
   input.addEventListener('keydown', e => {
-    if(e.isComposing||e.keyCode===229)return;
+    if(composingMessage||e.isComposing||e.keyCode===229)return;
     if (!mentionMenu?.hidden && mentionChoices.length) {
       if (e.key === 'ArrowDown') { e.preventDefault(); mentionIndex = (mentionIndex + 1) % mentionChoices.length; renderMentionMenu(); return; }
       if (e.key === 'ArrowUp') { e.preventDefault(); mentionIndex = (mentionIndex - 1 + mentionChoices.length) % mentionChoices.length; renderMentionMenu(); return; }
@@ -1702,7 +1784,7 @@ export function createRoomUI({ api, documentPreview, refreshState, openTask, sto
     if (window.matchMedia('(max-width: 1000px)').matches) return;
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && !send.disabled) { e.preventDefault(); form.requestSubmit(); }
   });
-  window.addEventListener('resize', () => { sizedFor = null; composer(); });
+  if (manualInputSizing) window.addEventListener('resize', () => { sizedFor = null; resizeInput(); });
   form.addEventListener('submit', async e => {
     e.preventDefault();
     hideMentionMenu();
@@ -1733,11 +1815,12 @@ export function createRoomUI({ api, documentPreview, refreshState, openTask, sto
     // Judged afresh on every attempt, a retry included; the draft keeps the names in case the page reloads.
     const waitFor = sendWillQueue(sent); if (waitFor) { waitingSends.set(sent.clientMessageId, { names: waitFor, at: Date.now() }); d.waitingFor = waitFor; } else { waitingSends.delete(sent.clientMessageId); delete d.waitingFor; }
     // The message appears now, under the id it is sent with: in the queue when it will wait, else in the chat.
-    saveDrafts(); sendingProject = ownerId; composer(); drawSend(ownerId);
+    recovery.save(ownerId); sendingProject = ownerId; composer(); drawSend(ownerId);
     try {
       if(sent.discussion)await api(`/api/projects/${encodeURIComponent(id)}/discussions/${encodeURIComponent(sent.discussion.threadId)}/reply`,{method:'POST',json:{...sent.discussion,requestId:sent.clientMessageId,text:sent.text}});
       else { const stored = await api(`/api/projects/${encodeURIComponent(id)}/messages`, { method: 'POST', json: sent }); adoptSent(ownerId, stored); }
       settleSent(ownerId, sent);
+      recovery.save(ownerId);
       setError('');
       await refreshState({ quiet: true });
       followSend();
@@ -1747,7 +1830,7 @@ export function createRoomUI({ api, documentPreview, refreshState, openTask, sto
       if (uncertainSend(error)) d.sendState = 'checking';
       else { const { clientMessageId, ...payload } = sent; d.rejected = { clientMessageId, payload }; delete d.pending; delete d.sendState; delete d.sentAt; if (scopeId === ownerId) input.value = d.text || ''; }
       if (scopeId === ownerId) setError(error.message);
-    } finally { sendingProject = null; saveDrafts(); composer(); drawSend(ownerId); if (drafts[ownerId]?.pending === sent && drafts[ownerId].sendState === 'checking') void verifyPending(ownerId, true); }
+    } finally { sendingProject = null; recovery.save(ownerId); composer(); drawSend(ownerId); if (drafts[ownerId]?.pending === sent && drafts[ownerId].sendState === 'checking') void verifyPending(ownerId, true); }
     } finally { submitLocks.delete(ownerId); }
   });
 

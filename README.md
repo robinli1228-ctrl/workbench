@@ -12,6 +12,8 @@ Workbench keeps assignments, feedback, code deliveries, and artifacts in one pro
 
 > Development preview (`0.4.0`), intended for a single trusted operator or a small trusted team. Workbench drives native CLIs; model access, billing, and quotas follow each provider's terms. See [current boundaries](#limitations-and-roadmap).
 
+Unsent group and Sessions-page text stays available while switching chats within the open page. Refreshing or reopening starts with an empty composer. A submitted request whose receipt is still unknown keeps its original identifier for verification.
+
 ## From individual assistants to a working team
 
 Using several coding assistants often means copying the same requirements into different terminals, forwarding review comments, finding the right code version, and asking who is waiting for whom.

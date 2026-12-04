@@ -694,7 +694,7 @@ button.quoted-message:hover { color:#315b84; background:#e7eef5; }
 /* Chat input stays outline-free to avoid inheriting the generic form focus ring and creating a double border. */
 .chat-input-field #chat-text { grid-column: 2; width: 100%; background: transparent; outline: none; box-shadow: none; padding-left: 8px; }
 /* A wrapped hint must not make an empty composer grow; actual message text still wraps normally. */
-.chat-input-field #chat-text::placeholder { white-space: nowrap; }
+.chat-input-field #chat-text::placeholder, .chat-input-field textarea.composer-auto-size::placeholder { white-space: nowrap; }
 .mention-input { grid-column: 2; position: relative; min-width: 0; }
 .mention-input #chat-text { display: block; position: relative; z-index: 1; }
 .mention-input-mirror { position: absolute; inset: 0; overflow: hidden; pointer-events: none; color: var(--ink); white-space: pre-wrap; overflow-wrap: break-word; }
@@ -4772,3 +4772,12 @@ dialog:is(.message-queue-dialog, .native-ask-dialog, #wb-tray-dialog)::backdrop 
 .desktop-attention-dialog article { border-bottom: 1px solid var(--card-hairline); }
 .desktop-attention-dialog article p { margin: 4px 0 0; overflow-wrap: anywhere; }
 .desktop-attention-dialog button { flex-shrink: 0; }
+
+/* Native sizing keeps multiline composition responsive without measuring layout in the input event. */
+@supports (field-sizing: content) {
+  .chat-input-field :is(#chat-text, textarea.composer-auto-size) {
+    field-sizing: content;
+    width: 100%;
+    height: auto;
+  }
+}

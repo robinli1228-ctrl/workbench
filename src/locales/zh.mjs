@@ -1272,6 +1272,7 @@ mode 为 parallel 或 serial；purpose 为 plan/audit/develop/test/merge/migrati
   'runContext.openItems': '未完成事项',
   'runContext.groupChatBackgroundUpdateHas': '群聊背景更新：{label}已清空，替换该项旧背景；不改变本轮指令和执行权限。',
   'runContext.unknown2': '未知',
+  'runContext.skippedOrganizerBatches': '有 {count} 批原文因三次整理超时被跳过。摘要未包含这些内容，可在群聊历史中查阅。',
   'runContext.groupChatBackgroundSummaryCovering': `群聊背景摘要（{status}，覆盖至 {p2}；仅作背景）：
 {recentSummary}`,
   'runContext.goalFromGroupChatBackground': '群聊背景中的目标（不是本轮指令，以开头的本轮原始要求为准）：{text}',

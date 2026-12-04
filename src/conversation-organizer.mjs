@@ -14,7 +14,7 @@ export function organizerInput(snapshot) {
   const delta=snapshot.delta.map(simplify),recent=snapshot.recent.map(simplify),deltaIds=new Set(delta.map(item=>item.id));
   const input=JSON.stringify({previous:snapshot.prior?{goal:snapshot.prior.goal,constraints:snapshot.prior.constraints,openItems:snapshot.prior.openItems,
     recentSummary:snapshot.prior.recentSummary,roleSummaries:snapshot.prior.roleSummaries,coveredThroughMessageId:snapshot.prior.coveredThroughMessageId,partialThrough:snapshot.prior.partialThrough||null}:null,
-    roleSessions:snapshot.roleSessions||[],newMessages:delta,recentWindowIds:recent.map(item=>item.id),
+    ...(snapshot.skippedBatches?{unsummarizedTimeoutBatches:snapshot.skippedBatches}:{}),roleSessions:snapshot.roleSessions||[],newMessages:delta,recentWindowIds:recent.map(item=>item.id),
     recentMessages:recent.filter(item=>!deltaIds.has(item.id)),coveredThroughMessageId:snapshot.lastMessageId});
   if(input.length>20000)throw new Error(tr('conversationOrganizer.messagesOrganizeExceedPerBatch'));
   return input;
