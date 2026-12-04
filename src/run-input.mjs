@@ -76,7 +76,7 @@ export function executionInstructionComponents({run,configuration}) {
   return {identity,
     platform:traditionalInput(customExecutionPrompt(configuration.platformPrompt)),
     // Project notes: one part with its own version, so an unchanged text is not sent again and a change replaces it once.
-    project:configuration.projectNotes?`${sentText('minimal.projectNotes',{project:configuration.projectName||''})}\n${traditionalInput(configuration.projectNotes)}`:'',
+    project:configuration.projectNotes?`${sentText('minimal.projectNotes')}\n${traditionalInput(configuration.projectNotes)}`:'',
     role:traditionalInput(retiredCommandGuidance(configuration.roleInstructions)),
     supervisor:traditionalInput(customExecutionPrompt(configuration.supervisorPrompt,'supervisor'))};
 }

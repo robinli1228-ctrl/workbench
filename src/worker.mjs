@@ -49,7 +49,7 @@ import { normalizeRemoteDesktopUrl } from './remote-desktop.mjs';
 import { launchPreparation, launchDirectoryReads, traceFileWait, validateLaunch, afterProcessExit, recordDeliveryResult, recoverDeliveryCommands, continuationSource, workspaceTakenByLaterRun } from './worker-coordinator.mjs';
 import {CliSessionRecovery,driverIdentity} from './cli-session-recovery.mjs';
 import { publishDelivery } from './git-delivery.mjs';
-import { composeAgentInstructions, englishExecutionRules, executionRules } from './platform-prompts.mjs';
+import { composeAgentInstructions, englishExecutionRules, executionRules, projectNotesText } from './platform-prompts.mjs';
 import { runtimeGuidance } from './runtime-guidance.mjs';
 import { prepareSupervisorDirectory, setupRepository } from './setup-workspace.mjs';
 import { startAgentBridge, agentProcessEnv, canSendAgentOperation, agentOperationBlock } from './agent-bridge.mjs';
@@ -504,6 +504,8 @@ async function command(m) {
       if(components&&runtimeType==='grok') {
         const projectRules=await reservation.read('read Grok project rules', () => grokProjectRules(folder,{grokHome:wbEnv.GROK_HOME||process.env.GROK_HOME||join(homedir(),'.grok'),env:wbEnv}),folder);
         if(projectRules||priorInput?.instructionComponents?.projectRules?.empty===false)components.projectRules=projectRules;
+        // All parts travel in one --rules argument (Linux caps one at 128 KiB): when they near it, AGENTS.md is read by Grok instead.
+        if(components.projectRules&&Buffer.byteLength(Object.values(components).filter(Boolean).join('\n\n'))>120000)components.projectRules=sentText('turnInput.projectRulesTooLongTogether',{path:join(folder,'AGENTS.md')});
       }
       const roleInstructions = components?Object.values(components).filter(Boolean).join('\n\n'):traditionalInput(executionText('worker.projectDescriptionRepositoriesForRun', { p1: runWithLanguage('en',()=>composeAgentInstructions(m.platformPrompt,m.run.roleSnapshot?.instructions??'')), p2: String(m.project.description||'').slice(0,4000), p3: executionRepositories.filter(r=>r.localRoot).map(r=>`${r.key}: ${r.localRoot}`).join('\n'), p4: runtimeGuidance(runtimeType), p5: m.task.runtimeInstructions||'' }));
       let instructions=instructionDelivery({runtime:runtimeType,run:m.run,prior:priorInput,instructions:roleInstructions,roleName:m.run.roleSnapshot?.name,components});
@@ -1120,7 +1122,9 @@ async function query(m,emit=send) {
         await warmSessions.closeProject(input.projectId);
         const workspace=await projectRoot(input.workspace),nativeSession={...await nativeEnvironment(role.runtime),id:null};
         // The terminal role gets its rules in Traditional, like the group-chat turns of the same role.
-        const instructions=traditionalInput([runWithLanguage('en',()=>composeAgentInstructions(input.platformPrompt,[role.instructions,input.supervisorPrompt].filter(Boolean).join('\n\n'))),executionText('roleTerminal.manualContext')].filter(Boolean).join('\n\n'));
+        // The project notes come with them, as in the role's group-chat turns.
+        const notes=projectNotesText(input.projectNotes)?`${executionText('minimal.projectNotes')}\n${projectNotesText(input.projectNotes)}`:'';
+        const instructions=traditionalInput([runWithLanguage('en',()=>composeAgentInstructions(input.platformPrompt,[role.instructions,input.supervisorPrompt].filter(Boolean).join('\n\n'))),notes,executionText('roleTerminal.manualContext')].filter(Boolean).join('\n\n'));
         const roleSettings={runtime:role.runtime,model:role.model,effort:role.effort||null,instructions,...(role.permissionScope?{permissionScope:role.permissionScope,toolRoots:[base]}:{})};
         freshTerminalArgs({...roleSettings,workspace});
         // Preparation can race a dispatch, a duplicate request or revocation while directories are checked.

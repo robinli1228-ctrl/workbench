@@ -175,7 +175,7 @@ Workbench 不再在新建项目或关联仓库时生成 `AGENTS.md` 和 `CLAUDE.
 | `.data/home/`（可用 `DATA_DIR` 覆盖） | Home 的 SQLite 数据库、附件、自动生成的 `worker-token`（权限 0600）、托管账号密钥 |
 | `.data/worker/`（可用 `WORKER_DATA_DIR` 覆盖） | Worker 的 SQLite 数据库、节点身份、发件箱、运行环境 |
 | `<项目文件夹>/.worktrees/` | 每次运行及项目基线的 Git worktree |
-| `<项目文件夹>/AGENTS.md`、`CLAUDE.md` | 所有 CLI 共用的项目规则和关键决策（不存在时创建一次） |
+| `<项目文件夹>/AGENTS.md`、`CLAUDE.md` | 仓库自带的项目规则（Workbench 不再自动创建；会话页卡片可按需创建） |
 | `<项目文件夹>/.workbench/` | 交接记录、临时附件，以及工作区内的其他平台文件 |
 | `.local/` | 本地验证用的临时空间；永不发布 |
 

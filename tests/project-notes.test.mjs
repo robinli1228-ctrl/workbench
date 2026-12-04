@@ -28,7 +28,6 @@ test('the notes are frozen with the turn and cut to the limit; an empty descript
   const db = fixture(`  ${long}  `);
   const frozen = freezeExecutionConfiguration(db, 'run1');
   assert.equal(frozen.projectNotes.length, PROJECT_NOTES_LIMIT);
-  assert.equal(frozen.projectName, 'Demo');
   assert.equal(frozen.versions.project, createHash('sha256').update(frozen.projectNotes).digest('hex'));
   // A later edit does not change a turn that already started.
   db.put('projects', { ...db.get('projects', 'p'), description: 'changed' });
@@ -41,9 +40,9 @@ test('the notes are frozen with the turn and cut to the limit; an empty descript
 
 test('the notes are one instruction part between the platform prompt and the role, in the sent script', () => runWithLanguage('zh', () => {
   const run = { roleId: 'r', roleSnapshot: { name: '开发' } };
-  const parts = executionInstructionComponents({ run, configuration: { platformPrompt: 'P', roleInstructions: 'R', supervisorPrompt: '', projectName: '演示', projectNotes: '接口统一用 JSON' } });
+  const parts = executionInstructionComponents({ run, configuration: { platformPrompt: 'P', roleInstructions: 'R', supervisorPrompt: '', projectNotes: '接口统一用 JSON' } });
   assert.deepEqual(Object.keys(parts), ['identity', 'platform', 'project', 'role', 'supervisor']);
-  assert.match(parts.project, /^項目 演示 的說明/);
+  assert.match(parts.project, /^項目說明，由用戶在 Workbench 中寫給本項目的所有角色：\n/);
   assert.match(parts.project, /接口統一用 JSON$/);
   const empty = executionInstructionComponents({ run, configuration: { platformPrompt: 'P', roleInstructions: 'R', supervisorPrompt: '' } });
   assert.equal(empty.project, '', 'no notes, no part (and the joined instructions stay as before)');

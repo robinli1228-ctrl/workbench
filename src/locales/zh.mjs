@@ -1321,7 +1321,7 @@ mode 为 parallel 或 serial；purpose 为 plan/audit/develop/test/merge/migrati
   // src/runtime-guidance.mjs
   'runtimeGuidance.whenGrokCallsWbUse': 'Grok 调用 wb 使用一条独立命令，不与其他 shell 命令拼接。',
   'runtimeGuidance.collaborationToolsConfiguredCurrentSession': `协作工具已配置，用法见 wb help。当前会话 wb session current；最近群聊记录 wb history；搜索 wb history 关键词；消息或执行、调用结果原文 wb history read 编号；群聊整理 wb history summary；跨项目的平台记忆（环境、账号与密钥、教训、固定流程）wb memory search 关键词；其他项目设备上的文件和日志（只读）wb device ls / wb device read。长文按 nextOffset 与 version 继续读取，不假装已读全文。
-项目规则和决策见项目根目录的 AGENTS.md（各 CLI 原生加载）。不要通读所有历史，仅传短摘要和来源编号。
+项目规则和决策见上面的项目说明，项目有 AGENTS.md 时也见项目根目录的 AGENTS.md（各 CLI 原生加载）。不要通读所有历史，仅传短摘要和来源编号。
 咨询 wb call --role 角色 --kind consult --request-id 固定编号 --text 说明；同项目跨设备也直接投递。每次问一个明确问题，附必要背景、文件版本和期望答案；同一问题重试沿用编号。同一问题发给多名角色时，一次 wb call 重复 --role。确需等待答案时，wb wait 简短续接说明并结束本轮。不要轮询、sleep 或发送保活消息。
 收到咨询直接给结论和必要依据，不默认修改文件，不反向 call 提问者来交答案。解决后结束，不发送收到/谢谢式往返。群聊正文 @ 不触发派单。
 要给用户看页面效果时，给可预览的网址或 HTML 文件路径，不要只发截图；做法见 wb help preview。
@@ -1842,7 +1842,7 @@ wb 表示这个完整前缀；每次调用都使用本轮前缀，不复用历�
   - 完成后更新 local-preview.md，回复写明网址、端口、PID 和提交。
 - 不依赖后端的页面（原型、样例页、HTML 报告、SVG）：写成 .html 或 .svg 文件，资源用相对路径（Vite 构建用 base: './'），回复里写出文件路径。`,
   'minimal.identity': '当前通过 Workbench 执行，角色为 {name}（角色 ID：{roleId}）。',
-  'minimal.projectNotes': '项目 {project} 的说明，由用户在 Workbench 中写给本项目的所有角色：',
+  'minimal.projectNotes': '项目说明，由用户在 Workbench 中写给本项目的所有角色：',
   'minimal.sharedReportDirectory': '共享报告目录（绝对路径）：{path}。获准公开的报告写入这里，不要写到仓库相对路径的 .workbench/docs 或临时工作区。未公开审核材料仍须保密；此路径不授予额外写权限。',
   'minimal.inputRepositoryVersions': '任务启动时的实际输入（工作目录 {cwd}）：{versions}。commit 是执行目录 HEAD；boundCommit 仅是当前项目的对照，不代表旧会话内的代码。代码任务先核对指定版本和这些实际路径，不静默更新旧目录。',
   'platformPrompts.independentReviewBoundary': `独立审核只读。核对指定版本，报告问题位置、触发条件、影响及证据，修复后核对新版本。结论写在回复里：通过、需要修改、无法核实或需要用户决定；只有非阻塞建议时才算通过。`,
@@ -1913,6 +1913,7 @@ wb 表示这个完整前缀；每次调用都使用本轮前缀，不复用历�
   'turnInput.envConcurrent': '本项目允许多个角色同时修改同一批文件：只改自己负责的文件（分工不清时先用 wb discuss peers 看谁在做什么），提交只暂存自己的文件；不要切换分支，也不要执行 reset、clean；改动前先重新读取文件，免得覆盖别人刚做的修改。wb deliver 要求仓库正好停在你提交的版本、且没有未提交修改，别人正在改的时候它会失败，等他们提交后再交付。',
   'turnInput.envConcurrentOthers': '这一轮开始时，同一设备上这些角色也在工作：{names}；之后加入的用 wb discuss peers 查看。',
   'turnInput.projectRules': '项目规则（{path}）：\n{text}',
+  'turnInput.projectRulesTooLongTogether': '项目规则在 {path}；和其他指令合起来太长，没有附上，请自己读取。',
   'turnInput.projectRulesTooLarge': '项目规则在 {path}，文件超过 64 KB，没有附上，请自己读取。',
   'turnInput.projectRulesNative': '项目规则在 {path}，由 Grok 自己加载。',
   'turnInput.projectRulesUnreadable': '项目规则在 {path}，这次没能读取，请自己打开。',
@@ -2174,7 +2175,7 @@ wb help preview      给用户看页面（网址预览、HTML 文件、在用户
 - procedure 固定流程：反复用到的操作步骤
 - personal 个人信息：用户和成员的身份、联系方式等
 - other 其他：不常用但需要记住的
-不记：使用者的偏好、工作习惯和只属于本项目的规则（角色会自己写进 AGENTS.md）；AGENTS.md 已经写明的；代码和 Git 记录查得到的；一次性的任务进度和闲聊；Workbench 某个版本的故障或临时表现（修好就不成立；平台长期的规则和用法可以记）；没有可照做解决办法的一次性报错（服务暂时不可用、额度用完、偶发断网）；某一刻的状态（进程号、运行或任务编号、提交号、内存和连接情况）。以“记住：”开头的句子一定要收。
+不记：使用者的偏好、工作习惯和只属于本项目的规则（它们写在项目说明或 AGENTS.md 里）；projectNotes 或 AGENTS.md 已经写明的；代码和 Git 记录查得到的；一次性的任务进度和闲聊；Workbench 某个版本的故障或临时表现（修好就不成立；平台长期的规则和用法可以记）；没有可照做解决办法的一次性报错（服务暂时不可用、额度用完、偶发断网）；某一刻的状态（进程号、运行或任务编号、提交号、内存和连接情况）。以“记住：”开头的句子一定要收。
 
 每条写成“事实＋怎么做”，一两句、尽量不超过 100 字（账号与密钥不受字数限制，值一字不差地保留），单独看也能懂（写清楚名称和数值，不要写“上面”“这个”），用消息所用的语言；不写运行和任务编号、进程号、提交号和具体时刻，只在会变的环境事实前写“截至某日”。只适用于某个 CLI 时填 cli（取 clis 中的值），只适用于某台设备时填 device（取 devices 中的名称），否则填 null。sources 填依据的消息 id。
 
