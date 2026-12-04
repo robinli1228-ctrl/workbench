@@ -31,7 +31,7 @@ test('the notes travel once with the page instructions; an edit once more; an em
   const notes = { value: 'Deploy only from the release branch' };
   const { turn } = home(t, notes);
   const first = turn();
-  assert.match(first.text, /Project notes, written by the user in Workbench/);
+  assert.match(first.text, /Project notes, kept in Workbench for every role/);
   assert.match(first.text, /Deploy only from the release branch$/);
   assert.notEqual(first.version, PAGE_INSTRUCTIONS_VERSION);
   assert.equal(turn(), undefined, 'unchanged: not sent again');
@@ -62,11 +62,46 @@ test('a session belongs to its role session\'s project, else to the deepest boun
   assert.equal(nativeSessionProjectId(db, { workspace: '/xxxxx/elsewhere' }, id), null);
   assert.equal(nativeSessionProjectId(db, { workspace: '/xxxxx/work-two' }, id), null, 'a sibling folder with the same prefix is not inside');
   assert.equal(nativeSessionProjectId(db, { roleBinding: { projectId: 'r' }, workspace: '/xxxxx/work' }, id), 'r');
+  // Two projects bound to the same folder on this device: neither.
+  db.put('workspaces', { id: 'd:n1', projectId: 'd', nodeId: 'n1', localRoot: '/xxxxx/work/inner' });
+  assert.equal(nativeSessionProjectId(db, { workspace: '/xxxxx/work/inner/x' }, id), null, 'a tie at the same depth gives none');
   db.put('roleSessions', { id: 's1', projectId: 'a', nodeId: 'n1', runtime: 'claude', nativeSessionId: SID });
-  assert.equal(nativeSessionProjectId(db, { workspace: '/xxxxx/elsewhere' }, id), 'a', 'a role session wins over the folder');
+  assert.equal(nativeSessionProjectId(db, { workspace: '/xxxxx/work/inner/x' }, id), 'a', 'a role session wins over the folder');
   db.put('roleSessions', { id: 's2', projectId: 'b', nodeId: 'n1', runtime: 'claude', nativeSessionId: SID });
   assert.equal(nativeSessionProjectId(db, { workspace: '/xxxxx/work' }, id), null, 'two projects claim it: none');
-  db.put('workspaces', { id: 'd:n1', projectId: 'd', nodeId: 'n1', localRoot: '/xxxxx/work/inner' });
   assert.equal(nativeSessionProjectId(db, null, id), null);
   db.close();
 });
+
+test('a deferred turn decides its instructions afresh; a late confirmation from an older turn changes nothing', async t => runWithLanguage('en', async () => {
+  const notes = { value: 'Use JSON' };
+  const dir = mkdtempSync(join(tmpdir(), 'wb-session-notes-'));
+  const db = new Store(join(dir, 'home.sqlite'));
+  t.after(() => { db.close(); rmSync(dir, { recursive: true, force: true }); });
+  db.put('workers', { id: 'n1', capabilities: { nativeTurns: 3, nativePageInstructions: 1 } });
+  const sent = [];
+  const turns = new NativeTurnsHome({ db, send: (nodeId, payload) => sent.push(payload), online: () => true, change() {}, assertIdle() {}, projectNotesFor: () => notes.value });
+  const event = (id, e) => turns.receive('n1', { type: 'native_turn_event', id, event: { kind: 'status', ...e } });
+  // Sent with the notes, then deferred by a full device; the notes are emptied before it goes again.
+  const first = turns.create('n1', db.get('workers', 'n1'), { runtime: 'claude', sessionId: SID, clientTurnId: 'client-000001', text: 'one' });
+  assert.match(sent.at(-1).instructions.text, /Use JSON/);
+  event(first.id, { status: 'deferred' });
+  notes.value = '';
+  turns.dispatch(db.get('nativeTurns', first.id));
+  assert.equal(sent.at(-1).instructions.version, PAGE_INSTRUCTIONS_VERSION, 'the resend carries what holds now');
+  event(first.id, { inputDeliveryState: 'accepted' }); event(first.id, { status: 'succeeded' });
+  assert.equal(db.get('nativePageInstructions', `n1/claude/${SID}`).notes, undefined, 'the session never saw notes');
+  const second = turns.create('n1', db.get('workers', 'n1'), { runtime: 'claude', sessionId: SID, clientTurnId: 'client-000002', text: 'two' });
+  assert.equal(sent.at(-1).instructions, undefined, 'no removal line for notes it never had');
+  event(second.id, { status: 'succeeded' });
+  // An older turn's confirmation arriving after a newer delivery does not overwrite it.
+  notes.value = 'Use YAML';
+  const third = turns.create('n1', db.get('workers', 'n1'), { runtime: 'claude', sessionId: SID, clientTurnId: 'client-000003', text: 'three' });
+  event(third.id, { status: 'failed' });
+  await new Promise(resolve => setTimeout(resolve, 5));
+  const fourth = turns.create('n1', db.get('workers', 'n1'), { runtime: 'claude', sessionId: SID, clientTurnId: 'client-000004', text: 'four' });
+  event(fourth.id, { inputDeliveryState: 'accepted' }); event(fourth.id, { status: 'succeeded' });
+  const record = db.get('nativePageInstructions', `n1/claude/${SID}`);
+  event(third.id, { inputDeliveryState: 'accepted' });
+  assert.deepEqual(db.get('nativePageInstructions', `n1/claude/${SID}`), record);
+}));
