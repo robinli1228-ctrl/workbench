@@ -468,7 +468,7 @@
               <section class="settings-list" id="remote-access-settings" aria-labelledby="remote-access-title">
                 <header class="settings-list-head">
                   <div><h3 id="remote-access-title">Remote Access</h3><p>Open this workbench in a browser from outside</p></div>
-                  <span class="settings-list-actions"><button class="icon-button" type="button" data-relay-test aria-label="Test connection"></button><button class="icon-button" type="button" data-relay-refresh aria-label="Refresh status"></button><button class="icon-button" type="button" data-relay-edit aria-label="Edit remote access"></button></span>
+                  <span class="settings-list-actions"><button class="icon-button" type="button" data-relay-refresh aria-label="Refresh status"></button><button class="icon-button" type="button" data-relay-edit aria-label="Edit remote access"></button></span>
                 </header>
                 <div class="settings-row"><span class="settings-row-label">Status</span><span class="settings-row-value"><span class="settings-chip" data-relay-status role="status">Loading…</span></span>
                   <label class="settings-switch" title="Enable remote access"><input type="checkbox" data-relay-toggle aria-label="Enable remote access"><span aria-hidden="true"></span></label></div>
@@ -497,7 +497,6 @@
               <section class="settings-list" id="push-settings" aria-labelledby="push-title">
                 <header class="settings-list-head">
                   <div><h3 id="push-title">Phone notifications</h3><p>Sent through your own push server on the relay; the Android app shows them</p></div>
-                  <span class="settings-list-actions"><button class="secondary compact" type="button" data-push-test>Send test</button></span>
                 </header>
                 <div class="settings-row"><span class="settings-row-label">Status</span><span class="settings-row-value"><span class="settings-chip" data-push-status role="status">Not set</span><button class="secondary compact danger-text" type="button" data-push-remove hidden>Stop sending</button></span></div>
                 <div class="settings-row"><span class="settings-row-label"><label for="push-code">Push server code</label><small>Printed by the install script on the relay; it is kept on Home only</small></span><span class="settings-row-value"><input id="push-code" type="password" autocomplete="off" spellcheck="false"></span></div>

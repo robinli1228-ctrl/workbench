@@ -1260,7 +1260,6 @@ const server = http.createServer(async (req, res) => {
       // Phone notifications through the person's own push server; tokens never reach the page except the read-only one, on request.
       if (pathname === '/api/notifications' && req.method === 'GET') return json(res,pushNotifications.view());
       if (pathname === '/api/notifications' && req.method === 'POST') { const b=await body(req,8000);return json(res,pushNotifications.configure({code:b.code,events:b.events})); }
-      if (pathname === '/api/notifications/test' && req.method === 'POST') return json(res,await pushNotifications.test());
       if (pathname === '/api/notifications/subscription' && req.method === 'POST') return json(res,pushNotifications.subscription());
       if (pathname === '/api/notifications/presence' && req.method === 'POST') { const b=await body(req,2000);return json(res,pushNotifications.presence(b.clientId,b)); }
       if (pathname === '/api/token-usage' && req.method === 'GET') {

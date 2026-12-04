@@ -204,7 +204,6 @@ export default {
   'Set password':'设置密码',
   'Enable remote access':'启用远程访问',
   'Disable remote access':'停用远程访问',
-  'Test connection':'测试连接',
   'Refresh status':'刷新状态',
   'Home connection and keys are managed automatically. Browser login lasts 15 days. Changing a server does not install it.':'本机连接和密钥自动管理，登录有效期 15 天。更换服务器地址不会自动部署该服务器。',
   'Manage remote access on the Home computer.':'请在 Home 所在电脑管理远程访问。',
@@ -217,8 +216,6 @@ export default {
   'Settings saved. Re-enable remote access when ready.':'设置已保存，准备好后可重新启用远程访问。',
   'Password updated. Previous browser logins were revoked.':'密码已更新，之前的网页登录已失效。',
   'Remote access status updated.':'远程访问状态已更新。',
-  'Relay connection test passed.':'中转连接测试通过。',
-  'Relay connection test failed.':'中转连接测试未通过。',
   'Reopen Basic Settings on the Home computer.':'请在 Home 所在电脑重新打开基础设置。',
   'Use a password with at least 12 characters.':'密码至少需要 12 个字符。',
   'Check the relay address, domain and SSH settings.':'请检查中转地址、域名和 SSH 设置。',
@@ -2420,7 +2417,6 @@ export default {
   // Phone notifications (public/notification-settings.js)
   'Phone notifications': '手机通知',
   'Sent through your own push server on the relay; the Android app shows them': '经中转服务器上你自建的推送服务发出，由安卓 App 显示',
-  'Send test': '发送测试',
   'Stop sending': '停止发送',
   'Push server code': '推送服务配置码',
   'Printed by the install script on the relay; it is kept on Home only': '中转服务器上的安装脚本会打印出来；只保存在 Home 上',
@@ -2436,7 +2432,5 @@ export default {
   'The push server refused this phone; turn it on again': '推送服务拒绝了这台手机的订阅，请重新开启',
   'Paste a new code to replace it': '粘贴新的配置码可替换',
   'Paste the code from the install script': '粘贴安装脚本打印的配置码',
-  'Saved. Send a test notification to check.': '已保存。可以发一条测试通知检查一下。',
   'Stop sending phone notifications? The push server keeps running.': '停止发送手机通知？推送服务本身不会停。',
-  'Test notification sent.': '测试通知已发出。',
 };

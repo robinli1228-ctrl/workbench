@@ -102,7 +102,7 @@ export function createRemoteAccessSettings({ configFile, homeOrigin, now = Date.
         await serialize(async () => call(await loadConfig(configFile), 'password', { password: input.password }));
         json(res, 200, { ok: true, message: 'Password updated. Previous browser logins were revoked.' }); return true;
       }
-      if (['/start', '/stop', '/test'].includes(route)) {
+      if (['/start', '/stop'].includes(route)) {
         const result = await serialize(async () => call(await loadConfig(configFile), route.slice(1), {}));
         json(res, 200, { ok: result.ok !== false }); return true;
       }
