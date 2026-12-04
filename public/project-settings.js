@@ -219,8 +219,9 @@ export function projectSettings({ api, getData, getProject, getConversationId=()
     void loadFollowup();
     concurrentFeedback.hidden=true;showConcurrent();
     form.elements.name.value = p.name || '';
-    form.elements.description.value = p.description || '';
+    form.elements.description.value = loadedNotes = p.description || '';
     notesCount();
+    notesAuto(p);
     basicSaver.reset();
     feedback.hidden = true;
     folderFeedback.hidden = true; deleteFeedback.hidden = true;
@@ -249,6 +250,9 @@ export function projectSettings({ api, getData, getProject, getConversationId=()
     finally { busy = false; del.disabled = false; }
   });
   // The description is the project notes every role of the project gets, up to 4000 characters (Home cuts a longer one).
+  // loadedNotes is the text the form was filled with: a save sends the notes only when the person changed them, so an
+  // automatic update that arrived meanwhile is not overwritten by a rename.
+  let loadedNotes = '';
   const NOTES_LIMIT = 4000, notesNote = document.querySelector('#project-notes-count');
   function notesCount() {
     if (!notesNote) return;
@@ -258,6 +262,23 @@ export function projectSettings({ api, getData, getProject, getConversationId=()
   }
   form.elements.description.addEventListener('input', notesCount);
   onLanguageChange(notesCount);
+  // The switch lets the daily memory organizing keep the notes up to date; the note under it says when it last did.
+  const autoInput = document.querySelector('#project-notes-auto'), autoNote = document.querySelector('#project-notes-auto-note');
+  function notesAuto(p = getData()?.projects?.find(item => item.id === settingsId)) {
+    if (!autoInput || !p) return;
+    autoInput.checked = p.autoNotes !== false;
+    const at = p.notesAutoAt ? new Date(p.notesAutoAt) : null;
+    autoNote.textContent = at && !Number.isNaN(at.getTime())
+      ? t('Updated automatically {time}', { time: at.toLocaleString(document.documentElement.lang || undefined, { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }) })
+      : t('Each day, memory organizing adds the rules agreed in group chats');
+  }
+  onLanguageChange(() => notesAuto());
+  autoInput?.addEventListener('change', async () => {
+    const id = settingsId, project = getData()?.projects?.find(item => item.id === id);
+    if (!project) return;
+    try { await api(`/api/projects/${encodeURIComponent(id)}`, { method: 'POST', json: { autoNotes: autoInput.checked } }); await refreshState({ quiet: true }); }
+    catch (e) { autoInput.checked = !autoInput.checked; if (settingsId === id) { feedback.textContent = e.message; feedback.hidden = false; } }
+  });
   /** Name and description apply when a field is committed (blur or Enter); there is no Save button. */
   async function saveProjectSettings() {
     const name = String(form.elements.name.value || '').trim();
@@ -273,10 +294,12 @@ export function projectSettings({ api, getData, getProject, getConversationId=()
     if (del) del.disabled = true;
     feedback.hidden = true;
     try {
+      const notes = form.elements.description.value, changed = notes !== loadedNotes;
       await api(`/api/projects/${encodeURIComponent(id)}`, {
         method: 'POST',
-        json: { name, description: form.elements.description.value }
+        json: { name, ...(changed ? { description: notes } : {}) }
       });
+      if (changed && settingsId === id) loadedNotes = notes;
       if (settingsId === id) { feedback.textContent = t('Saved'); feedback.hidden = false; }
       await refreshState({ quiet: true });
     } catch (e) {
@@ -294,6 +317,13 @@ export function projectSettings({ api, getData, getProject, getConversationId=()
     openFolder,
     refreshNodes,
     refreshConcurrent:()=>{if(!concurrentBox.disabled)showConcurrent();},
+    // State refreshes bring automatic updates of the notes into an open page, unless the person is changing them.
+    refreshNotes(){
+      const p=getData()?.projects?.find(item=>item.id===settingsId);if(!p)return;
+      const area=form.elements.description;
+      if(document.activeElement!==area&&area.value===loadedNotes&&(p.description||'')!==loadedNotes){area.value=loadedNotes=p.description||'';notesCount();basicSaver.reset();}
+      notesAuto(p);
+    },
     prepareSettings
   };
 }

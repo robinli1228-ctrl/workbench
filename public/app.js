@@ -699,6 +699,7 @@ function render() {
   renderTaskDetail();
   projectsUI.refreshNodes();
   projectsUI.refreshConcurrent();
+  projectsUI.refreshNotes();
   setupUI.refresh();
   platformUI.refresh(); spacesUI.refresh(); memoryUI.refresh();
   // The open usage page follows devices going on or offline and devices being added or removed.
