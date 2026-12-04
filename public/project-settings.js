@@ -219,7 +219,7 @@ export function projectSettings({ api, getData, getProject, getConversationId=()
     void loadFollowup();
     concurrentFeedback.hidden=true;showConcurrent();
     form.elements.name.value = p.name || '';
-    form.elements.description.value = p.description || '';
+    form.elements.description.value = loadedNotes = p.description || '';
     notesCount();
     notesAuto(p);
     basicSaver.reset();
@@ -250,6 +250,9 @@ export function projectSettings({ api, getData, getProject, getConversationId=()
     finally { busy = false; del.disabled = false; }
   });
   // The description is the project notes every role of the project gets, up to 4000 characters (Home cuts a longer one).
+  // loadedNotes is the text the form was filled with: a save sends the notes only when the person changed them, so an
+  // automatic update that arrived meanwhile is not overwritten by a rename.
+  let loadedNotes = '';
   const NOTES_LIMIT = 4000, notesNote = document.querySelector('#project-notes-count');
   function notesCount() {
     if (!notesNote) return;
@@ -274,7 +277,7 @@ export function projectSettings({ api, getData, getProject, getConversationId=()
   autoInput?.addEventListener('change', async () => {
     const id = settingsId, project = getData()?.projects?.find(item => item.id === id);
     if (!project) return;
-    try { await api(`/api/projects/${encodeURIComponent(id)}`, { method: 'POST', json: { name: project.name, description: project.description || '', autoNotes: autoInput.checked } }); await refreshState({ quiet: true }); }
+    try { await api(`/api/projects/${encodeURIComponent(id)}`, { method: 'POST', json: { autoNotes: autoInput.checked } }); await refreshState({ quiet: true }); }
     catch (e) { autoInput.checked = !autoInput.checked; if (settingsId === id) { feedback.textContent = e.message; feedback.hidden = false; } }
   });
   undo?.addEventListener('click', async () => {
@@ -282,7 +285,7 @@ export function projectSettings({ api, getData, getProject, getConversationId=()
     undo.disabled = true;
     try {
       const project = await api(`/api/projects/${encodeURIComponent(id)}`, { method: 'POST', json: { notesUndo: true } });
-      if (settingsId === id) { form.elements.description.value = project.description || ''; notesCount(); notesAuto(project); basicSaver.reset(); }
+      if (settingsId === id) { form.elements.description.value = loadedNotes = project.description || ''; notesCount(); notesAuto(project); basicSaver.reset(); }
       await refreshState({ quiet: true });
     } catch (e) { if (settingsId === id) { feedback.textContent = e.message; feedback.hidden = false; } }
     finally { undo.disabled = false; }
@@ -302,10 +305,12 @@ export function projectSettings({ api, getData, getProject, getConversationId=()
     if (del) del.disabled = true;
     feedback.hidden = true;
     try {
+      const notes = form.elements.description.value, changed = notes !== loadedNotes;
       await api(`/api/projects/${encodeURIComponent(id)}`, {
         method: 'POST',
-        json: { name, description: form.elements.description.value }
+        json: { name, ...(changed ? { description: notes } : {}) }
       });
+      if (changed && settingsId === id) loadedNotes = notes;
       if (settingsId === id) { feedback.textContent = t('Saved'); feedback.hidden = false; }
       await refreshState({ quiet: true });
     } catch (e) {
@@ -323,6 +328,13 @@ export function projectSettings({ api, getData, getProject, getConversationId=()
     openFolder,
     refreshNodes,
     refreshConcurrent:()=>{if(!concurrentBox.disabled)showConcurrent();},
+    // State refreshes bring automatic updates of the notes into an open page, unless the person is changing them.
+    refreshNotes(){
+      const p=getData()?.projects?.find(item=>item.id===settingsId);if(!p)return;
+      const area=form.elements.description;
+      if(document.activeElement!==area&&area.value===loadedNotes&&(p.description||'')!==loadedNotes){area.value=loadedNotes=p.description||'';notesCount();basicSaver.reset();}
+      notesAuto(p);
+    },
     prepareSettings
   };
 }

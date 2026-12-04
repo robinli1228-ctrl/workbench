@@ -309,9 +309,12 @@ export class Store {
   }
   /** Project metadata never changes any node's Git remote or account credentials. */
   // collaborationWaitReleaseMinutes from older clients is ignored: waits no longer hold the queue back.
-  updateProject(id, { name, description = '', repoUrl, autoNotes }) {
+  updateProject(id, { name, description, repoUrl, autoNotes }) {
     assertProjectReady(this,id);
     const p = this.get('projects', id); if (!p) throw new Error(tr('store.projectNotFound'));
+    // The notes switch alone; a save without the notes keeps them (the page sends them only when a person changed them).
+    if (name === undefined && description === undefined && typeof autoNotes === 'boolean') return this.put('projects', { ...p, autoNotes });
+    if (description === undefined) description = p.description ?? '';
     if (typeof name !== 'string' || !name.trim()) throw new Error(tr('store.projectNameRequired2'));
     if (typeof description !== 'string' || description.length > 12000) throw new Error(tr('store.descriptionMustBeAtMost'));
     // A person's edit of the notes ends what an automatic update could undo; the switch keeps its value unless sent.

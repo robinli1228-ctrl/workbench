@@ -350,7 +350,7 @@ export class PlatformMemory {
   #roleInstructions(projectId) {
     let total = 0;
     const roles = [];
-    for (const role of this.db.listProject('roles', projectId).filter(role => role.enabled !== false && !role.archivedAt && String(role.instructions || '').trim())) {
+    for (const role of this.db.listProject('roles', projectId).filter(role => role.enabled && !role.archivedAt && String(role.instructions || '').trim())) {
       const instructions = clipBytes(role.instructions, ROLE_BYTES);
       if (total + bytes(instructions) > ROLES_BYTES) break;
       total += bytes(instructions);
@@ -365,17 +365,19 @@ export class PlatformMemory {
     // The project notes every role already gets are not organized into memory again. With notes kept automatically (the
     // project's switch, on by default) the organizer also sees what roles already get, so the notes do not repeat it.
     const project = this.db.get('projects', batch.projectId), projectNotes = projectNotesText(project?.description) || null;
-    const notesAuto = Boolean(project) && project.autoNotes !== false;
+    // Notes already over the limit are left to the person: the model would see only their start and drop the rest.
+    const notesAuto = Boolean(project) && project.autoNotes !== false && String(project.description ?? '').trim().length <= PROJECT_NOTES_LIMIT;
     let platformPrompt = notesAuto ? clipBytes(normalizePlatformSettings(this.db.get('settings', 'main')).platformPrompt || '', PLATFORM_PROMPT_BYTES) || null : null;
     let roles = notesAuto ? this.#roleInstructions(batch.projectId) : null;
     batch.notesBase = notesAuto ? String(project.description ?? '') : null;
     const build = () => executionText('platformMemory.organizerPrompt', { input: JSON.stringify({ types: MEMORY_TYPES, clis: MEMORY_RUNTIMES, devices, project: project?.name || null, chat: batch.conversation, notesAuto, projectNotes, platformPrompt, roles, agentsMd: agents, known, messages: batch.messages }) });
     let prompt = build();
-    // JSON escaping can push a full batch past the argument limit; drop context before any message.
-    while (bytes(prompt) > PROMPT_BYTES && known.length) { known.pop(); prompt = build(); }
-    if (bytes(prompt) > PROMPT_BYTES && agents) { agents = null; prompt = build(); }
+    // JSON escaping can push a full batch past the argument limit; drop context before any message. What is there only to
+    // keep the notes free of repeats goes first, so memory organizing does not get worse with the switch on.
     if (bytes(prompt) > PROMPT_BYTES && roles) { roles = null; prompt = build(); }
     if (bytes(prompt) > PROMPT_BYTES && platformPrompt) { platformPrompt = null; prompt = build(); }
+    while (bytes(prompt) > PROMPT_BYTES && known.length) { known.pop(); prompt = build(); }
+    if (bytes(prompt) > PROMPT_BYTES && agents) { agents = null; prompt = build(); }
     // Still too long: leave the last messages for the next batch (the watermark then stops before them).
     while (bytes(prompt) > PROMPT_BYTES && batch.messages.length > 1) { batch.messages.pop(); batch.seqs?.pop(); batch.throughSeq = batch.seqs?.at(-1) ?? batch.throughSeq; prompt = build(); }
     // The answer may only change entries the model was shown, and only as it saw them (see accept).
@@ -452,20 +454,28 @@ export class PlatformMemory {
     const project = this.db.get('projects', batch.projectId), next = notes.trim();
     if (!project || project.autoNotes === false || String(project.description ?? '') !== batch.notesBase) return false;
     if (!next || next.length > PROJECT_NOTES_LIMIT || next === String(project.description ?? '').trim()) return false;
+    // The notes are kept, not rewritten: an answer that drops most of their lines is refused.
+    const lines = text => String(text).split('\n').map(line => line.trim()).filter(Boolean);
+    const before = lines(project.description ?? ''), after = new Set(lines(next));
+    if (before.length >= 3 && before.filter(line => after.has(line)).length < before.length / 2) return false;
     const history = this.db.get('projectNotesRevisions', project.id)?.items || [];
-    this.db.put('projectNotesRevisions', { id: project.id, projectId: project.id, items: [...history, { text: String(project.description ?? ''), at: iso }].slice(-NOTES_REVISIONS) });
+    this.db.put('projectNotesRevisions', { id: project.id, projectId: project.id, items: [...history, { text: String(project.description ?? ''), wrote: next, at: iso }].slice(-NOTES_REVISIONS) });
     this.db.put('projects', { ...project, description: next, notesAutoAt: iso, updatedAt: iso });
     return true;
   }
 
-  /** Undo the last automatic update while the notes are still as the organizer left them. */
+  /**
+   * Undo the last automatic update while the notes are still as the organizer left them. Undoing again goes one more step
+   * back as long as the restored text was itself written by the organizer.
+   */
   undoNotes(projectId, time = this.clock()) {
     return this.db.transaction(() => {
       const project = this.db.get('projects', projectId), revisions = this.db.get('projectNotesRevisions', projectId);
-      const last = revisions?.items?.at(-1);
-      if (!project?.notesAutoAt || !last) throw new Error(tr('platformMemory.notesUndoUnavailable'));
-      this.db.put('projectNotesRevisions', { ...revisions, items: revisions.items.slice(0, -1) });
-      return this.db.put('projects', { ...project, description: last.text, notesAutoAt: null, updatedAt: time.toISOString() });
+      const items = revisions?.items || [], last = items.at(-1);
+      if (!project?.notesAutoAt || !last || (last.wrote !== undefined && String(project.description ?? '') !== last.wrote)) throw new Error(tr('platformMemory.notesUndoUnavailable'));
+      const earlier = items.at(-2);
+      this.db.put('projectNotesRevisions', { ...revisions, items: items.slice(0, -1) });
+      return this.db.put('projects', { ...project, description: last.text, notesAutoAt: earlier?.wrote === last.text ? earlier.at : null, updatedAt: time.toISOString() });
     });
   }
 
