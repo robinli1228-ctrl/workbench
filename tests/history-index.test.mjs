@@ -106,8 +106,9 @@ test('--steps finds what a role said and did during its turn: no tool output, no
   assert.equal(index.stepsProgress(), 1);
   const stepsOf = result => result.items.filter(item => item.source === 'step');
   const found = history.search(P, { query: 'left-pad', steps: true });
-  // The final answer is the run's result (found as before); the turn's own step is found as a step.
-  assert.deepEqual(found.items.map(item => [item.source, item.runId, item.at, item.step]), [['step', 'r2', 1, 'tool'], ['run', 'r2', undefined, undefined]]);
+  // The final answer is the run's result (found as before); the turn's own step is found as a step. The run's update time is
+  // the wall clock, so the two may come in either order.
+  assert.deepEqual(found.items.map(item => [item.source, item.runId, item.at, item.step]).sort((a, b) => a[0].localeCompare(b[0])), [['run', 'r2', undefined, undefined], ['step', 'r2', 1, 'tool']]);
   assert.match(stepsOf(found)[0].line, /npm install left-pad@1\.2/);
   assert.equal(stepsOf(found)[0].author, 'Builder');
   assert.deepEqual(stepsOf(history.search(P, { query: 'going back', steps: true })).map(item => item.at), [2]);
