@@ -8,6 +8,7 @@ import { assertNativeSessionIdle } from './native-sessions.mjs';
 import { nativeTerminalProject, projectTerminalLock } from './terminal-resume.mjs';
 import {folderAccessFor,nativeFolderAccess} from './folder-access.mjs';
 import {createHomeSideAsks} from './native-side-ask-home.mjs';
+import { projectNotesText } from './platform-prompts.mjs';
 import {groupSideAskSource,groupSideAskPreviousSource} from './group-side-ask.mjs';
 import {NativeAgentSwitches} from './native-agent-switch.mjs';
 
@@ -16,6 +17,23 @@ import {NativeAgentSwitches} from './native-agent-switch.mjs';
  * Takeover files reuse the Attachments storage/validation code but live in their own directory and record kind,
  * while project/native ownership and capacity use the existing shared terminal leases.
  */
+/**
+ * The project a session belongs to, as the Sessions page shows it: its group-chat role session, else the deepest bound
+ * project folder holding its working folder on that device. Two candidates at the same depth give none.
+ */
+export function nativeSessionProjectId(db,record,{nodeId,runtime,sessionId}){
+  if(!record)return null;
+  if(record.roleBinding?.projectId)return record.roleBinding.projectId;
+  const known=new Set(db.list('roleSessions').filter(s=>!s.historyClearedAt&&s.runtime===runtime&&s.nativeSessionId===sessionId&&s.nodeId===nodeId).map(s=>s.projectId).filter(Boolean));
+  if(known.size)return known.size===1?[...known][0]:null;
+  const ws=record.workspace;if(typeof ws!=='string'||!ws)return null;
+  const within=(root,path)=>path===root||path.startsWith(root.endsWith('/')?root:`${root}/`);
+  const hits=db.list('workspaces').filter(w=>w.nodeId===nodeId&&typeof w.localRoot==='string'&&w.localRoot&&within(w.localRoot,ws)).sort((a,b)=>b.localRoot.length-a.localRoot.length);
+  if(!hits.length)return null;
+  const ids=new Set(hits.filter(w=>w.localRoot.length===hits[0].localRoot.length).map(w=>w.projectId));
+  return ids.size===1?[...ids][0]:null;
+}
+
 export function createHomeNativeTurns({db,dataDir,send,online,change,busy=()=>false,sessionRecord,workerQuery,gitCredential=async()=>null,fsFenced=()=>false}) {
   const ownDb=Object.create(db,{
     get:{value:(kind,id)=>kind==='projects'&&String(id).startsWith('native:')?{id}:db.get(kind==='attachments'?'nativeTurnAttachments':kind,id)},
@@ -47,7 +65,9 @@ export function createHomeNativeTurns({db,dataDir,send,online,change,busy=()=>fa
     },
     closed(nodeId,m){const s=db.get('terminalSessions',m.leaseId);if(s&&s.nodeId===nodeId){db.put('terminalSessions',{...s,status:'released',processState:'released',releasedAt:new Date().toISOString()});finishTurns(nodeId,m.runtime,m.sessionId);}}
   };
-  const turns=new NativeTurnsHome({db,attachments,send,online,change,leases,gitCredential,fsFenced});
+  // A session in a project gets its project notes with the page instructions.
+  const projectNotesFor=identity=>{const id=nativeSessionProjectId(db,sessionRecord?.(identity.nodeId,identity.runtime,identity.sessionId),identity);return id?projectNotesText(db.get('projects',id)?.description):'';};
+  const turns=new NativeTurnsHome({db,attachments,send,online,change,leases,gitCredential,fsFenced,projectNotesFor});
   /** User sends and steers refresh live ownership, never infer that a process exited from an old failed turn. */
   async function refresh(nodeId,runtime,sessionId){
     const key=`${nodeId}/${runtime}/${sessionId}`,previous=db.get('nativeTakeovers',key);

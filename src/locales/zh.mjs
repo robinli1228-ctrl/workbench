@@ -1843,6 +1843,7 @@ wb 表示这个完整前缀；每次调用都使用本轮前缀，不复用历�
 - 不依赖后端的页面（原型、样例页、HTML 报告、SVG）：写成 .html 或 .svg 文件，资源用相对路径（Vite 构建用 base: './'），回复里写出文件路径。`,
   'minimal.identity': '当前通过 Workbench 执行，角色为 {name}（角色 ID：{roleId}）。',
   'minimal.projectNotes': '项目说明，在 Workbench 中为本项目所有角色维护：',
+  'minimal.projectNotesRemoved': '本项目现在没有项目说明，之前的项目说明不再适用。',
   'minimal.sharedReportDirectory': '共享报告目录（绝对路径）：{path}。获准公开的报告写入这里，不要写到仓库相对路径的 .workbench/docs 或临时工作区。未公开审核材料仍须保密；此路径不授予额外写权限。',
   'minimal.inputRepositoryVersions': '任务启动时的实际输入（工作目录 {cwd}）：{versions}。commit 是执行目录 HEAD；boundCommit 仅是当前项目的对照，不代表旧会话内的代码。代码任务先核对指定版本和这些实际路径，不静默更新旧目录。',
   'platformPrompts.independentReviewBoundary': `独立审核只读。核对指定版本，报告问题位置、触发条件、影响及证据，修复后核对新版本。结论写在回复里：通过、需要修改、无法核实或需要用户决定；只有非阻塞建议时才算通过。`,
