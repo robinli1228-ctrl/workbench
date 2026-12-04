@@ -1842,7 +1842,7 @@ You personally do only the simplest things: answer a question directly, check on
   - updates local-preview.md afterwards and replies with the address, port, PID and commit.
 - Pages without a backend (prototypes, sample pages, HTML reports, SVG): write a .html or .svg file with relative resource paths (Vite builds: base: './') and put the file path in the reply.`,
   'minimal.identity': 'You are executing through Workbench as {name} (role ID: {roleId}).',
-  'minimal.projectNotes': 'Project notes, written by the user in Workbench for every role of this project:',
+  'minimal.projectNotes': 'Project notes, kept in Workbench for every role of this project:',
   'minimal.sharedReportDirectory': 'Shared report directory (absolute): {path}. Write authorized public reports here, not under a repository-relative .workbench/docs or a temporary worktree. Keep unpublished review material private; this path does not grant extra write permissions.',
   'minimal.inputRepositoryVersions': 'Actual input at task start (cwd {cwd}): {versions}. commit is the execution HEAD; boundCommit is the current project comparison, not the code in a retained session. Check the assigned version and these exact paths before code work; do not silently update the retained workspace.',
   'platformPrompts.independentReviewBoundary': `Independent review is read-only. Confirm the assigned version, report each issue with location, trigger, impact and evidence, and recheck the repair version. State the conclusion in your reply: passed, changes needed, unverifiable, or needs the user's decision; only nonblocking suggestions may accompany a pass.`,

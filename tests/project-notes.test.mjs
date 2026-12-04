@@ -42,7 +42,7 @@ test('the notes are one instruction part between the platform prompt and the rol
   const run = { roleId: 'r', roleSnapshot: { name: '开发' } };
   const parts = executionInstructionComponents({ run, configuration: { platformPrompt: 'P', roleInstructions: 'R', supervisorPrompt: '', projectNotes: '接口统一用 JSON' } });
   assert.deepEqual(Object.keys(parts), ['identity', 'platform', 'project', 'role', 'supervisor']);
-  assert.match(parts.project, /^項目說明，由用戶在 Workbench 中寫給本項目的所有角色：\n/);
+  assert.match(parts.project, /^項目說明，在 Workbench 中爲本項目所有角色維護：\n/);
   assert.match(parts.project, /接口統一用 JSON$/);
   const empty = executionInstructionComponents({ run, configuration: { platformPrompt: 'P', roleInstructions: 'R', supervisorPrompt: '' } });
   assert.equal(empty.project, '', 'no notes, no part (and the joined instructions stay as before)');
