@@ -1515,7 +1515,7 @@ body:has(#platform-prompts-dialog[open]) .settings-page { overflow: hidden; }
 }
 
 /* Workbench layout: three aligned columns on desktop; on phones the chat canvas stays and the side drawers overlay it. */
-.mobile-panel-button, #mobile-device-count, .mobile-toolbar-slot, #mobile-drawer-backdrop { display: none; }
+.mobile-panel-button, #mobile-device-count, #mobile-drawer-backdrop { display: none; }
 .workspace-heading { min-width: 0; }
 .project-item { display: grid; grid-template-columns: 30px minmax(0, 1fr); align-items: center; gap: 10px; }
 .project-item-copy { min-width: 0; }
@@ -1589,11 +1589,8 @@ button.action-icon-button { display: inline-flex; align-items: center; justify-c
   .workspace-heading { text-align: center; }
   .topbar h1 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 17px; line-height: 1.5; }
   #mobile-device-count { display: block; color: #656c7d; font-size: 11px; margin-top: 2px; }
-  .mobile-toolbar-slot { display: block; order: 1; padding: 0 0 12px; }
-  .mobile-toolbar-slot .topbar-actions { justify-content: flex-end; gap: 8px; }
-  .mobile-toolbar-slot .version, .mobile-toolbar-slot .connection-note { display: none; }
-  .mobile-toolbar-slot .icon-button { width: 44px; height: 44px; padding: 11px; }
-  .mobile-toolbar-slot .icon-button svg { width: 20px; height: 20px; }
+  /* Phones have no top-bar actions (refresh, project settings, hide right panel). */
+  .topbar .topbar-actions { display: none; }
   body[data-project-sidebar] .brand { flex-direction: row; justify-content: flex-start; gap: 10px; min-height: 72px; padding: 12px 0; margin: 0 0 16px; border-bottom: 1px solid var(--line); flex-shrink: 0; }
   body[data-project-sidebar] .brand-copy { display: block; }
   body[data-project-sidebar] .project-list { display: grid; flex: 1; min-height: 0; overflow-y: auto; align-content: start; }
@@ -1743,7 +1740,6 @@ button.action-icon-button { display: inline-flex; align-items: center; justify-c
 @media (max-width:1000px) {
   body[data-mobile-panel] .node-sidebar { padding:0; overflow:hidden; }
   .inspector-header { order:0; height:54px; min-height:54px; }
-  .node-sidebar .mobile-toolbar-slot { order:1; flex-shrink:0; padding:8px 14px; }
   .inspector-panel { order:2; padding:12px 14px; }
   .inspector-tabs { order:3; padding-bottom:max(10px,env(safe-area-inset-bottom)); }
   .inspector-header .icon-button { width:36px; height:36px; }

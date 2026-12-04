@@ -202,9 +202,6 @@ function createMobileDrawers() {
   const panels = { projects: document.querySelector('.project-sidebar'), roles: document.querySelector('.node-sidebar') };
   const buttons = { projects: document.querySelector('#mobile-projects'), roles: document.querySelector('#mobile-roles') };
   const backdrop = document.querySelector('#mobile-drawer-backdrop');
-  const toolbar = document.querySelector('.topbar-actions');
-  const anchor = document.createComment('desktop toolbar');
-  toolbar.before(anchor);
   let previousFocus;
   const focusable = panel => [...panel.querySelectorAll('button:not(:disabled), a[href], input, select, textarea, [tabindex="0"]')].filter(node => node.getClientRects().length);
   function set(panel = 'chat') {
@@ -224,11 +221,7 @@ function createMobileDrawers() {
     });
     else if (wasOpen && previousFocus?.isConnected && !document.querySelector('dialog[open]')) previousFocus.focus({ preventScroll: true });
   }
-  function resize() {
-    if (media.matches) document.querySelector('.mobile-toolbar-slot').append(toolbar);
-    else anchor.after(toolbar);
-    set('chat');
-  }
+  function resize() { set('chat'); }
   // Restore focus after the visibility transition ends, since some browsers reject focus on the first animation frame.
   for (const [name, aside] of Object.entries(panels)) aside.addEventListener('transitionend', event => {
     if (event.target === aside && document.body.dataset.mobilePanel === name && !aside.contains(document.activeElement) && !document.querySelector('dialog[open]')) focusable(aside)[0]?.focus({ preventScroll: true });
