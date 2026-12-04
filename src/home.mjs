@@ -723,6 +723,7 @@ function pageFileMap() {
   files['/boot-cache.js']='boot-cache.js';
   files['/auto-save.js']='auto-save.js';
   files['/notification-settings.js']='notification-settings.js';
+  files['/back-navigation.js']='back-navigation.js';
   files['/share-settings.js']='share-settings.js';
   files['/native-history-timeline.js']='native-history-timeline.js';
   files['/native-session-groups.js']='native-session-groups.js';

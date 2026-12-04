@@ -601,6 +601,7 @@ export function createNativeSessionUI({api,documentPreview,getData,onModeChange,
   if(node){if(node.tagName==='DETAILS')node.open=true;node.classList.add('native-search-target');node.scrollIntoView({block:'center'});}
   renderFindBar(node?'':t('This match is further back: use Load older history to reach it.'));
  }
+ function closeFind(){findState=null;for(const old of timeline.root.querySelectorAll('.native-search-target'))old.classList.remove('native-search-target');content.querySelector('.native-find-bar')?.remove();}
  /** Above the transcript: which match is shown, with older (↑) and newer (↓) matches of this session. */
  function renderFindBar(message=''){
   content.querySelector('.native-find-bar')?.remove();
@@ -608,7 +609,7 @@ export function createNativeSessionUI({api,documentPreview,getData,onModeChange,
   const bar=el('div','native-find-bar'),label=el('span','',t('“{query}”: match {index} of {count}',{query:state.query,index:state.index+1,count:state.count}));label.translate=false;
   const button=(text,aria,disabled,action)=>{const b=el('button','secondary compact',text);b.type='button';b.setAttribute('aria-label',t(aria));b.title=t(aria);b.disabled=disabled;b.addEventListener('click',action);return b;};
   const older=button('↑','Older match',state.index>=state.ids.length-1,()=>{state.index++;void focusHit();}),newer=button('↓','Newer match',state.index<=0,()=>{state.index--;void focusHit();});
-  const close=el('button','icon-button');close.type='button';closeIcon(close,t('Close'));close.addEventListener('click',()=>{findState=null;for(const old of timeline.root.querySelectorAll('.native-search-target'))old.classList.remove('native-search-target');bar.remove();});
+  const close=el('button','icon-button');close.type='button';closeIcon(close,t('Close'));close.addEventListener('click',closeFind);
   bar.append(label,...(message?[el('small','',message)]:[]),older,newer,close);content.prepend(bar);
  }
  searchToggle.addEventListener('click',()=>setSearchOpen(!search.open));
@@ -1705,5 +1706,7 @@ const hasProcess=turn=>{const rows=processRows(turn);return rows.some(r=>r.kind=
  setInterval(()=>{if(Date.now()-lastRefresh>=30000)refresh();},30000);
  list.hidden=filters.hidden=note.hidden=content.hidden=side.hidden=true;
  return {active,// undefined: no session selected; null: the selected session is in no project.
+  // Back on a phone closes the match bar over the transcript while it shows.
+  findShown:()=>Boolean(content.querySelector('.native-find-bar')?.getClientRects().length),closeFind,
   currentProjectId:()=>selected?sessionProject(selected)?.id||null:undefined,openNew:(defaults={})=>openForm(null,defaults),sync(){const changed=populate(),visible=active();list.hidden=filters.hidden=note.hidden=side.hidden=gear.hidden=!visible;document.querySelector('#show-project-settings')?.toggleAttribute('hidden',visible);content.hidden=!visible||document.body.dataset.workspaceView==='settings';if(visible&&document.body.dataset.workspaceView!=='settings'){renderTitle();renderList();document.querySelector('#show-project-form').setAttribute('aria-label',t('New native session'));if(selected){renderSessionControls(selected);renderAgentDetails(selected);retryFailedReads(selected);}if(changed)refresh();takeover.recheck();}else document.querySelector('#show-project-form').setAttribute('aria-label',t('New project'));},refresh};
 }

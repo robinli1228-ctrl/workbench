@@ -48,6 +48,7 @@ import {createWorkspaceInspector,initWorkspaceColumns} from './workspace-inspect
 import {applyStateUpdate} from './state-data.js';
 import { TOKEN_KEY, readApiToken, saveApiToken } from './browser-token.js';
 import { elapsedEl, startElapsedTicker } from './elapsed.js';
+import { createBackNavigation } from './back-navigation.js';
 
 const DRAFT_KEY = 'agent-workbench.drafts';
 const COMMAND_KEY = 'agent-workbench.commands';
@@ -237,7 +238,7 @@ function createMobileDrawers() {
   document.addEventListener('keydown', event => {
     const panel = document.body.dataset.mobilePanel;
     if (!media.matches || panel === 'chat' || document.querySelector('dialog[open]')) return;
-    if (event.key === 'Escape') { event.preventDefault(); set('chat'); }
+    if (event.key === 'Escape' && !event.defaultPrevented) { event.preventDefault(); set('chat'); }
     if (event.key === 'Tab') {
       const items = focusable(panels[panel]);
       if (event.shiftKey && document.activeElement === items[0]) { event.preventDefault(); items.at(-1)?.focus(); }
@@ -301,6 +302,12 @@ const notificationUI=createNotificationSettings({api});
 const presence=startPresence({api,configured:()=>!document.documentElement.dataset.share&&notificationUI.configured(),
   chat:()=>document.body.dataset.navigationMode==='groups'&&app.view!=='settings'&&app.selectedProjectId?{projectId:app.selectedProjectId,conversationId:app.selectedConversationId||app.selectedProjectId}:null});
 if(!document.documentElement.dataset.share)void notificationUI.refresh();
+// The Android app's Back button asks the page first: close the top layer; at the main chat the app goes to the background.
+const backNavigation=createBackNavigation({layers:[
+  {open:()=>app.view==='settings',close:closeSettings},
+  {open:()=>!dom.projectFormPanel.hidden&&dom.projectFormPanel.getClientRects().length>0,close:()=>showProjectForm(false)},
+  {open:()=>nativeSessionUI.findShown(),close:()=>nativeSessionUI.closeFind()}]});
+window.workbenchBack=()=>backNavigation.back();
 function openSettings(value = 'general') {
   // A share link has no settings page (it is hidden), so entries that would open it do nothing there.
   if (document.documentElement.dataset.share) return;
