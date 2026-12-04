@@ -1649,7 +1649,10 @@ const server = http.createServer(async (req, res) => {
         return json(res,await workerQuery({nodeId:worker.id,projectId:project.id},'open_project_folder',binding.localRoot,15000));
       }
       if ((m = pathname.match(/^\/api\/projects\/([^/]+)$/)) && req.method === 'POST') {
-        const r = db.updateProject(m[1], await body(req)); change(); return json(res, r);
+        const input = await body(req);
+        // Undo the last automatic update of the project notes.
+        if (input.notesUndo === true) { const r = platformMemory.undoNotes(m[1]); change(); return json(res, r); }
+        const r = db.updateProject(m[1], input); change(); return json(res, r);
       }
       if ((m = pathname.match(/^\/api\/projects\/([^/]+)$/)) && req.method === 'DELETE') {
         const grants=db.list('folderGrants').filter(g=>g.scope===`project:${m[1]}`);

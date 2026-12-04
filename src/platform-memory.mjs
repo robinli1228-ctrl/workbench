@@ -2,7 +2,7 @@ import { randomUUID, createHash } from 'node:crypto';
 import { tr, isMessage } from './i18n.mjs';
 import OpenCC from 'opencc-js';
 import { executionText } from './input-language.mjs';
-import { projectNotesText } from './platform-prompts.mjs';
+import { projectNotesText, PROJECT_NOTES_LIMIT, normalizePlatformSettings } from './platform-prompts.mjs';
 
 /**
  * Platform memory: one set of short durable facts for the whole platform, shared by every project, role, CLI and device.
@@ -14,6 +14,8 @@ import { projectNotesText } from './platform-prompts.mjs';
 export const MEMORY_TYPES = ['decision', 'environment', 'credential', 'lesson', 'procedure', 'personal', 'other'];
 export const MEMORY_RUNTIMES = ['claude', 'codex', 'grok', 'agy'];
 // The prompt travels as one command-line argument (Linux caps one at 128 KiB), so the budgets are in UTF-8 bytes.
+// Project notes kept by the organizer: the texts it replaced, newest last, for undo.
+const NOTES_REVISIONS = 5, PLATFORM_PROMPT_BYTES = 12000, ROLE_BYTES = 3000, ROLES_BYTES = 16000;
 const CONTENT_LIMIT = 800, CREDENTIAL_LIMIT = 4000, MESSAGE_LIMIT = 4000, BATCH_BYTES = 60000, BATCH_MESSAGES = 60, KNOWN_LIMIT = 40, KNOWN_BYTES = 24000, AGENTS_BYTES = 18000, PROMPT_BYTES = 120000;
 const bytes = text => Buffer.byteLength(String(text || ''));
 /** Key-like strings (tokens, keys, passwords) in an entry; an organizer answer must not drop them from an account entry. */
@@ -344,16 +346,36 @@ export class PlatformMemory {
     return out;
   }
 
+  /** This project's enabled roles and their instructions, each and all clipped, for keeping the notes free of repeats. */
+  #roleInstructions(projectId) {
+    let total = 0;
+    const roles = [];
+    for (const role of this.db.listProject('roles', projectId).filter(role => role.enabled !== false && !role.archivedAt && String(role.instructions || '').trim())) {
+      const instructions = clipBytes(role.instructions, ROLE_BYTES);
+      if (total + bytes(instructions) > ROLES_BYTES) break;
+      total += bytes(instructions);
+      roles.push({ name: role.name || role.id, instructions });
+    }
+    return roles.length ? roles : null;
+  }
+
   prompt(batch, known, agentsMd) {
     const devices = this.db.list('workers').map(worker => worker.name).filter(Boolean);
     known = [...known];let agents = agentsMd ? clipBytes(agentsMd, AGENTS_BYTES) : null;
-    // The project notes every role already gets are not organized into memory again.
+    // The project notes every role already gets are not organized into memory again. With notes kept automatically (the
+    // project's switch, on by default) the organizer also sees what roles already get, so the notes do not repeat it.
     const project = this.db.get('projects', batch.projectId), projectNotes = projectNotesText(project?.description) || null;
-    const build = () => executionText('platformMemory.organizerPrompt', { input: JSON.stringify({ types: MEMORY_TYPES, clis: MEMORY_RUNTIMES, devices, project: project?.name || null, chat: batch.conversation, projectNotes, agentsMd: agents, known, messages: batch.messages }) });
+    const notesAuto = Boolean(project) && project.autoNotes !== false;
+    let platformPrompt = notesAuto ? clipBytes(normalizePlatformSettings(this.db.get('settings', 'main')).platformPrompt || '', PLATFORM_PROMPT_BYTES) || null : null;
+    let roles = notesAuto ? this.#roleInstructions(batch.projectId) : null;
+    batch.notesBase = notesAuto ? String(project.description ?? '') : null;
+    const build = () => executionText('platformMemory.organizerPrompt', { input: JSON.stringify({ types: MEMORY_TYPES, clis: MEMORY_RUNTIMES, devices, project: project?.name || null, chat: batch.conversation, notesAuto, projectNotes, platformPrompt, roles, agentsMd: agents, known, messages: batch.messages }) });
     let prompt = build();
     // JSON escaping can push a full batch past the argument limit; drop context before any message.
     while (bytes(prompt) > PROMPT_BYTES && known.length) { known.pop(); prompt = build(); }
     if (bytes(prompt) > PROMPT_BYTES && agents) { agents = null; prompt = build(); }
+    if (bytes(prompt) > PROMPT_BYTES && roles) { roles = null; prompt = build(); }
+    if (bytes(prompt) > PROMPT_BYTES && platformPrompt) { platformPrompt = null; prompt = build(); }
     // Still too long: leave the last messages for the next batch (the watermark then stops before them).
     while (bytes(prompt) > PROMPT_BYTES && batch.messages.length > 1) { batch.messages.pop(); batch.seqs?.pop(); batch.throughSeq = batch.seqs?.at(-1) ?? batch.throughSeq; prompt = build(); }
     // The answer may only change entries the model was shown, and only as it saw them (see accept).
@@ -412,10 +434,38 @@ export class PlatformMemory {
         this.db.put('memories', { ...entry, status: 'superseded', supersededBy: by && by.id !== entry.id ? by.id : null, updatedAt: iso });
         retired++;
       }
+      const notesUpdated = this.#acceptNotes(batch, output.notes, iso);
       const conversations = { ...(state.conversations || {}), [batch.conversationId]: { seq: batch.throughSeq, organizedAt: iso } };
       const stillFailing = Object.values(conversations).some(item => item.failures);
       this.db.put('memoryProgress', { ...state, conversations, ...(stillFailing ? {} : { lastError: null, failures: 0 }), retryAt: null });
-      return { added, updated, retired };
+      return { added, updated, retired, ...(notesUpdated ? { notesUpdated } : {}) };
+    });
+  }
+
+  /**
+   * New project notes from the organizer replace the old ones only while the switch is on, the notes are still what the
+   * model saw (a person's edit meanwhile wins), and the text is within the limit (too long is dropped, never cut). The
+   * replaced text is kept for undo.
+   */
+  #acceptNotes(batch, notes, iso) {
+    if (typeof notes !== 'string' || batch.notesBase === null || batch.notesBase === undefined) return false;
+    const project = this.db.get('projects', batch.projectId), next = notes.trim();
+    if (!project || project.autoNotes === false || String(project.description ?? '') !== batch.notesBase) return false;
+    if (!next || next.length > PROJECT_NOTES_LIMIT || next === String(project.description ?? '').trim()) return false;
+    const history = this.db.get('projectNotesRevisions', project.id)?.items || [];
+    this.db.put('projectNotesRevisions', { id: project.id, projectId: project.id, items: [...history, { text: String(project.description ?? ''), at: iso }].slice(-NOTES_REVISIONS) });
+    this.db.put('projects', { ...project, description: next, notesAutoAt: iso, updatedAt: iso });
+    return true;
+  }
+
+  /** Undo the last automatic update while the notes are still as the organizer left them. */
+  undoNotes(projectId, time = this.clock()) {
+    return this.db.transaction(() => {
+      const project = this.db.get('projects', projectId), revisions = this.db.get('projectNotesRevisions', projectId);
+      const last = revisions?.items?.at(-1);
+      if (!project?.notesAutoAt || !last) throw new Error(tr('platformMemory.notesUndoUnavailable'));
+      this.db.put('projectNotesRevisions', { ...revisions, items: revisions.items.slice(0, -1) });
+      return this.db.put('projects', { ...project, description: last.text, notesAutoAt: null, updatedAt: time.toISOString() });
     });
   }
 
