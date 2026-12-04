@@ -250,6 +250,13 @@ export function updatePlatformPrompts(record, input, now = new Date().toISOStrin
 }
 
 /** Platform rules come before role configuration; neither can override the permission and collaboration boundaries hard-coded in the runtime. */
+/** Project notes (the project's description) go to every role of the project with its instructions, at most this many characters. */
+export const PROJECT_NOTES_LIMIT = 4000;
+export function projectNotesText(value) {
+  const text = String(value ?? '').trim().slice(0, PROJECT_NOTES_LIMIT);
+  return /[\uD800-\uDBFF]$/.test(text) ? text.slice(0, -1) : text;
+}
+
 export function composeAgentInstructions(platformPrompt, roleInstructions) {
   const platform = retiredCommandGuidance(platformPrompt,'platform').trim();
   const role = retiredCommandGuidance(roleInstructions).trim();

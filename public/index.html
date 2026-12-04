@@ -113,7 +113,7 @@
             <label data-repository-mode="create">Create under<select name="hostingAccountId"></select></label>
             <label data-repository-mode="existing">Repository URL<input name="repositoryUrl" placeholder="https://github.com/owner/repo"></label>
             <div hidden><select name="nodeId"></select><input id="new-project-root" name="root"><button id="pick-project-folder" type="button">Select folder</button><input name="repoUrl"></div>
-            <label class="full-width">Description<textarea name="description" rows="3" placeholder="Optional; state the project goal"></textarea></label>
+            <label class="full-width">Project description<textarea name="description" rows="3" maxlength="4000" placeholder="Optional; state the project goal"></textarea></label>
             <div class="form-actions full-width">
               <button class="secondary" id="cancel-project" type="button">Cancel</button>
               <button class="primary" type="submit">Create project</button>
@@ -154,7 +154,7 @@
                   <form id="project-settings-form" class="form-grid settings-list-form">
                     <label>Project name<input name="name" required maxlength="80"></label>
                     <label>Project folder name<input id="project-folder-name" readonly></label>
-                    <label class="full-width">Project description<textarea name="description" rows="3" maxlength="12000"></textarea></label>
+                    <label class="full-width">Project description<textarea name="description" rows="3" maxlength="4000" aria-describedby="project-notes-count"></textarea><small id="project-notes-count" class="project-notes-count" aria-live="polite"></small></label>
                                       </form>
                   <p id="project-settings-feedback" class="settings-list-note" role="status" hidden></p>
                 </section>

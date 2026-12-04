@@ -5,7 +5,6 @@ import { promisify } from 'node:util';
 import { giteeRepository } from './repository.mjs';
 import { gitCredentialEnv } from './hosting.mjs';
 import { tr } from './i18n.mjs';
-import { ensureAgentsFiles } from './agents-md.mjs';
 import {gitPrintsAnything} from './git-changes.mjs';
 
 const exec = promisify(execFile);
@@ -51,7 +50,7 @@ export async function setupRepository(roots, input) {
     try { await git(root, ['merge-base', '--is-ancestor', input.containsCommit, 'HEAD']); }
     catch { throw new Error(tr('setupWorkspace.checkoutMissingBaselineWork', { commit: input.containsCommit.slice(0, 12) })); }
   }
-  const agentsMd = await ensureAgentsFiles(root);
+  // The repository is left as it is: no AGENTS.md or CLAUDE.md is added (project notes come from the project settings).
   return { localRoot: root, git: { head: await git(root, ['rev-parse', 'HEAD']).catch(() => null),
-    branch: await git(root, ['symbolic-ref', '--short', 'HEAD']).catch(() => 'detached'), dirty: await gitPrintsAnything(root, ['status', '--porcelain'], { env: { ...process.env, GIT_TERMINAL_PROMPT: '0' }, timeout: 60000 }) }, agentsMd };
+    branch: await git(root, ['symbolic-ref', '--short', 'HEAD']).catch(() => 'detached'), dirty: await gitPrintsAnything(root, ['status', '--porcelain'], { env: { ...process.env, GIT_TERMINAL_PROMPT: '0' }, timeout: 60000 }) } };
 }

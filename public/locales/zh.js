@@ -1717,6 +1717,8 @@ export default {
   'Project Information': '项目信息',
   'Manage the current project\'s description, repositories, workspace and scheduling. To manage devices and CLIs, use Basic Settings at the bottom left.': '管理当前项目的说明、仓库、工作区和调度配置。设备与 CLI 的管理请使用左下角基础设置。',
   'Project description': '项目说明',
+  'Sent to every role in this project · {count}/{limit}': '会发给本项目的每个角色 · {count}/{limit} 字',
+  'Sent to every role in this project · {count}/{limit}; the part over the limit is not sent': '会发给本项目的每个角色 · {count}/{limit} 字，超出的部分不会发送',
   "Permission scope": "权限范围",
   "Choose a permission scope": "请选择权限范围",
   "Project folder full access": "项目文件夹完全访问",

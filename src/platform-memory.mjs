@@ -2,6 +2,7 @@ import { randomUUID, createHash } from 'node:crypto';
 import { tr, isMessage } from './i18n.mjs';
 import OpenCC from 'opencc-js';
 import { executionText } from './input-language.mjs';
+import { projectNotesText } from './platform-prompts.mjs';
 
 /**
  * Platform memory: one set of short durable facts for the whole platform, shared by every project, role, CLI and device.
@@ -346,7 +347,9 @@ export class PlatformMemory {
   prompt(batch, known, agentsMd) {
     const devices = this.db.list('workers').map(worker => worker.name).filter(Boolean);
     known = [...known];let agents = agentsMd ? clipBytes(agentsMd, AGENTS_BYTES) : null;
-    const build = () => executionText('platformMemory.organizerPrompt', { input: JSON.stringify({ types: MEMORY_TYPES, clis: MEMORY_RUNTIMES, devices, project: this.db.get('projects', batch.projectId)?.name || null, chat: batch.conversation, agentsMd: agents, known, messages: batch.messages }) });
+    // The project notes every role already gets are not organized into memory again.
+    const project = this.db.get('projects', batch.projectId), projectNotes = projectNotesText(project?.description) || null;
+    const build = () => executionText('platformMemory.organizerPrompt', { input: JSON.stringify({ types: MEMORY_TYPES, clis: MEMORY_RUNTIMES, devices, project: project?.name || null, chat: batch.conversation, projectNotes, agentsMd: agents, known, messages: batch.messages }) });
     let prompt = build();
     // JSON escaping can push a full batch past the argument limit; drop context before any message.
     while (bytes(prompt) > PROMPT_BYTES && known.length) { known.pop(); prompt = build(); }

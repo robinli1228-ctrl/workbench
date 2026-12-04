@@ -1,4 +1,4 @@
-import { t } from './i18n.js';
+import { t, onLanguageChange } from './i18n.js';
 import { workerDisplayName } from './role-icons.js';
 import { createFolderControl } from './create-folder.js';
 import { saveConcurrentWrites } from './concurrent-writes.js';
@@ -220,6 +220,7 @@ export function projectSettings({ api, getData, getProject, getConversationId=()
     concurrentFeedback.hidden=true;showConcurrent();
     form.elements.name.value = p.name || '';
     form.elements.description.value = p.description || '';
+    notesCount();
     basicSaver.reset();
     feedback.hidden = true;
     folderFeedback.hidden = true; deleteFeedback.hidden = true;
@@ -247,6 +248,16 @@ export function projectSettings({ api, getData, getProject, getConversationId=()
     } catch (e) { deleteFeedback.textContent = e.message; deleteFeedback.hidden = false; }
     finally { busy = false; del.disabled = false; }
   });
+  // The description is the project notes every role of the project gets, up to 4000 characters (Home cuts a longer one).
+  const NOTES_LIMIT = 4000, notesNote = document.querySelector('#project-notes-count');
+  function notesCount() {
+    if (!notesNote) return;
+    const count = form.elements.description.value.length, over = count > NOTES_LIMIT;
+    notesNote.textContent = t(over ? 'Sent to every role in this project · {count}/{limit}; the part over the limit is not sent' : 'Sent to every role in this project · {count}/{limit}', { count, limit: NOTES_LIMIT });
+    notesNote.classList.toggle('is-over', over);
+  }
+  form.elements.description.addEventListener('input', notesCount);
+  onLanguageChange(notesCount);
   /** Name and description apply when a field is committed (blur or Enter); there is no Save button. */
   async function saveProjectSettings() {
     const name = String(form.elements.name.value || '').trim();
