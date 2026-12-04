@@ -74,7 +74,10 @@ export function executionInstructionComponents({run,configuration}) {
   // Only the template is converted to the sent script; the role name and ID are inserted afterwards, exactly as configured.
   const identity=sentText('minimal.identity',{name:run.roleSnapshot?.name||'',roleId:run.roleId});
   return {identity,
-    platform:traditionalInput(customExecutionPrompt(configuration.platformPrompt)),role:traditionalInput(retiredCommandGuidance(configuration.roleInstructions)),
+    platform:traditionalInput(customExecutionPrompt(configuration.platformPrompt)),
+    // Project notes: one part with its own version, so an unchanged text is not sent again and a change replaces it once.
+    project:configuration.projectNotes?`${sentText('minimal.projectNotes')}\n${traditionalInput(configuration.projectNotes)}`:'',
+    role:traditionalInput(retiredCommandGuidance(configuration.roleInstructions)),
     supervisor:traditionalInput(customExecutionPrompt(configuration.supervisorPrompt,'supervisor'))};
 }
 

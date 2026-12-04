@@ -13,7 +13,7 @@ import { setupRepository } from '../src/setup-workspace.mjs';
 import { RepositoryDevices } from '../src/project-repository-devices.mjs';
 
 const URL = 'https://gitee.com/xxxxx/demo.git';
-// Binding a folder commits its AGENTS.md/CLAUDE.md there; give this process a Git identity as a device would have.
+// Tests commit in their repositories; give this process a Git identity as a device would have.
 Object.assign(process.env, { GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@x', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@x' });
 const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', env: { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@x', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@x' } }).trim();
 const commit = async (cwd, file, text) => { await writeFile(join(cwd, file), text);git(cwd, 'add', '-A');git(cwd, 'commit', '-qm', text); };

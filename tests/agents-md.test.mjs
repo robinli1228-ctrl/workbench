@@ -1,4 +1,4 @@
-// Project memory lives in AGENTS.md only: init creates it without overwriting, and wb memory is gone.
+// AGENTS.md is made only on request (the Sessions page card); project init no longer creates it, and wb memory is gone.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, writeFileSync, rmSync, realpathSync } from 'node:fs';
@@ -12,10 +12,12 @@ const { prepareProjectSpace } = await import(pathToFileURL(join(root, 'src', 'pr
 const { ensureAgentsFiles } = await import(pathToFileURL(join(root, 'src', 'agents-md.mjs')).href);
 const i18n = await import(pathToFileURL(join(root, 'src', 'i18n.mjs')).href);
 
-test('project init creates AGENTS.md and a CLAUDE.md pointer when absent', async () => {
+test('on request, AGENTS.md and a CLAUDE.md pointer are made when absent; project init makes neither', async () => {
   const base = realpathSync(mkdtempSync(join(tmpdir(), 'wb-agents-')));
   try {
     const { localRoot } = await prepareProjectSpace([base], { projectId: 'p1', folder: 'demo' });
+    assert.throws(() => readFileSync(join(localRoot, 'AGENTS.md')), /ENOENT/);
+    assert.deepEqual((await ensureAgentsFiles(localRoot)).created, ['AGENTS.md', 'CLAUDE.md']);
     const agents = readFileSync(join(localRoot, 'AGENTS.md'), 'utf8');
     for (const h of ['## Project goal', '## Rules and conventions', '## Build and test commands', '## Key decisions']) assert.ok(agents.includes(h), h);
     assert.ok(agents.split('\n').length < 200);

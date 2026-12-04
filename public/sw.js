@@ -1,4 +1,4 @@
-const CACHE = 'agent-workbench-static-v223-release-260';
+const CACHE = 'agent-workbench-static-v224-release-261';
 const STATIC = [
   '/device-transport.js',
   '/native-side-ask.js', '/group-side-ask.js', '/source-sync-audit.js',

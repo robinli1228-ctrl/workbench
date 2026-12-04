@@ -27,7 +27,7 @@ Key terms:
 - **Project**: a logical container. Each device binds its own local folder (project settings → device bindings); folders are never shared across devices. Source sync keeps the bound folders of several devices consistent.
 - **Role**: device + CLI + model + reasoning effort + prompt. In the group chat, `@role` dispatches a task.
 - **Native session**: the CLI's own session (Claude: `~/.claude/projects/*/<id>.jsonl`, Codex: `~/.codex/sessions`, Grok: `~/.grok/sessions`). The Sessions page can take one over on the page (with a send queue) or continue it in iTerm; its working folder is fixed on the device that created it.
-- **Project memory `AGENTS.md`**: the single rules file in the project folder, plus a `CLAUDE.md` containing `@AGENTS.md`. Workbench creates both when it creates the project folder (only if absent, never overwritten). Every CLI reads them natively.
+- **Project notes and `AGENTS.md`**: the project description in the project settings (up to 4,000 characters) goes to every role of the project with its instructions. Workbench no longer creates `AGENTS.md` or `CLAUDE.md`; a repository's own files are still read by each CLI, and the Sessions page card can create them on request.
 
 ## 2. Requirements (every machine)
 
@@ -192,7 +192,7 @@ journalctl -u agent-workbench-worker -f          # logs
 
 1. **Basic settings**: every device online, CLIs and models detected; the language switch is here.
 2. **Hosting accounts** (optional): least-privilege GitHub / Gitee tokens (repository contents and pull requests), stored in a private file in Home's data directory. Role pushes and the Sessions page's Git credential come from here; a token is sent only to its repository's remote.
-3. **Create a project**: pick an online device, a logged-in CLI and a model as the manager, and a folder name. Workbench creates the folder on that device with `AGENTS.md` and `CLAUDE.md`.
+3. **Create a project**: pick an online device, a logged-in CLI and a model as the manager, and a folder name. Workbench creates the folder on that device (only its ownership marker inside).
 4. **Device bindings**: in project settings bind a folder on every participating device (created if missing). Source sync keeps them consistent: the whole bound folder is in scope (`outputs/`, `artifacts/`, `.workbench/docs` included), code repositories sync against their Git baseline, `.git` itself is not transferred, and simultaneous edits of one file land in the conflict list for a person to resolve.
 5. **Roles**: define roles by device / CLI / model / effort / prompt; dispatch with `@role` in the group chat. Queued messages sit above the composer; each can be steered (interrupt and run now) or cancelled.
 6. **Sessions page**: a new native session takes a device, a CLI, an optional project and a working folder. With a project the folder is `<project>/native-sessions/<title>`, created when opened; without one `<WORKSPACE_ROOT>/native-sessions`. "Allow all operations" maps to the CLI's permission bypass. Open on the page (the Worker starts the CLI headlessly) or prepare an iTerm launch. Once taken over: the button is Stop while a reply runs, becomes Send as soon as you type (the message queues); switching to iTerm or back runs in a dialog with confirmation and progress. Right panel: Overview (connection, model, effort, context with compact, quota), Files (named in replies, touched, outputs folder, project outputs), Resources (repository, AGENTS.md, working folder, session ID).
@@ -205,11 +205,11 @@ journalctl -u agent-workbench-worker -f          # logs
 | `.data/home/` (`DATA_DIR`) | Home SQLite, attachments, `worker-token` (0600), hosting account keys |
 | `.data/worker/` (`WORKER_DATA_DIR`) | Worker SQLite, device identity, outbox, sync cache and blobs |
 | `<project>/.worktrees/` | Git worktrees per run and the project baseline |
-| `<project>/AGENTS.md`, `CLAUDE.md` | Project rules and key decisions |
+| `<project>/AGENTS.md`, `CLAUDE.md` | A repository's own project rules (not created by Workbench) |
 | `<project>/.workbench/` | Hand-offs, temporary attachments, shared documents |
 | `<project>/native-sessions/<title>/` | Working folders of project-linked native sessions |
 
-- Keep Home/Worker runtime state, secrets and generated worktree checkouts out of Git. `AGENTS.md` and `CLAUDE.md` are project rules files; when Workbench creates them at a Git repository root, it commits them locally. Version other project documents and outputs according to the project's rules.
+- Keep Home/Worker runtime state, secrets and generated worktree checkouts out of Git. `AGENTS.md` and `CLAUDE.md` are project rules files; when the Sessions page card creates them at a Git repository root, it commits them locally. Version other project documents and outputs according to the project's rules.
 - Home listens on loopback by default; exposing it requires `API_TOKEN` and an HTTPS proxy.
 - Execution is limited to configured `WORKER_ROOTS` or directories explicitly granted to the current project or session. Human folder browsing on the local machine may extend beyond those execution roots; browsing does not grant an Agent access to the whole disk.
 - While a group-chat role runs in a folder, no native CLI may be opened in that folder tree; two native sessions may share a folder at the user's discretion.
@@ -240,6 +240,6 @@ journalctl -u agent-workbench-worker -f          # logs
 - [ ] Home reachable; `API_TOKEN` and HTTPS when not on loopback
 - [ ] Every Worker online, CLIs and models detected, `WORKER_ROOTS` / `WORKER_DATA_DIR` separate per Worker
 - [ ] Tunnel or reverse proxy runs as a service
-- [ ] At least one project: manager role works, every participating device has a bound folder, `AGENTS.md` exists
+- [ ] At least one project: manager role works, every participating device has a bound folder, project notes filled in
 - [ ] `@role` in the group chat dispatches and replies; the Sessions page can create, take over and hand over to iTerm
 - [ ] Tokens exist only in service environment files or Home's data directory; `git status` in the checkout is clean
