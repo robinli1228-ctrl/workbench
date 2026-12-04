@@ -39,7 +39,7 @@ export function buildRunContext({run,task,role={},environment={},conversation=nu
     ...(conversationTask?{conversationTask}:{}),
     instruction,schedulingRoster:(task?.schedulingRoster||[]).map(r=>({id:r.id,name:r.name})),steering:task?.steering||null,...(task?.roleSteer?{roleSteer:{byRole:task.roleSteer.byRole}}:{}),rules:{roleRevision:role.revision||null},environment,
     context:{status:conversation?.version?(uncovered.length||conversation.partialThrough?'supplemented':'ready'):'unavailable',version:conversation?.version||null,
-      organizer:organizer?{status:organizer.status,error:organizer.error||null,retryAt:organizer.retryAt||null}:null,
+      organizer:organizer?{status:organizer.status,error:organizer.error||null,retryAt:organizer.retryAt||null,...(organizer.skippedBatches?{skippedBatches:organizer.skippedBatches}:{})}:null,
       snapshotThroughMessageId:messages.at(-1)?.id||null,partialThrough:conversation?.partialThrough||null,
       updatedAt:conversation?.updatedAt||null,uncoveredCount:pending.length,excerptCount:uncovered.filter(m=>m.truncated).length,
       omittedCount:pending.length-uncovered.length,uncoveredRange:{firstMessageId:pending[0]?.id||null,lastMessageId:pending.at(-1)?.id||null},
@@ -180,6 +180,7 @@ export function renderRunPrompt(packet,{minimal=false}={}) {
       if(!fields.includes(key) && (!context[key] || (Array.isArray(context[key]) && !context[key].length)))lines.push(tr('runContext.groupChatBackgroundUpdateHas', { label }));
     }
   }
+  if(context.organizer?.skippedBatches)lines.push(tr('runContext.skippedOrganizerBatches',{count:context.organizer.skippedBatches}));
   if(context.recentSummary)lines.push(tr('runContext.groupChatBackgroundSummaryCovering', { status: context.status, p2: context.coveredThroughMessageId||tr('runContext.unknown2'), recentSummary: context.recentSummary }));
   if(context.goal?.text)lines.push(tr('runContext.goalFromGroupChatBackground', { text: context.goal.text }));
   if(context.constraints.length)lines.push(tr('runContext.persistentConstraints2', { p1: context.constraints.map(item=>`- ${item.text} [${item.sourceMessageIds?.join(',')||tr('runContext.sourceUnknown')}]`).join('\n') }));

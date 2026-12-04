@@ -4,6 +4,16 @@ import { tr, isMessage } from './i18n.mjs';
 import {groupConversationIdOfSession} from './group-conversations.mjs';
 
 const digest=value=>createHash('sha256').update(JSON.stringify(value)).digest('hex');
+const isTimeout=message=>isMessage(message,'conversationOrganizer.conversationOrganizerModelTimedOut') || isMessage(message,'home.nodeQueryTimedOut');
+// Hash only the material in this interval; an edit beyond it keeps the unchanged skipped text excluded.
+const rangeHash=(message,text)=>digest([message.sender,message.senderName,message.roleId,message.createdAt,text,(message.attachments||[]).map(a=>[a.id,a.name])]);
+/** Settings saves also update revision and timestamp. Only the source and the effective model invocation define a timeout streak. */
+function timeoutAttemptKey(job) {
+  if(!job.config)return job.inputFingerprint || job.id;
+  const {nodeId,runtime,model,effort,prompt}=job.config;
+  const instructions=!prompt || isMessage(prompt.trim(),'conversationOrganizer.youOnlyOrganizeConversationSpecified')?null:prompt;
+  return digest([job.snapshot.fingerprint,nodeId,runtime,model,effort||'',instructions]);
+}
 const now=()=>new Date().toISOString();
 const idFor=(projectId,conversationId)=>`${projectId}:${conversationId}`;
 
@@ -14,23 +24,52 @@ export class ConversationContext {
   read(projectId,conversationId) { return this.db.get('conversationContexts',idFor(projectId,conversationId)); }
 
   /** Batch in source order; a long message keeps a character cursor, and the full-message coverage position does not advance until it is fully read. */
-  snapshot(projectId,conversationId,sourceMessageId=null) {
-    const all=this.db.list('roomMessages').filter(m=>m.projectId===projectId && (m.conversationId||m.projectId)===conversationId && m.kind!=='summary');
-    const cutoff=sourceMessageId?all.findIndex(m=>m.id===sourceMessageId):all.length;
-    if(cutoff<0)throw new Error(tr('conversationContext.sourceMessageForRoundDoes'));
-    const messages=all.slice(0,cutoff);
+  snapshot(projectId,conversationId,sourceMessageId=null,throughMessageId=null) {
+    const position=id=>this.db.organizerMessagePosition(projectId,conversationId,id);
+    const cutoff=sourceMessageId?position(sourceMessageId):null;
+    if(sourceMessageId && cutoff==null)throw new Error(tr('conversationContext.sourceMessageForRoundDoes'));
+    const through=Math.min(cutoff==null?Number.MAX_SAFE_INTEGER:cutoff-1,
+      throughMessageId?(position(throughMessageId)??Number.MAX_SAFE_INTEGER):Number.MAX_SAFE_INTEGER);
     let prior=this.read(projectId,conversationId);
-    if(prior?.coveredThroughMessageId && !messages.some(m=>m.id===prior.coveredThroughMessageId))prior=null;
-    const index=prior?.coveredThroughMessageId?messages.findIndex(m=>m.id===prior.coveredThroughMessageId):-1;
+    let after=prior?.coveredThroughMessageId?position(prior.coveredThroughMessageId):0;
+    const rewind=after==null || after>through;
+    if(rewind){prior=null;after=0;}
+    const queue=this.db.get('summaryQueues',idFor(projectId,conversationId));
+    const skip=queue?.skipCursor;
+    let lastMessageId=prior?.coveredThroughMessageId||null,saved=prior?.partialThrough;
+    // A skipped range advances the reader only. Keep the accepted summary and its source boundary until the next success.
+    let lostSkip=false;
+    if(skip && skip.priorVersion===(prior?.version||null)) {
+      const full=skip.lastMessageId?position(skip.lastMessageId):0;
+      const last=skip.partialThrough?position(skip.partialThrough.messageId):full;
+      if(full!=null && full>=after && last!=null && last<=through) {
+        after=full;lastMessageId=skip.lastMessageId;saved=skip.partialThrough;
+      } else lostSkip=true;
+    }
     const snapshot={projectId,conversationId,prior,delta:[],recent:[],
-      roleSessions:this.db.list('roleSessions').filter(session=>session.projectId===projectId&&groupConversationIdOfSession(session)===conversationId).map(session=>({id:session.id,roleId:session.roleId,name:this.db.get('roles',session.roleId)?.name||session.roleId})),
-      lastMessageId:prior?.coveredThroughMessageId||null,partialThrough:null};
-    let budget=10000;
-    for(const message of messages.slice(index+1)) {
+      roleSessions:this.db.listProject('roleSessions',projectId).filter(session=>groupConversationIdOfSession(session)===conversationId).map(session=>({id:session.id,roleId:session.roleId,name:this.db.get('roles',session.roleId)?.name||session.roleId})),
+      lastMessageId,partialThrough:null,...(queue?.skippedBatches?{skippedBatches:queue.skippedBatches}:{})};
+    let budget=10000,gaps;
+    const checkGaps=queue?.skippedBatches && (rewind || lostSkip || sourceMessageId);
+    // Gap-only rows consume no input slots. SQLite streams the scoped index until we have up to twenty usable sources.
+    const limit=checkGaps || (queue?.skippedBatches && saved)?-1:20;
+    for(const message of this.db.organizerMessages(projectId,conversationId,after,through,limit)) {
       const text=String(message.text||''),version=digest(text);
-      const saved=prior?.partialThrough;
-      const start=saved?.messageId===message.id && saved.version===version?saved.offset:0;
-      let end=Math.min(text.length,start+budget);
+      let start=saved?.messageId===message.id && saved.version===version?saved.offset:0;
+      let stop=text.length;
+      if(checkGaps || (queue?.skippedBatches && saved?.messageId===message.id && saved.version!==version)) {
+        gaps??=this.db.organizerSkippedRanges(projectId,conversationId);
+        const ranges=gaps.get(message.id)||[];
+        let matched=false;
+        for(const range of ranges.toSorted((a,b)=>a.start-b.start)) {
+          if(range.end>text.length || range.end<start || rangeHash(message,text.slice(range.start,range.end))!==range.hash)continue;
+          matched=true;
+          if(range.start>start){stop=range.start;break;}
+          start=Math.max(start,range.end);
+        }
+        if(matched && start===text.length){snapshot.lastMessageId=message.id;continue;}
+      }
+      let end=Math.min(stop,start+budget);
       if(end<text.length && /[\uD800-\uDBFF]/.test(text[end-1]))end--;
       const item={id:message.id,sender:message.sender,senderName:message.senderName,roleId:message.roleId,createdAt:message.createdAt,
         text:text.slice(start,end),range:{start,end,totalLength:text.length},attachments:(message.attachments||[]).map(a=>({id:a.id,name:a.name}))};
@@ -57,8 +96,11 @@ export class ConversationContext {
       if(budget<=0 || snapshot.delta.length>=20)break;
     }
     // The recent window contains only sources actually read in this batch; later unread messages are not disguised as summarized material.
-    const lastIndex=messages.findIndex(m=>m.id===snapshot.lastMessageId);
-    snapshot.recent=messages.slice(Math.max(0,lastIndex-9),lastIndex+1).map(m=>({id:m.id,text:'',sender:m.sender}));
+    if(snapshot.lastMessageId) {
+      snapshot.recent=this.db.organizerRecent(projectId,conversationId,position(snapshot.lastMessageId));
+      // After a gap, only the current delta or the prior accepted summary can authorize a cited source ID.
+      if(snapshot.skippedBatches)snapshot.recent=snapshot.recent.filter(m=>snapshot.delta.some(d=>d.id===m.id) || prior?.sourceMessageIds?.includes(m.id));
+    }
     while(snapshot.recent.length) {try {organizerInput(snapshot);break;}catch {snapshot.recent.shift();}}
     snapshot.fingerprint=digest([prior?.version||null,snapshot.delta,snapshot.lastMessageId,snapshot.partialThrough]);
     return snapshot;
@@ -69,7 +111,7 @@ export class ConversationContext {
     const id=idFor(snapshot.projectId,snapshot.conversationId);
     const key=digest([snapshot.fingerprint,snapshot.prior?.version||null,config]);
     if(!snapshot.delta.length)return {id,status:'ready',result:snapshot.prior};
-    const pending=this.db.list('summaryJobs').find(j=>j.projectId===snapshot.projectId && j.conversationId===snapshot.conversationId && j.status==='running');
+    const pending=this.db.recentSummaryJobs(snapshot.projectId,snapshot.conversationId,'running',1)[0];
     if(pending)return pending;
     return this.db.put('summaryJobs',{id:randomUUID(),projectId:snapshot.projectId,conversationId:snapshot.conversationId,
       inputFingerprint:key,status:'running',snapshot,config,createdAt:now(),updatedAt:now()});
@@ -123,11 +165,52 @@ export class ConversationContext {
 
   /** A Home restart interrupts the organizing process, not the messages; accepted batches and unfinished cursors are kept. */
   recover() {
-    for(const job of this.db.list('summaryJobs').filter(j=>j.status==='running')) {
+    for(const job of this.db.runningSummaryJobs()) {
       this.db.put('summaryJobs',{...job,status:'interrupted',error:tr('conversationContext.homeRestartedUnconfirmedBatchWill'),updatedAt:now()});
       this.enqueue(job.projectId,job.conversationId);
     }
-    for(const queue of this.db.list('summaryQueues').filter(q=>q.status==='running'))this.db.put('summaryQueues',{...queue,status:'queued'});
+    for(const queue of this.db.list('summaryQueues')) {
+      if(queue.status==='running')this.db.put('summaryQueues',{...queue,status:'queued'});
+      // Old queues counted all errors together and stopped at three. Import only jobs with matching source evidence.
+      if(queue.status!=='failed' || !isTimeout(queue.error) || Object.hasOwn(queue,'timeoutSegment'))continue;
+      const jobs=this.db.lastSummaryAttempts(queue.projectId,queue.conversationId);
+      const job=jobs[0];
+      const currentVersion=this.read(queue.projectId,queue.conversationId)?.version||null;
+      if(job?.status!=='failed' || !job.snapshot?.delta?.length || !isTimeout(job.error) || currentVersion!==(job.snapshot.prior?.version||null)) {
+        this.db.put('summaryQueues',{...queue,status:'queued',failures:0,error:null,retryAt:null});
+        continue;
+      }
+      const segment={throughMessageId:job.snapshot.delta.at(-1).id,fingerprint:job.snapshot.fingerprint,attemptKey:timeoutAttemptKey(job),count:0};
+      for(const attempt of jobs) {
+        if(attempt.status!=='failed' || !isTimeout(attempt.error) || attempt.snapshot?.fingerprint!==segment.fingerprint || timeoutAttemptKey(attempt)!==segment.attemptKey)break;
+        segment.count++;
+      }
+      this.db.transaction(()=>{
+        if(segment.count===3 && this.skipTimedOut(queue,job))return;
+        this.db.put('summaryQueues',{...queue,status:'queued',failures:0,error:null,retryAt:null,timeoutSegment:segment.count<3?segment:null});
+      });
+    }
+  }
+
+  /** Persist the exact audited input and advance the separate reader cursor, atomically with releasing the queue. */
+  skipTimedOut(queue,job) {
+    const snapshot=job.snapshot,last=snapshot.delta.at(-1);
+    if((this.read(queue.projectId,queue.conversationId)?.version||null)!==(snapshot.prior?.version||null))return false;
+    let current;
+    try {current=this.snapshot(queue.projectId,queue.conversationId,null,last.id);}
+    catch(error) {
+      // A changed role roster may no longer fit even one character. Let normal queue processing report that failure.
+      if(isMessage(error.message,'conversationContext.fixedSummaryBackgroundHasUsed') || isMessage(error.message,'conversationOrganizer.messagesOrganizeExceedPerBatch'))return false;
+      throw error;
+    }
+    if(current.fingerprint!==snapshot.fingerprint)return false;
+    const updatedAt=now();
+    const skippedRanges=snapshot.delta.map(m=>({id:m.id,start:m.range.start,end:m.range.end,hash:rangeHash(m,m.text)}));
+    this.db.put('summaryJobs',{...job,status:'skipped',reason:'three_timeouts',timeoutCount:3,skippedRanges,updatedAt});
+    this.db.put('summaryQueues',{...queue,status:'queued',timeoutSegment:null,failures:0,retryAt:null,error:null,
+      skipCursor:{lastMessageId:snapshot.lastMessageId,partialThrough:snapshot.partialThrough,priorVersion:snapshot.prior?.version||null},
+      skippedBatches:(queue.skippedBatches||0)+1,lastSkippedJobId:job.id,updatedAt});
+    return true;
   }
 
   /** The background handles one batch at a time; capacity goes to working roles first, and a failure is retried at most twice on the same input. */
@@ -139,19 +222,22 @@ export class ConversationContext {
         if(!this.db.get('projects',queue.projectId))continue;
         const latest=this.db.latestConversationMessageId(queue.projectId,queue.conversationId);
         const configKey=digest(config),changed=queue.targetMessageId!==latest || queue.configKey!==configKey;
-        if(!changed && (queue.status==='idle' || queue.failures>=3 || Date.parse(queue.retryAt)>Date.now()))continue;
+        if(!changed && (queue.status==='idle' || queue.failures>=3))continue;
+        if((!changed || queue.timeoutSegment && queue.configKey===configKey) && Date.parse(queue.retryAt)>Date.now())continue;
         let job;
         try {
-          const snapshot=this.snapshot(queue.projectId,queue.conversationId);
-          if(!snapshot.delta.length){this.db.put('summaryQueues',{...queue,status:'idle',targetMessageId:latest,configKey,failures:0,error:null,updatedAt:now()});continue;}
+          const snapshot=this.snapshot(queue.projectId,queue.conversationId,null,queue.timeoutSegment?.throughMessageId);
+          if(!snapshot.delta.length){this.db.put('summaryQueues',{...queue,status:'idle',targetMessageId:latest,configKey,failures:0,error:null,timeoutSegment:null,retryAt:null,updatedAt:now()});continue;}
           job=this.start(snapshot,config);
           const working={...queue,status:'running',targetMessageId:latest,configKey,failures:changed?0:queue.failures,error:null,retryAt:null,updatedAt:now()};
           this.db.put('summaryQueues',working);change();
           const output=await query(job.snapshot,config);
           // The project may be deleted during the query; a late result must not revive it.
           if(!this.db.get('projects',queue.projectId))return;
-          this.accept(job.id,output);
-          this.db.put('summaryQueues',{...working,status:'queued',failures:0,updatedAt:now()});
+          this.db.transaction(()=>{
+            this.accept(job.id,output);
+            this.db.put('summaryQueues',{...working,status:'queued',failures:0,timeoutSegment:null,skipCursor:null,updatedAt:now()});
+          });
         } catch(error) {
           if(!this.db.get('projects',queue.projectId))return;
           if(job && isMessage(error.message,'conversationOrganizer.conversationOrganizingYieldedWorkTask')) {
@@ -159,10 +245,26 @@ export class ConversationContext {
             this.db.put('summaryQueues',{...queue,status:'queued',targetMessageId:latest,configKey,error:null,retryAt:new Date(Date.now()+5000).toISOString(),updatedAt:now()});
             change();return;
           }
-          if(job)this.fail(job.id,error.message);
-          const failures=(changed?0:queue.failures||0)+1;
-          this.db.put('summaryQueues',{...queue,status:'failed',targetMessageId:latest,configKey,failures,error:String(error.message).slice(0,300),
-            retryAt:new Date(Date.now()+(failures===1?60000:300000)).toISOString(),updatedAt:now()});
+          const message=String(error.message),timedOut=job && isTimeout(message);
+          this.db.transaction(()=>{
+            let segment=queue.timeoutSegment;
+            if(timedOut) {
+              const fingerprint=job.snapshot.fingerprint,attemptKey=timeoutAttemptKey(job);
+              const count=(segment?.attemptKey===attemptKey?segment.count:0)+1;
+              segment={fingerprint,attemptKey,throughMessageId:job.snapshot.delta.at(-1).id,count};
+              if(count>=3) {
+                if(this.skipTimedOut({...queue,targetMessageId:latest,configKey},{...job,error:message}))return;
+                segment=null; // The source changed while the timed-out request was in flight.
+              }
+            } else if(segment) {
+              // Keep the pinned source boundary for retry; an ordinary failure ends the timeout streak.
+              segment={...segment,count:0};
+            }
+            if(job)this.fail(job.id,message);
+            const failures=timedOut?0:(changed?0:queue.failures||0)+1;
+            this.db.put('summaryQueues',{...queue,status:'failed',targetMessageId:latest,configKey,timeoutSegment:segment||null,
+              failures,error:message.slice(0,300),retryAt:new Date(Date.now()+((segment?.count||failures)<=1?60000:300000)).toISOString(),updatedAt:now()});
+          });
         }
         change();return;
       }

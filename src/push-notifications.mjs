@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { tr } from './i18n.mjs';
 import { conversationIdOf } from './group-conversations.mjs';
 
@@ -147,6 +147,88 @@ export class PushNotifications {
     }
     if (message.sender === 'system' && message.kind === 'connection_lost') return { kind: 'failure', projectId, conversationId, role: '', text: message.text };
     return null;
+  }
+
+  /** Local attention starts at the first desktop visit. Later visits catch up from Home receipts, including while the app was closed. */
+  desktopInbox() {
+    const previous = this.db.get('pushNotifications', 'desktop');
+    const state = previous || { id: 'desktop', seq: this.db.latestReceiptSeq(), items: [] };
+    const receipts = this.db.receiptsSince(state.seq, 200);
+    for (const { seq, message } of receipts) {
+      state.seq = seq;
+      const item = this.#fromMessage(message);
+      if (!item) continue;
+      const run = message.id.startsWith('result-') ? this.db.get('runs', message.id.slice(7)) : null;
+      const key = run?.taskId || message.id;
+      if (item.kind === 'reply') {
+        if (run?.taskId && run.status === 'succeeded') state.items = state.items.filter(entry => entry.key !== key);
+        continue;
+      }
+      state.items = state.items.filter(entry => entry.key !== key);
+      const seenThrough = state.readThrough?.[JSON.stringify([item.projectId, item.conversationId])] || 0;
+      if (seq <= seenThrough) continue;
+      state.items.push({ id: message.id, seq, key, kind: item.kind, text: plainLine(item.text), role: item.role,
+        projectId: item.projectId, conversationId: item.conversationId, chat: this.#chatName(item.projectId, item.conversationId) });
+    }
+    if (!previous || receipts.length) this.db.put('pushNotifications', state);
+    const cards = [];
+    for (const card of this.db.pendingApprovals()) {
+      const run = this.db.get('runs', card.runId);
+      if (!run?.projectId || this.db.get('projects', run.projectId)?.systemConfig) continue;
+      const conversationId = conversationIdOf(run);
+      if (state.seenCards?.includes(card.id)) continue;
+      cards.push({ id: card.id, kind: 'approval', projectId: run.projectId, conversationId,
+        chat: this.#chatName(run.projectId, conversationId), role: run.roleSnapshot?.name || '', text: plainLine(cardText(card)) });
+    }
+    return [...cards, ...state.items.slice().reverse()];
+  }
+
+  /** A foreground owner view acknowledges only its confirmed chat snapshot. Reading a card never decides it. */
+  readDesktopChat({ projectId, conversationId, receiptCursor, approvalIds = [] }) {
+    if (typeof projectId !== 'string' || !projectId || typeof conversationId !== 'string' || !conversationId ||
+        !Number.isSafeInteger(receiptCursor) || receiptCursor < 0 || receiptCursor > this.db.latestReceiptSeq() ||
+        !Array.isArray(approvalIds) || approvalIds.length > 200 || approvalIds.some(id => typeof id !== 'string')) {
+      throw new Error('Invalid chat read receipt');
+    }
+    const state = this.db.get('pushNotifications', 'desktop');
+    if (!state) return false;
+    const key = JSON.stringify([projectId, conversationId]);
+    const previous = state.readThrough?.[key] || 0;
+    const cursor = Math.max(previous, receiptCursor);
+    const pending = this.db.pendingApprovals();
+    const seen = new Set(state.seenCards || []);
+    const seenCards = pending.filter(card => {
+      if (seen.has(card.id)) return true;
+      if (!approvalIds.includes(card.id)) return false;
+      const run = this.db.get('runs', card.runId);
+      return run?.projectId === projectId && conversationIdOf(run) === conversationId;
+    }).map(card => card.id).sort();
+    let legacySeqs;
+    const items = state.items.filter(item => {
+      if (item.projectId !== projectId || item.conversationId !== conversationId) return true;
+      const seq = item.seq ?? (legacySeqs ??= this.db.receiptSeqs(projectId)).get(item.id);
+      return seq === undefined || seq > cursor;
+    });
+    if (cursor === previous && items.length === state.items.length && JSON.stringify(seenCards) === JSON.stringify(state.seenCards || [])) return false;
+    this.db.put('pushNotifications', { ...state, items, seenCards, readThrough: { ...state.readThrough, [key]:cursor } });
+    return items.length !== state.items.length || seenCards.some(id => !seen.has(id));
+  }
+
+  /** Acknowledgement only removes the exact reminder seen by the user. Live approval cards follow their source status. */
+  acknowledgeDesktop(ids) {
+    if (!Array.isArray(ids) || ids.some(id => typeof id !== 'string')) throw new Error('Invalid reminder IDs');
+    const state = this.db.get('pushNotifications', 'desktop');
+    if (state) this.db.put('pushNotifications', { ...state, items: state.items.filter(item => !ids.includes(item.id)) });
+    return this.desktopInbox();
+  }
+
+  /** Replace an older test so repeated delivery checks do not accumulate as work. */
+  testDesktop() {
+    const state = this.db.get('pushNotifications', 'desktop');
+    if (!state) return;
+    const items = state.items.filter(item => item.kind !== 'test');
+    items.push({ id: randomUUID(), kind: 'test', chat: tr('push.appName'), text: tr('push.desktopTest') });
+    this.db.put('pushNotifications', { ...state, items });
   }
 
   #payload(config, item) {

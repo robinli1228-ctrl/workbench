@@ -47,7 +47,7 @@ export class SessionTools {
     if(offset && !version)throw new Error(tr('sessionTools.directoryversionRequiredContinueReadingSumma'));
     const conversationId=run.conversationId||run.projectId;
     const value=this.db.get('conversationContexts',`${run.projectId}:${conversationId}`);
-    const messages=this.db.list('roomMessages').filter(m=>m.projectId===run.projectId && (m.conversationId||m.projectId)===conversationId && m.kind!=='summary');
+    const messages=this.db.listProject('roomMessages',run.projectId).filter(m=>(m.conversationId||m.projectId)===conversationId && m.kind!=='summary');
     const {uncovered,...context}=buildRunContext({run,task:{},conversation:value,messages,organizer:this.db.get('summaryQueues',`${run.projectId}:${conversationId}`)}).context;
     const index=context.coveredThroughMessageId?messages.findIndex(m=>m.id===context.coveredThroughMessageId):-1;
     const pending=messages.slice(index+1).filter(m=>m.id!==run.sourceMessageId);

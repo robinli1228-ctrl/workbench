@@ -18,7 +18,7 @@ import {linkMedia,mediaCard,mediaPathMatches,mediaKindFromName,openMediaViewer,o
 import {createSidePreview,setSidePreviewOpener,sideButton,canOpenSide,openSide} from './side-preview.js';
 import {pastesAsFile,pastedTextName,isTextName} from './pasted-text.js';
 import {liveSceneRows} from './live-scene.js';
-import {SEND_LABELS,uncertainSend,sendStateOf,sendLocked,lookupFailureState,sameSend} from './send-state.js';
+import {SEND_LABELS,uncertainSend,sendStateOf,sendLocked,lookupFailureState,sameSend,createSendRecovery} from './send-state.js';
 import {stripAnsi} from './run-log-data.js';
 import {taskNotificationOf,cleanUserText,commandOf,isHistoryPrompt,isCompactSummary} from './history-prompt.js';
 import {cachedHistory,saveHistory,forgetHistory,compactHistoryPage} from './history-cache.js';
@@ -1238,25 +1238,28 @@ const hasProcess=turn=>{const rows=processRows(turn);return rows.some(r=>r.kind=
  /** Takeover reuses the group-chat composer behaviour: Enter sends, Shift+Enter breaks lines, paste/drag/attach uploads files. An unconfirmed send keeps Send disabled while the same message ID is looked up; only a confirmed absence allows a retry with that ID. */
  function createTakeover(){
   const stored=(name,fallback)=>{try{return JSON.parse(sessionStorage.getItem(name)||JSON.stringify(fallback));}catch{return fallback;}};
-  const consentKey='agent-workbench.native-takeover-v3-consent',on=new Set(stored(consentKey,[])),drafts=stored('agent-workbench.native-takeover-drafts',{}),operations=new Map();
+  const consentKey='agent-workbench.native-takeover-v3-consent',on=new Set(stored(consentKey,[])),operations=new Map();
+  const recovery=createSendRecovery('agent-workbench.native-takeover-drafts'),{drafts}=recovery;
   const draftKeys=new Map(),draftId=id=>draftKeys.get(id)||id;
   const returnedKey='agent-workbench.native-returned-chat',returned=new Set(stored(returnedKey,[]));
-  const save=()=>{try{sessionStorage.setItem(consentKey,JSON.stringify([...on]));sessionStorage.setItem(returnedKey,JSON.stringify([...returned]));sessionStorage.setItem('agent-workbench.native-takeover-drafts',JSON.stringify(drafts));}catch{}};
+  const saveConsent=()=>{try{sessionStorage.setItem(consentKey,JSON.stringify([...on]));sessionStorage.setItem(returnedKey,JSON.stringify([...returned]));}catch{}};
   const feed=el('div','native-takeover-feed'),shell=el('div','chat-composer-shell native-session-footer'),urls=new Map(),historyAnchors=new Map();
   let current=null,turns=[],poll=null,historyAt=0,historyEl=null,supported=true,fetchTicket=0,refreshRequest=null,residentState='closed',settings={model:null,effort:null},controls=false;
   const sessionKey=value=>value?`${value.nodeId}/${value.runtime}/${value.sessionId}`:'';
   const k=()=>sessionKey(current);
   /** Draft identity follows the conversation; execution receipts continue using exact native segment identities. */
   function bindConversation(value){const c=value?.conversationBinding;if(!c)return;const target=`conversation:${c.id}`;
-   const hasContent=d=>Boolean(d&&(d.text||d.attachments?.length||d.pending));
+   const hasContent=d=>Boolean(d&&(d.text||d.attachments?.length||d.pending));let consentChanged=false;
    for(const s of [...c.segments].reverse()){const id=`${c.nodeId}/${s.runtime}/${s.sessionId}`;draftKeys.set(id,target);
-    if(id!==target&&hasContent(drafts[id])&&!hasContent(drafts[target])){drafts[target]=drafts[id];delete drafts[id];}
-    if(on.has(id))on.add(sessionKey(value));if(returned.has(id))returned.add(sessionKey(value));}
-   save();}
+    if(hasContent(drafts[id])&&!hasContent(drafts[target])){drafts[target]=drafts[id];delete drafts[id];if(drafts[target].pending)recovery.save(id,target);}
+    const activeId=sessionKey(value);
+    if(on.has(id)&&!on.has(activeId)){on.add(activeId);consentChanged=true;}
+    if(returned.has(id)&&!returned.has(activeId)){returned.add(activeId);consentChanged=true;}}
+   if(consentChanged)saveConsent();}
   const isOn=value=>on.has(sessionKey(value));
   // 归还只开启输入界面，不授予工具执行权限；仍由发送时确认和后端占用检查决定能否执行。
   const canChat=value=>returned.has(sessionKey(value))&&getData().workers?.find(w=>w.id===value?.nodeId)?.capabilities?.nativeTurns===3;
-  function markReturned(value){const id=sessionKey(value);if(!value?.sessionId)return;returned.add(id);save();if(current&&k()===id){render();renderSide(current,current.sessionId,true);}}
+  function markReturned(value){const id=sessionKey(value);if(!value?.sessionId)return;returned.add(id);saveConsent();if(current&&k()===id){render();renderSide(current,current.sessionId,true);}}
   const operation=(id=k())=>{if(!operations.has(id))operations.set(id,{sending:false,uploads:0,releasing:false,message:''});return operations.get(id);};
   const isReleasing=value=>operation(sessionKey(value)).releasing;
   const activeTurn=()=>turns.find(x=>['queued','starting','running','waiting_user','stopping'].includes(x.status));
@@ -1265,24 +1268,23 @@ const hasProcess=turn=>{const rows=processRows(turn);return rows.some(r=>r.kind=
   const turnsUrl=()=>`${endpoint(current.nodeId)}/turns`;
   // Same send lifecycle as the group chat (send-state.js); the takeover API is idempotent by clientTurnId.
   const sendState=(d,op)=>sendStateOf(d,Boolean(op?.sending));
-  let checkedAt=0;
   /** Clear only what the confirmed send carried; text typed afterwards stays. */
   function settleTurn(id,sent){const d=drafts[draftId(id)];if(!d)return;
    if((d.text||'')===(sent.text||'')){drafts[draftId(id)]={text:'',attachments:[]};if(k()===id)input.value='';}
    else{const carried=new Set(sent.attachmentIds||[]);delete d.pending;delete d.sendState;delete d.sentAt;d.attachments=(d.attachments||[]).filter(a=>!carried.has(a.id));}
-   operation(id).message='';save();}
+   operation(id).message='';recovery.save(draftId(id));}
   /** Exact read-only receipt for the frozen clientTurnId in this session; only a confirmed absence re-enables Send. */
   async function verifyTurn(id){const d=drafts[draftId(id)],op=operation(id),value=current;if(!d?.pending||op.sending||op.verifying||d.sendState==='failed'||!value||k()!==id)return;
-   op.verifying=true;checkedAt=Date.now();const sent=d.pending;render();
+   op.verifying=true;op.checkedAt=Date.now();const sent=d.pending;render();
    try{const receipt=await api(`${endpoint(value.nodeId)}/turns?${new URLSearchParams({runtime:value.runtime,sessionId:value.sessionId,clientTurnId:sent.clientTurnId})}`);
     if(drafts[draftId(id)]?.pending?.clientTurnId!==sent.clientTurnId)return;
     if(receipt?.exists===true){const d=drafts[draftId(id)];confirmedSends.set(draftId(id),{pending:sent,attachments:d.attachments,sentAt:d.sentAt,confirmed:true});settleTurn(id,sent);void refresh();}else if(receipt?.exists===false)drafts[draftId(id)].sendState='failed';}
    catch(error){
     // An unreachable Home or 401/403/429 says nothing about the original POST: stay unknown and look again later.
     if(drafts[draftId(id)]?.pending?.clientTurnId===sent.clientTurnId)drafts[draftId(id)].sendState=lookupFailureState(error);op.message=t(error.message);}
-   finally{op.verifying=false;save();if(current&&k()===id)render();}}
+   finally{op.verifying=false;recovery.save(draftId(id));if(current&&k()===id)render();}}
   /** Redraws from the existing state refresh re-check an unknown send at most every few seconds; no new polling. */
-  function recheck(){if(!current)return;const d=drafts[draftId(k())];if(!d?.pending||d.sendState==='failed'||operation().sending||Date.now()-checkedAt<5000)return;void verifyTurn(k());}
+  function recheck(){if(!current)return;const d=drafts[draftId(k())],op=operation();if(!d?.pending||d.sendState==='failed'||op.sending||Date.now()-(op.checkedAt||0)<5000)return;void verifyTurn(k());}
   const draft=(id=k())=>drafts[draftId(id)]||={text:'',attachments:[]};
   const fileUrl=(nodeId,item)=>{const id=`${nodeId}:${item.id}`;if(!urls.has(id))urls.set(id,api(`${endpoint(nodeId)}/attachments/${encodeURIComponent(item.id)}`,{blob:true}).then(blob=>URL.createObjectURL(blob)).catch(e=>{urls.delete(id);throw e;}));return urls.get(id);};
   const revokeAttachment=(nodeId,id)=>{const key=`${nodeId}:${id}`,pending=urls.get(key);urls.delete(key);if(pending)void Promise.resolve(pending).then(url=>URL.revokeObjectURL(url)).catch(()=>{});};
@@ -1330,7 +1332,7 @@ const hasProcess=turn=>{const rows=processRows(turn);return rows.some(r=>r.kind=
    const eligible=readable&&value.canResume!==false&&!value.canReopen&&Boolean(value.workspace);
    if(!eligible){shell.remove();clearFeedMarks(historyEl);feedSignature='';markLatestDuration();return;}
    // The timeline may have moved its cached nodes and removed our saved-reply overlay even when their IDs are unchanged.
-   feedSignature='';if(shell.parentNode!==content)content.append(shell);render();void refresh();
+   feedSignature='';if(shell.parentNode!==content)content.append(shell);render();void refresh();recheck();
   }
   /** Turns already in native history keep their process next to the matching reply; others render as their own rows. */
   /** While a reply runs the turns are re-read every second. When only the live replies' own content changed, just those replies are
@@ -1459,7 +1461,7 @@ const hasProcess=turn=>{const rows=processRows(turn);return rows.some(r=>r.kind=
    }
    // The send on its way, drawn at once under its own id with what is known about it; Home's turn replaces it.
    {const d=pendingSend();if(d&&!queuesBehind()){const ids=new Set(d.pending.attachmentIds||[]),files=el('div','chat-attachments native-turn-files');for(const item of (d.attachments||[]).filter(a=>ids.has(a.id)))files.append(attachmentCard(item));
-    if(!d.sentAt){d.sentAt=new Date().toISOString();save();}
+    if(!d.sentAt){d.sentAt=new Date().toISOString();recovery.save(draftId(k()));}
     const row=chatRow('user',d.pending.text||'',current.runtime,d.sentAt,files.childElementCount?files:null),state=d.confirmed?'stored':sendState(d,operation(k()));row.dataset.role='user';row.classList.add('is-pending-send');if(state==='failed')row.classList.add('is-unsent');
     const label={sending:'Sending…',checking:'Checking…',offline:'Waiting for network…',failed:'Not sent'}[state];if(label){const note=el('span',state==='failed'?'nt-unsent-note':'nt-unsent-note is-pending',t(label)),tools=row.querySelector('.nt-prompt-tools');if(tools)tools.prepend(note);else row.append(note);}feed.append(row);}}
    markLatestDuration();}
@@ -1491,7 +1493,7 @@ const hasProcess=turn=>{const rows=processRows(turn);return rows.some(r=>r.kind=
    if(op.editing||op.sending||op.releasing||op.uploads)return;
    if(d.pending||d.text?.trim()||input.value.trim()||d.attachments?.length){op.message=t('Keep or send the current draft before editing a queued message');render();return;}
    op.editing=true;op.message='';queuePending.add(turn.id);render();
-   try{await api(`${turnsUrl()}/${encodeURIComponent(turn.id)}/withdraw`,{method:'POST',json:{}});d.text=turn.prompt||'';d.attachments=(turn.attachments||[]).map(a=>({...a,reused:true}));save();if(k()===id)await refresh();}
+   try{await api(`${turnsUrl()}/${encodeURIComponent(turn.id)}/withdraw`,{method:'POST',json:{}});d.text=turn.prompt||'';d.attachments=(turn.attachments||[]).map(a=>({...a,reused:true}));if(k()===id)await refresh();}
    catch(error){op.message=t(error.message);}
    finally{op.editing=false;queuePending.delete(turn.id);if(k()===id){render();input.focus();}}}
   /** The CLI's question card above the composer (public/ask-card.js). */
@@ -1533,9 +1535,10 @@ const hasProcess=turn=>{const rows=processRows(turn);return rows.some(r=>r.kind=
   /** Stop only while a reply runs and nothing is typed; with text or files the button sends, and Home queues the message. */
   function syncSendButton(){if(!current)return;const d=draft(),op=operation(),state=sendState(d,op),live=activeTurn(),stopping=live?.status==='stopping',typing=Boolean(input.value.trim())||Boolean(d.attachments?.length)||Boolean(d.pending);
    const stopMode=Boolean(live)&&!typing;
-   if(stopMode){sendButton.disabled=stopping||op.releasing||op.editing;setSend('stop',stopping?'Stopping…':'Stop');}
-   else{sendButton.disabled=op.sending||op.releasing||op.editing||op.uploads>0||sendLocked(state)||Boolean(op.verifying);setSend('send',SEND_LABELS[state]||'Send');}
-   input.placeholder=live?t('Reply in progress; Enter queues your message, Stop interrupts'):t('Message {tool}; replies continue this native session',{tool:names[current.runtime]||current.runtime});}
+   const disabled=stopMode?stopping||op.releasing||op.editing:op.sending||op.releasing||op.editing||op.uploads>0||sendLocked(state)||Boolean(op.verifying);
+   if(sendButton.disabled!==disabled)sendButton.disabled=disabled;
+   if(stopMode)setSend('stop',stopping?'Stopping…':'Stop');
+   else setSend('send',SEND_LABELS[state]||'Send');}
   let refocus=false;
   function render(){
    if(!current)return;const value=current,taken=isOn(value);renderFeed();renderSessionControls(value);
@@ -1543,24 +1546,31 @@ const hasProcess=turn=>{const rows=processRows(turn);return rows.some(r=>r.kind=
    const id=k(),d=draft(id),op=operation(id);
    // A pending send is drawn in the transcript as its own message, so the box shows neither its text nor its files.
    const boxText=d.pending?'':d.text||'';if(input.value!==boxText)input.value=boxText;
-   note.textContent=op.message||'';note.hidden=!note.textContent;note.classList.toggle('chat-bubble',Boolean(op.message));note.classList.toggle('is-error-card',Boolean(op.message));const state=sendState(d,op);
+   note.textContent=op.message||'';note.hidden=!note.textContent;note.classList.toggle('chat-bubble',Boolean(op.message));note.classList.toggle('is-error-card',Boolean(op.message));
    tray.replaceChildren();for(const item of d.pending?[]:d.attachments||[])tray.append(attachmentCard(item,()=>{if(!d.pending)void removeAttachment(id,value.nodeId,item);}));
    if(op.uploads)tray.append(el('span','attachment-uploading',t('Uploading attachments…')));tray.hidden=!tray.childElementCount;
+   const placeholder=activeTurn()?t('Reply in progress; Enter queues your message, Stop interrupts'):t('Message {tool}; replies continue this native session',{tool:names[current.runtime]||current.runtime});
+   if(input.placeholder!==placeholder)input.placeholder=placeholder;
    syncSendButton();renderQueue();renderAsk();
    // Disabling the textarea while a send is in flight drops focus; give it back once typing is possible again.
    const locked=op.sending||op.releasing||op.editing||Boolean(d.pending)||agentSwitchUI.busy(value);if(locked&&!input.disabled&&[input,sendButton].includes(document.activeElement))refocus=true;
    input.disabled=locked;attachButton.disabled=locked;
-   if(!shell.contains(form))shell.replaceChildren(queue,ask,form);if(input.value!==sizedFor)resize();
+   if(!shell.contains(form))shell.replaceChildren(queue,ask,form);resize();
    if(refocus&&!locked){refocus=false;if(document.activeElement===document.body||document.activeElement===sendButton)input.focus({preventScroll:true});}
   }
   async function endTakeover(value){const id=sessionKey(value),op=operation(id);if(op.releasing)return;op.releasing=true;op.message='';if(k()===id){render();renderSide(value,value.sessionId,true);}try{await api(`${endpoint(value.nodeId)}/takeover/release`,{method:'POST',json:{runtime:value.runtime,sessionId:value.sessionId}});if(k()===id)await refresh();else await onStateRefresh();}catch(error){op.releasing=false;op.message=t(error.message);if(k()===id){render();renderSide(value,value.sessionId,true);}}}
   async function removeAttachment(id,nodeId,item){const op=operation(id);op.message='';if(k()===id)render();try{
    // A file brought back by editing a queued message still belongs to that message's record; dropping it from the draft is enough.
-   if(!item.reused)await api(`${endpoint(nodeId)}/attachments/${encodeURIComponent(item.id)}`,{method:'DELETE'});const d=draft(id);d.attachments=(d.attachments||[]).filter(a=>a.id!==item.id);revokeAttachment(nodeId,item.id);save();}catch(error){op.message=t(error.message);}finally{if(k()===id)render();}}
-  const input=el('textarea');input.rows=1;input.setAttribute('aria-label',t('Chat message'));
+   if(!item.reused)await api(`${endpoint(nodeId)}/attachments/${encodeURIComponent(item.id)}`,{method:'DELETE'});const d=draft(id);d.attachments=(d.attachments||[]).filter(a=>a.id!==item.id);revokeAttachment(nodeId,item.id);}catch(error){op.message=t(error.message);}finally{if(k()===id)render();}}
+  const input=el('textarea','composer-auto-size');input.rows=1;input.setAttribute('aria-label',t('Chat message'));
   const sendButton=el('button','primary chat-send');sendButton.type='submit';
   /** Send and Stop are one icon button inside the field; the label lives in the tooltip and accessible name. */
-  const setSend=(kind,label)=>{sendButton.className=`${kind==='stop'?'danger':'primary'} chat-send`;sendButton.innerHTML=UI_ICON[kind];sendButton.title=t(label);sendButton.setAttribute('aria-label',t(label));};setSend('send','Send');
+  let sendKind;
+  function setSend(kind,label){
+   if(sendKind!==kind){sendKind=kind;sendButton.className=`${kind==='stop'?'danger':'primary'} chat-send`;sendButton.innerHTML=UI_ICON[kind];}
+   const title=t(label);if(sendButton.title!==title){sendButton.title=title;sendButton.setAttribute('aria-label',title);}
+  }
+  setSend('send','Send');
   sendButton.addEventListener('click',e=>{const live=activeTurn(),d=draft();if(!live||input.value.trim()||d.attachments?.length||d.pending)return;e.preventDefault();if(live.status!=='stopping')void stop(live);});
   const fileInput=el('input');fileInput.type='file';fileInput.multiple=true;fileInput.hidden=true;document.body.append(fileInput);
   const attachButton=el('button','native-attach');attachButton.type='button';attachButton.title=t('Upload an image or file');attachButton.setAttribute('aria-label',t('Upload file'));attachButton.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m8 12 6-6a3 3 0 0 1 4 4l-8 8a5 5 0 0 1-7-7l8-8M7 13l7-7"/></svg>';
@@ -1572,51 +1582,53 @@ const hasProcess=turn=>{const rows=processRows(turn);return rows.some(r=>r.kind=
    if(files.some(f=>!f.size||f.size>20*1024*1024)){op.message=t('Attachments cannot be empty; each file is limited to 20 MB');render();return;}
    if(!IMAGE_CLIS.has(runtime)&&files.some(f=>f.type.startsWith('image/'))){op.message=t('{tool} cannot receive images here; files are passed as paths',{tool:names[runtime]});render();return;}
    op.uploads+=files.length;render();
-   for(const file of files){let uploaded=null;try{uploaded=await api(`${endpoint(nodeId)}/attachments`,{method:'POST',body:file,headers:{'Content-Type':'application/octet-stream','X-File-Name':encodeURIComponent(file.name||'pasted-image.png')}});if(!IMAGE_CLIS.has(runtime)&&uploaded.mime.startsWith('image/'))throw Error('This CLI cannot receive images in a takeover; send files or use iTerm');(d.attachments||=[]).push({id:uploaded.id,name:uploaded.name,mime:uploaded.mime,size:uploaded.size});save();}catch(error){if(uploaded)void api(`${endpoint(nodeId)}/attachments/${encodeURIComponent(uploaded.id)}`,{method:'DELETE'}).catch(()=>{});op.message=t(error.message);onFailed?.(error);}finally{op.uploads--;if(k()===id)render();}}}
+   for(const file of files){let uploaded=null;try{uploaded=await api(`${endpoint(nodeId)}/attachments`,{method:'POST',body:file,headers:{'Content-Type':'application/octet-stream','X-File-Name':encodeURIComponent(file.name||'pasted-image.png')}});if(!IMAGE_CLIS.has(runtime)&&uploaded.mime.startsWith('image/'))throw Error('This CLI cannot receive images in a takeover; send files or use iTerm');(d.attachments||=[]).push({id:uploaded.id,name:uploaded.name,mime:uploaded.mime,size:uploaded.size});}catch(error){if(uploaded)void api(`${endpoint(nodeId)}/attachments/${encodeURIComponent(uploaded.id)}`,{method:'DELETE'}).catch(()=>{});op.message=t(error.message);onFailed?.(error);}finally{op.uploads--;if(k()===id)render();}}}
   /** Pasted text over 200 characters goes in as a text attachment so the box stays short; a failed upload puts the text back where it was pasted. */
   function pasteAsFile(text){if(!current||!pastesAsFile(text))return false;const id=k(),d=draft(id),op=operation(id);if(op.sending||op.releasing||op.editing||d.pending)return false;
    if((d.attachments?.length||0)+op.uploads>=6){op.message=t('Attachments are full; the long text stays in the input box. Remove an attachment first');render();return false;}
    const file=new File([text],pastedTextName(text),{type:'text/markdown'});if(file.size>20*1024*1024){op.message=t('Text exceeds the 20 MB per-attachment limit; the original is kept, please split it before sending');render();return false;}
    const start=input.selectionStart??input.value.length,end=input.selectionEnd??start,before=input.value.slice(0,start),after=input.value.slice(end);
-   input.value=before+after;input.setSelectionRange(start,start);d.text=input.value;save();resize();
-   void upload([file],{onFailed:error=>{const now=draft(id);now.text=now.text===before+after?before+text+after:`${now.text?`${now.text}\n`:''}${text}`;save();if(k()===id){input.value=now.text;resize();}op.message=t('The pasted text could not become an attachment ({message}); it is back in the input box',{message:t(error.message)});}});
+   input.value=before+after;input.setSelectionRange(start,start);d.text=input.value;resize();
+   void upload([file],{onFailed:error=>{const now=draft(id);now.text=now.text===before+after?before+text+after:`${now.text?`${now.text}\n`:''}${text}`;if(k()===id){input.value=now.text;resize();}op.message=t('The pasted text could not become an attachment ({message}); it is back in the input box',{message:t(error.message)});}});
    return true;}
   input.addEventListener('paste',e=>{const files=[...(e.clipboardData?.files||[])];if(files.length){e.preventDefault();void upload(files);return;}if(pasteAsFile(e.clipboardData?.getData('text/plain')||''))e.preventDefault();});
   shell.addEventListener('dragover',e=>{if(e.dataTransfer?.types.includes('Files')){e.preventDefault();shell.classList.add('is-dragging');}});
   shell.addEventListener('dragleave',()=>shell.classList.remove('is-dragging'));
   shell.addEventListener('drop',e=>{shell.classList.remove('is-dragging');if(e.dataTransfer?.files.length&&current&&(isOn(current)||canChat(current))){e.preventDefault();void upload(e.dataTransfer.files);}});
-  // Measuring the box forces a layout; on redraws it is measured again only when its text changed.
-  let sizedFor=null;const resize=()=>{sizedFor=input.value;input.style.height='auto';input.style.height=`${Math.min(120,Math.max(36,input.scrollHeight))}px`;};
-  window.addEventListener('resize',()=>{if(input.isConnected)resize();});
-  input.addEventListener('input',()=>{draft().text=input.value;save();resize();syncSendButton();});
-  input.addEventListener('keydown',e=>{if(window.matchMedia('(max-width: 1000px)').matches)return;if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing&&!sendButton.disabled){e.preventDefault();input.form?.requestSubmit();}});
+  // Engines without field-sizing still grow the input up to its CSS height limit.
+  const manualInputSizing=!CSS.supports('field-sizing','content');
+  let sizedFor=null;
+  function resize(){if(!manualInputSizing||input.value===sizedFor)return;sizedFor=input.value;input.style.height='auto';input.style.height=`${input.scrollHeight}px`;}
+  if(manualInputSizing)window.addEventListener('resize',()=>{sizedFor=null;if(input.isConnected)resize();});
+  input.addEventListener('input',()=>{draft().text=input.value;resize();syncSendButton();});
+  input.addEventListener('keydown',e=>{if(window.matchMedia('(max-width: 1000px)').matches)return;if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing&&e.keyCode!==229&&!sendButton.disabled){e.preventDefault();input.form?.requestSubmit();}});
   async function submit(){if(!current||agentSwitchUI.busy(current))return;const id=k(),value=current,d=draft(id),op=operation(id);if(op.sending||op.releasing||op.editing||op.uploads)return;
    // An in-flight or unknown send is only looked up again (click, double click, Enter); it is never resent with a new ID.
    if(d.pending&&d.sendState!=='failed'){void verifyTurn(id);return;}
    if(!d.pending&&!input.value.trim()&&!d.attachments?.length)return;op.message='';
-   if(!isOn(value)){on.add(id);save();}
+   if(!isOn(value)){on.add(id);saveConsent();}
    if(!d.pending){const payload={text:input.value,attachmentIds:(d.attachments||[]).map(a=>a.id)};
     // A retry of exactly the content Home rejected keeps its id; any edit gets a new id, never the old one.
     d.pending={clientTurnId:sameSend(d.rejected?.payload,payload)?d.rejected.clientTurnId:crypto.randomUUID(),...payload};}
-   delete d.rejected;d.sendState='sending';d.sentAt||=new Date().toISOString();const sent=d.pending;save();op.sending=true;render();if(k()===id)scroll.scrollTop=scroll.scrollHeight;
+   delete d.rejected;d.sendState='sending';d.sentAt||=new Date().toISOString();const sent=d.pending;recovery.save(draftId(id));op.sending=true;render();if(k()===id)scroll.scrollTop=scroll.scrollHeight;
    try{const turn=await api(`${endpoint(value.nodeId)}/turns`,{method:'POST',json:{runtime:value.runtime,sessionId:value.sessionId,allowAll:true,...d.pending}});drafts[draftId(id)]={text:'',attachments:[]};if(k()===id){fetchTicket++;input.value='';turns=[...turns.filter(x=>x.id!==turn.id),turn];}}
    catch(error){if(uncertainSend(error))d.sendState='checking';else{const {clientTurnId,...payload}=sent;d.rejected={clientTurnId,payload};delete d.pending;delete d.sendState;delete d.sentAt;}op.message=t(error.message);}
-   finally{op.sending=false;save();if(current){render();schedule();if(k()===id)scroll.scrollTop=scroll.scrollHeight;if(drafts[draftId(id)]?.pending&&drafts[draftId(id)].sendState==='checking')void verifyTurn(id);}}}
+   finally{op.sending=false;recovery.save(draftId(id));if(current){render();schedule();if(k()===id)scroll.scrollTop=scroll.scrollHeight;if(drafts[draftId(id)]?.pending&&drafts[draftId(id)].sendState==='checking')void verifyTurn(id);}}}
   async function stop(turn){const op=operation();try{const next=await api(`${turnsUrl()}/${encodeURIComponent(turn.id)}/stop`,{method:'POST',json:{}});turns=turns.map(x=>x.id===next.id?next:x);render();}catch(error){op.message=t(error.message);render();}}
   /** 同一会话代次只保留一个在途读取，慢请求完成前的轮询不再作废它。 */
   async function refresh(){if(!current||!active())return;const id=k();if(refreshRequest?.id===id&&refreshRequest.ticket===fetchTicket)return;
-   const ticket=++fetchTicket,request=refreshRequest={id,ticket},op=operation(id);try{const result=await api(`${turnsUrl()}?${new URLSearchParams({runtime:current.runtime,sessionId:current.sessionId})}`);if(ticket!==fetchTicket||k()!==id)return;const wasActive=Boolean(activeTurn()),bottom=scroll.scrollHeight-scroll.scrollTop-scroll.clientHeight<80;supported=result.supported!==false;controls=result.controls===true;settings=result.settings||{model:null,effort:null};residentState=result.process||'closed';turns=result.items||[];queueState=result.queue||null;{const d=drafts[draftId(id)];if(d?.pending&&!op.sending&&turns.some(x=>x.clientTurnId===d.pending.clientTurnId))settleTurn(id,d.pending);}if(op.releasing&&result.process==='closed'){op.releasing=false;on.delete(id);returned.add(id);save();await onStateRefresh();if(ticket!==fetchTicket||k()!==id)return;}render();renderSide(current,current.sessionId,true);if(wasActive&&!activeTurn()&&selected)void read(selected,{quiet:true});if(bottom)scroll.scrollTop=scroll.scrollHeight;}catch(error){if(ticket!==fetchTicket||k()!==id)return;op.message=t(error.message);render();}
+   const ticket=++fetchTicket,request=refreshRequest={id,ticket},op=operation(id);try{const result=await api(`${turnsUrl()}?${new URLSearchParams({runtime:current.runtime,sessionId:current.sessionId})}`);if(ticket!==fetchTicket||k()!==id)return;const wasActive=Boolean(activeTurn()),bottom=scroll.scrollHeight-scroll.scrollTop-scroll.clientHeight<80;supported=result.supported!==false;controls=result.controls===true;settings=result.settings||{model:null,effort:null};residentState=result.process||'closed';turns=result.items||[];queueState=result.queue||null;{const d=drafts[draftId(id)];if(d?.pending&&!op.sending&&turns.some(x=>x.clientTurnId===d.pending.clientTurnId))settleTurn(id,d.pending);}if(op.releasing&&result.process==='closed'){op.releasing=false;on.delete(id);returned.add(id);saveConsent();await onStateRefresh();if(ticket!==fetchTicket||k()!==id)return;}render();renderSide(current,current.sessionId,true);if(wasActive&&!activeTurn()&&selected)void read(selected,{quiet:true});if(bottom)scroll.scrollTop=scroll.scrollHeight;}catch(error){if(ticket!==fetchTicket||k()!==id)return;op.message=t(error.message);render();}
    finally{if(refreshRequest===request){refreshRequest=null;if(ticket===fetchTicket&&k()===id)schedule();}}}
   function schedule(){clearInterval(poll);poll=null;if(active()&&current&&(activeTurn()||turns.some(x=>x.status==='waiting')||operation().releasing||confirmedSends.has(draftId(k()))))poll=setInterval(()=>{if(!document.hidden)void refresh();},1000);}
   /** Start chatting here without an extra permission prompt; terminal handover keeps its separate ownership checks. */
-  function enable(value,{focus=true}={}){if(!value?.sessionId)return false;const id=sessionKey(value);if(!on.has(id)){on.add(id);save();}if(current&&k()===id){render();renderSide(value,value.sessionId,true);if(focus)input.focus();}return true;}
+  function enable(value,{focus=true}={}){if(!value?.sessionId)return false;const id=sessionKey(value);if(!on.has(id)){on.add(id);saveConsent();}if(current&&k()===id){render();renderSide(value,value.sessionId,true);if(focus)input.focus();}return true;}
   /** Files touched by this session's page turns, newest turn first; an edit or write wins over a read of the same path. */
   function files(){const seen=new Map();for(const turn of [...turns].reverse()){if(turn.control)continue;for(const chip of fileChips(stepsOf(turn).steps)){const prior=seen.get(chip.path);if(!prior||prior.step.kind==='read'&&chip.step.kind!=='read')seen.set(chip.path,chip);}}return [...seen.values()];}
   /** Latest context snapshot of the current session from its page turns. */
   function contextSample(){for(const turn of [...turns].reverse())if(turn.contextUsage)return turn.contextUsage;return null;}
   async function saveSetting(field,value,extra={}){if(!current)return null;const id=k(),op=operation(id);op.message='';try{const result=await api(`${endpoint(current.nodeId)}/settings`,{method:'POST',json:{runtime:current.runtime,sessionId:current.sessionId,[field]:value||null,...extra}});settings={...settings,model:result.model||null,effort:result.effort||null,hostingAccountId:result.hostingAccountId||null,repoUrl:result.repoUrl||null};await refresh();return result;}catch(error){op.message=t(error.message);render();renderSide(current,current.sessionId,true);return null;}}
   async function compact(){if(!current||activeTurn())return;const id=k(),op=operation(id);op.message='';try{const turn=await api(`${turnsUrl()}`,{method:'POST',json:{runtime:current.runtime,sessionId:current.sessionId,allowAll:true,clientTurnId:crypto.randomUUID(),control:'compact'}});turns=[...turns.filter(x=>x.id!==turn.id),turn];render();schedule();}catch(error){op.message=t(error.message);render();}}
-  return {feed,attach,detach,suspend,resume,isOn,enable,bindConversation,render,switchBusy:value=>{const id=sessionKey(value),op=operation(id);return releaseDisabled(value)||Boolean(drafts[draftId(id)]?.pending)||Boolean(op.verifying)||Boolean(id===k()&&turns.some(x=>x.status==='waiting'));},adopt:value=>{if(!value?.sessionId)return;on.add(sessionKey(value));save();},canChat,renderFeed,returned:markReturned,isReleasing,releaseDisabled,feedback:value=>operation(sessionKey(value)).message,release:endTakeover,refresh,recheck,
+  return {feed,attach,detach,suspend,resume,isOn,enable,bindConversation,render,switchBusy:value=>{const id=sessionKey(value),op=operation(id);return releaseDisabled(value)||Boolean(drafts[draftId(id)]?.pending)||Boolean(op.verifying)||Boolean(id===k()&&turns.some(x=>x.status==='waiting'));},adopt:value=>{if(!value?.sessionId)return;on.add(sessionKey(value));saveConsent();},canChat,renderFeed,returned:markReturned,isReleasing,releaseDisabled,feedback:value=>operation(sessionKey(value)).message,release:endTakeover,refresh,recheck,
    files,contextSample,settings:()=>settings,controls:()=>controls,busy:()=>Boolean(activeTurn()),saveSetting,compact,turns:()=>turns};
  }
  const dialog=el('dialog','settings-edit-dialog native-session-dialog');dialog.id='native-session-dialog';document.body.append(dialog);

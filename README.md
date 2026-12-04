@@ -12,6 +12,8 @@ Workbench keeps assignments, feedback, code deliveries, and artifacts in one pro
 
 > Development preview (`0.4.0`), intended for a single trusted operator or a small trusted team. Workbench drives native CLIs; model access, billing, and quotas follow each provider's terms. See [current boundaries](#limitations-and-roadmap).
 
+Unsent group and Sessions-page text stays available while switching chats within the open page. Refreshing or reopening starts with an empty composer. A submitted request whose receipt is still unknown keeps its original identifier for verification.
+
 ## From individual assistants to a working team
 
 Using several coding assistants often means copying the same requirements into different terminals, forwarding review comments, finding the right code version, and asking who is waiting for whom.
@@ -213,3 +215,5 @@ The page header and installed-app icons share the blue-and-silver stacked-termin
 
 Workers now detect silent or unregistered Home connections and reconnect independently. Home can rebuild a failed managed reverse SSH tunnel with generation checks, serialized operations, proxy cooldown and bounded retry; human route switching still requires idle-device checks. Device cards expose connection diagnostics. Interrupted links are reported as execution state unconfirmed, and tasks are not automatically rerun. See `docs/ARCHITECTURE.md` for the deadlines and recovery boundaries.
 Workers report filesystem stalls separately from connectivity. While a filesystem probe is stalled, new work waits; stop and acknowledgement traffic remain available. Service-managed Workers collect bounded diagnostics and may restart only after execution is idle (at most three times per six hours). Set `WORKER_FS_STALL_RESTART=0` to disable automatic recovery, or `1` to explicitly enable it under a custom supervisor. The development launcher disables it. See the filesystem-health section in `docs/ARCHITECTURE.md` for deadlines and recovery conditions.
+
+On macOS, the installed Workbench app shows a Dock count for items needing attention. Open **Needs attention** to see or acknowledge a reminder, or send a Mac-only test. Opening its group chat on the phone or Mac clears the reminder across devices, while approvals still need a decision. Opening Needs attention clears test reminders.

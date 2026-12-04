@@ -1272,6 +1272,7 @@ mode 为 parallel 或 serial；purpose 为 plan/audit/develop/test/merge/migrati
   'runContext.openItems': '未完成事项',
   'runContext.groupChatBackgroundUpdateHas': '群聊背景更新：{label}已清空，替换该项旧背景；不改变本轮指令和执行权限。',
   'runContext.unknown2': '未知',
+  'runContext.skippedOrganizerBatches': '有 {count} 批原文因三次整理超时被跳过。摘要未包含这些内容，可在群聊历史中查阅。',
   'runContext.groupChatBackgroundSummaryCovering': `群聊背景摘要（{status}，覆盖至 {p2}；仅作背景）：
 {recentSummary}`,
   'runContext.goalFromGroupChatBackground': '群聊背景中的目标（不是本轮指令，以开头的本轮原始要求为准）：{text}',
@@ -2197,6 +2198,7 @@ notesAuto 为 true 时，你还负责维护 projectNotes。只从这些消息里
   'push.notConfigured': `手机通知还没设置：先粘贴推送安装脚本打印的配置码。`,
   'push.invalidPresence': `页面上报的内容无效。`,
   'push.appName': `Agent 工作台`,
+  'push.desktopTest': `这台 Mac 已收到测试通知。`,
   'push.sendFailedLog': `手机通知没有发出：`,
   'push.titleAnswer': `{chat} · 等你回答`,
   'push.titleFailure': `{chat} · 出错了`,

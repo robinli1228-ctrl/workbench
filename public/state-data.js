@@ -3,6 +3,7 @@ export function applyStateUpdate(cache,update) {
   if(update?.schema!==1)throw new Error('Unsupported UI state protocol');
   if(update.reset)return {projectId:update.projectId,conversationId:update.conversationId||update.projectId,cursor:update.cursor,state:update.state};
   if(!cache||cache.projectId!==update.projectId||(cache.conversationId||cache.projectId)!==(update.conversationId||update.projectId)||cache.cursor!==update.baseCursor)throw new Error('State cursor is no longer valid; please resync');
+  if(cache.cursor===update.cursor && !Object.keys(update.replace||{}).length && !Object.keys(update.changes||{}).length)return cache;
   const state={...cache.state,...update.replace};
   for(const [key,delta] of Object.entries(update.changes||{})) {
     const rows=new Map((state[key]||[]).map(row=>[row.id,row]));
