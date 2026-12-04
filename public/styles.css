@@ -4336,7 +4336,6 @@ dialog.media-lightbox .media-nav-next { right: 10px; }
 #settings-page .settings-list-form .form-actions { justify-content: flex-end; margin: 0; }
 #settings-page .project-notes-count { display: block; margin-top: -7px; color: var(--muted); font-size: 12px; font-weight: 400; }
 #settings-page .project-notes-count.is-over { color: var(--warning); }
-#project-notes-auto-row .settings-row-value { justify-content: flex-end; }
 #settings-page .settings-row-aside { color: #7a8191; font-size: 12.5px; font-weight: 400; }
 #settings-page .settings-row-number { flex: none; width: 110px; }
 #settings-page .settings-row > button:is(.primary, .secondary, .danger) { flex: none; }

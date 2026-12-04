@@ -14,8 +14,8 @@ import { projectNotesText, PROJECT_NOTES_LIMIT, normalizePlatformSettings } from
 export const MEMORY_TYPES = ['decision', 'environment', 'credential', 'lesson', 'procedure', 'personal', 'other'];
 export const MEMORY_RUNTIMES = ['claude', 'codex', 'grok', 'agy'];
 // The prompt travels as one command-line argument (Linux caps one at 128 KiB), so the budgets are in UTF-8 bytes.
-// Project notes kept by the organizer: the texts it replaced, newest last, for undo.
-const NOTES_REVISIONS = 5, PLATFORM_PROMPT_BYTES = 12000, ROLE_BYTES = 3000, ROLES_BYTES = 16000;
+// What the organizer sees of the instructions roles already get, so the project notes do not repeat them.
+const PLATFORM_PROMPT_BYTES = 12000, ROLE_BYTES = 3000, ROLES_BYTES = 16000;
 const CONTENT_LIMIT = 800, CREDENTIAL_LIMIT = 4000, MESSAGE_LIMIT = 4000, BATCH_BYTES = 60000, BATCH_MESSAGES = 60, KNOWN_LIMIT = 40, KNOWN_BYTES = 24000, AGENTS_BYTES = 18000, PROMPT_BYTES = 120000;
 const bytes = text => Buffer.byteLength(String(text || ''));
 /** Key-like strings (tokens, keys, passwords) in an entry; an organizer answer must not drop them from an account entry. */
@@ -446,8 +446,8 @@ export class PlatformMemory {
 
   /**
    * New project notes from the organizer replace the old ones only while the switch is on, the notes are still what the
-   * model saw (a person's edit meanwhile wins), and the text is within the limit (too long is dropped, never cut). The
-   * replaced text is kept for undo.
+   * model saw (a person's edit meanwhile wins), the text is within the limit (too long is dropped, never cut) and it keeps
+   * most of the existing lines. A person changes them by hand at any time.
    */
   #acceptNotes(batch, notes, iso) {
     if (typeof notes !== 'string' || batch.notesBase === null || batch.notesBase === undefined) return false;
@@ -458,25 +458,8 @@ export class PlatformMemory {
     const lines = text => String(text).split('\n').map(line => line.trim()).filter(Boolean);
     const before = lines(project.description ?? ''), after = new Set(lines(next));
     if (before.length >= 3 && before.filter(line => after.has(line)).length < before.length / 2) return false;
-    const history = this.db.get('projectNotesRevisions', project.id)?.items || [];
-    this.db.put('projectNotesRevisions', { id: project.id, projectId: project.id, items: [...history, { text: String(project.description ?? ''), wrote: next, at: iso }].slice(-NOTES_REVISIONS) });
     this.db.put('projects', { ...project, description: next, notesAutoAt: iso, updatedAt: iso });
     return true;
-  }
-
-  /**
-   * Undo the last automatic update while the notes are still as the organizer left them. Undoing again goes one more step
-   * back as long as the restored text was itself written by the organizer.
-   */
-  undoNotes(projectId, time = this.clock()) {
-    return this.db.transaction(() => {
-      const project = this.db.get('projects', projectId), revisions = this.db.get('projectNotesRevisions', projectId);
-      const items = revisions?.items || [], last = items.at(-1);
-      if (!project?.notesAutoAt || !last || (last.wrote !== undefined && String(project.description ?? '') !== last.wrote)) throw new Error(tr('platformMemory.notesUndoUnavailable'));
-      const earlier = items.at(-2);
-      this.db.put('projectNotesRevisions', { ...revisions, items: items.slice(0, -1) });
-      return this.db.put('projects', { ...project, description: last.text, notesAutoAt: earlier?.wrote === last.text ? earlier.at : null, updatedAt: time.toISOString() });
-    });
   }
 
   /** A failed batch backs off for its own chat only; the watermark stays, so the same messages are tried again later. */

@@ -317,8 +317,8 @@ export class Store {
     if (description === undefined) description = p.description ?? '';
     if (typeof name !== 'string' || !name.trim()) throw new Error(tr('store.projectNameRequired2'));
     if (typeof description !== 'string' || description.length > 12000) throw new Error(tr('store.descriptionMustBeAtMost'));
-    // A person's edit of the notes ends what an automatic update could undo; the switch keeps its value unless sent.
-    const notes = { ...(description !== (p.description ?? '') ? { notesAutoAt: null } : {}), ...(typeof autoNotes === 'boolean' ? { autoNotes } : {}) };
+    // The notes switch keeps its value unless sent.
+    const notes = typeof autoNotes === 'boolean' ? { autoNotes } : {};
     // The old single repository link is no longer edited on the page; a save without it keeps what is stored.
     if (repoUrl === undefined) return this.put('projects', { ...p, name: name.trim(), description, ...notes });
     const repository = giteeRepository(repoUrl);
@@ -356,7 +356,6 @@ export class Store {
       for (const m of this.list('roomMessages').filter(m => m.projectId === id)) this.remove('roomMessages', m.id);
       for (const c of this.listProject('groupConversations',id)) this.remove('groupConversations',c.id);
       if(this.get('memoryProgress',id))this.remove('memoryProgress',id);
-      if(this.get('projectNotesRevisions',id))this.remove('projectNotesRevisions',id);
       for(const kind of ['conversationTasks','conversationTaskReads','conversationTaskActivity'])for(const record of this.listProject(kind,id))this.remove(kind,record.id);
       for(const followup of this.listProject('proactiveFollowups',id))this.remove('proactiveFollowups',followup.id);
       // Only explicit project deletion releases its private read evidence; there is no background eviction.

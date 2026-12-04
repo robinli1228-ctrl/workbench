@@ -1842,7 +1842,6 @@ You personally do only the simplest things: answer a question directly, check on
   - updates local-preview.md afterwards and replies with the address, port, PID and commit.
 - Pages without a backend (prototypes, sample pages, HTML reports, SVG): write a .html or .svg file with relative resource paths (Vite builds: base: './') and put the file path in the reply.`,
   'minimal.identity': 'You are executing through Workbench as {name} (role ID: {roleId}).',
-  'platformMemory.notesUndoUnavailable': 'The project notes were edited after the automatic update, so it cannot be undone.',
   'minimal.projectNotes': 'Project notes, kept in Workbench for every role of this project:',
   'minimal.sharedReportDirectory': 'Shared report directory (absolute): {path}. Write authorized public reports here, not under a repository-relative .workbench/docs or a temporary worktree. Keep unpublished review material private; this path does not grant extra write permissions.',
   'minimal.inputRepositoryVersions': 'Actual input at task start (cwd {cwd}): {versions}. commit is the execution HEAD; boundCommit is the current project comparison, not the code in a retained session. Check the assigned version and these exact paths before code work; do not silently update the retained workspace.',

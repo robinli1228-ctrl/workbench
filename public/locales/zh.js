@@ -1721,7 +1721,6 @@ export default {
   'Organize project notes automatically': '自动整理项目说明',
   'Each day, memory organizing adds the rules agreed in group chats': '每天整理记忆时，把群聊里定下的规则补进项目说明',
   'Updated automatically {time}': '上次自动更新：{time}',
-  'Undo': '撤销',
   'Sent to every role in this project · {count}/{limit}; the part over the limit is not sent': '会发给本项目的每个角色 · {count}/{limit} 字，超出的部分不会发送',
   "Permission scope": "权限范围",
   "Choose a permission scope": "请选择权限范围",

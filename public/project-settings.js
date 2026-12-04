@@ -262,8 +262,8 @@ export function projectSettings({ api, getData, getProject, getConversationId=()
   }
   form.elements.description.addEventListener('input', notesCount);
   onLanguageChange(notesCount);
-  // The switch lets the daily memory organizing keep the notes up to date; its last automatic change can be undone.
-  const autoInput = document.querySelector('#project-notes-auto'), autoNote = document.querySelector('#project-notes-auto-note'), undo = document.querySelector('#project-notes-undo');
+  // The switch lets the daily memory organizing keep the notes up to date; the note under it says when it last did.
+  const autoInput = document.querySelector('#project-notes-auto'), autoNote = document.querySelector('#project-notes-auto-note');
   function notesAuto(p = getData()?.projects?.find(item => item.id === settingsId)) {
     if (!autoInput || !p) return;
     autoInput.checked = p.autoNotes !== false;
@@ -271,7 +271,6 @@ export function projectSettings({ api, getData, getProject, getConversationId=()
     autoNote.textContent = at && !Number.isNaN(at.getTime())
       ? t('Updated automatically {time}', { time: at.toLocaleString(document.documentElement.lang || undefined, { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }) })
       : t('Each day, memory organizing adds the rules agreed in group chats');
-    undo.hidden = !at;
   }
   onLanguageChange(() => notesAuto());
   autoInput?.addEventListener('change', async () => {
@@ -279,16 +278,6 @@ export function projectSettings({ api, getData, getProject, getConversationId=()
     if (!project) return;
     try { await api(`/api/projects/${encodeURIComponent(id)}`, { method: 'POST', json: { autoNotes: autoInput.checked } }); await refreshState({ quiet: true }); }
     catch (e) { autoInput.checked = !autoInput.checked; if (settingsId === id) { feedback.textContent = e.message; feedback.hidden = false; } }
-  });
-  undo?.addEventListener('click', async () => {
-    const id = settingsId;
-    undo.disabled = true;
-    try {
-      const project = await api(`/api/projects/${encodeURIComponent(id)}`, { method: 'POST', json: { notesUndo: true } });
-      if (settingsId === id) { form.elements.description.value = loadedNotes = project.description || ''; notesCount(); notesAuto(project); basicSaver.reset(); }
-      await refreshState({ quiet: true });
-    } catch (e) { if (settingsId === id) { feedback.textContent = e.message; feedback.hidden = false; } }
-    finally { undo.disabled = false; }
   });
   /** Name and description apply when a field is committed (blur or Enter); there is no Save button. */
   async function saveProjectSettings() {
