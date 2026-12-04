@@ -19,7 +19,7 @@
     <div class="app-shell">
       <aside class="project-sidebar" id="project-sidebar" aria-label="Project navigation">
         <div class="brand">
-          <button type="button" class="brand-mark" id="toggle-project-sidebar-collapse" aria-label="Collapse project menu" title="Collapse"><img class="brand-icon" src="/app-icon-192.png?v=inner-terminal-90-20261119" alt="" width="36" height="36"></button>
+          <span class="brand-mark-wrap"><button type="button" class="brand-mark" id="toggle-project-sidebar-collapse" aria-label="Collapse project menu" title="Collapse"><img class="brand-icon" src="/app-icon-192.png?v=inner-terminal-90-20261119" alt="" width="36" height="36"></button><button type="button" class="attention-dot" data-attention-dot hidden aria-haspopup="dialog" aria-label="Needs your attention" title="Needs your attention"></button></span>
           <div class="brand-copy">
             <strong>Agent Workbench</strong>
             <span>Collaboration Console</span>
@@ -52,14 +52,13 @@
 
       <main class="workspace">
         <header class="topbar">
-          <button class="icon-button mobile-panel-button" id="mobile-projects" type="button" aria-label="Open project navigation" aria-controls="project-sidebar" aria-expanded="false"></button>
+          <button class="icon-button mobile-panel-button" id="mobile-projects" type="button" aria-label="Open project navigation" aria-controls="project-sidebar" aria-expanded="false"></button><button type="button" class="attention-dot is-mobile" data-attention-dot hidden aria-haspopup="dialog" aria-label="Needs your attention" title="Needs your attention"></button>
           <div class="workspace-heading">
             <h1 id="workspace-title">Select a project</h1>
             <small id="mobile-device-count"></small>
           </div>
           <button class="icon-button mobile-panel-button" id="mobile-roles" type="button" aria-label="Open role management" aria-controls="node-sidebar" aria-expanded="false"></button>
           <div class="topbar-actions">
-            <button id="desktop-attention-button" class="secondary" type="button" hidden aria-haspopup="dialog">Needs attention</button>
             <button id="connection-note" class="connection-note" type="button" data-sync="gray" aria-label="File sync" title="File sync" hidden></button>
             <button class="secondary" id="toggle-project-sidebar" type="button" aria-pressed="false" title="Show or hide the left project menu">Project menu</button>
             <span class="version" id="version-label"></span>
@@ -671,9 +670,9 @@
     </dialog>
 
     <dialog id="desktop-attention-dialog" class="desktop-attention-dialog" aria-labelledby="desktop-attention-title">
-      <div class="dialog-heading"><h2 id="desktop-attention-title">Needs attention</h2><form method="dialog"><button class="secondary" type="submit">Close</button></form></div>
+      <div class="dialog-heading"><h2 id="desktop-attention-title">Needs your attention</h2><form method="dialog"><button class="secondary" type="submit">Close</button></form></div>
       <div data-desktop-items></div>
-      <footer><span role="status" data-desktop-status></span><button class="secondary" type="button" data-desktop-test>Send test</button></footer>
+      <p class="form-feedback" role="status" data-desktop-status></p>
     </dialog>
     <dialog id="run-dialog" aria-labelledby="run-dialog-title"><div class="dialog-heading run-dialog-heading"><div class="run-dialog-heading-content"><h2 id="run-dialog-title">Conversation Log</h2><div class="run-dialog-meta"><span id="run-dialog-session"></span><time id="run-dialog-created"></time><span id="run-dialog-status"></span></div></div><button class="icon-button" id="close-run" type="button" aria-label="Close conversation log">×</button></div><article class="detail-column" id="task-detail"></article></dialog>
     <dialog id="device-edit-dialog" class="device-edit-dialog" aria-labelledby="device-edit-title">

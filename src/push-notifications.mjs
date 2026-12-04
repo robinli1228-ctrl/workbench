@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { tr } from './i18n.mjs';
 import { conversationIdOf } from './group-conversations.mjs';
 
@@ -220,15 +220,6 @@ export class PushNotifications {
     const state = this.db.get('pushNotifications', 'desktop');
     if (state) this.db.put('pushNotifications', { ...state, items: state.items.filter(item => !ids.includes(item.id)) });
     return this.desktopInbox();
-  }
-
-  /** Replace an older test so repeated delivery checks do not accumulate as work. */
-  testDesktop() {
-    const state = this.db.get('pushNotifications', 'desktop');
-    if (!state) return;
-    const items = state.items.filter(item => item.kind !== 'test');
-    items.push({ id: randomUUID(), kind: 'test', chat: tr('push.appName'), text: tr('push.desktopTest') });
-    this.db.put('pushNotifications', { ...state, items });
   }
 
   #payload(config, item) {

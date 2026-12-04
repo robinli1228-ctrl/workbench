@@ -2423,8 +2423,7 @@ export default {
   "under a second": "不到 1 秒",
   // Phone notifications (public/notification-settings.js)
   'Send test': '发送测试',
-  'Test reminder marked as read.': '测试通知已读。',
-  'Needs attention': '待关注',
+  'Needs your attention': '待关注',
   'Nothing needs your attention.': '当前没有待关注事项。',
   'Acknowledge reminder': '已知悉',
   'Phone notifications': '手机通知',
