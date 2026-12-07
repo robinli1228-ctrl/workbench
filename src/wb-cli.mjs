@@ -1,7 +1,7 @@
 import { fileURLToPath } from 'node:url';
 import { resolve, join, basename, dirname, sep } from 'node:path';
 import { readFile, stat, writeFile, mkdir, rename, rm } from 'node:fs/promises';
-import { DEVICE_COPY_BYTES } from './device-access.mjs';
+import { DEVICE_COPY_BYTES, DEVICE_TEXT_BYTES } from './device-access.mjs';
 import { loadTurnContext } from './turn-context.mjs';
 import { agentRequest } from './agent-bridge.mjs';
 import { setupCatalog, setupPropose } from './setup-tools.mjs';
@@ -45,7 +45,10 @@ export async function main(argv = process.argv.slice(2)) {
       if(typeof input.file!=='string'||!input.file||input.content!==undefined)throw new Error(tr(usage));
       const {file,...rest}=input,path=resolve(file);
       if((await stat(path)).size>DEVICE_COPY_BYTES)throw new Error(tr('wbCli.deviceCopyTooLarge'));
-      input={...rest,data:(await readFile(path)).toString('base64')};
+      // A UTF-8 text file of at most 1 MB goes as text, as before (older Workers and Homes take it); anything else as bytes.
+      const bytes=await readFile(path);let text=null;
+      if(bytes.length<=DEVICE_TEXT_BYTES&&!bytes.includes(0))try{text=new TextDecoder('utf-8',{fatal:true}).decode(bytes);}catch{}
+      input=text!==null&&Buffer.from(text,'utf8').equals(bytes)?{...rest,content:text}:{...rest,data:bytes.toString('base64')};
     }
     if(sub==='read'&&input.to!==undefined){
       if(typeof input.to!=='string'||!input.to)throw new Error(tr(usage));

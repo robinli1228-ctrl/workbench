@@ -1641,7 +1641,7 @@ wb device ls '{"device":"设备","path":"logs","name":"*.log","depth":3}'
 wb device read '{"device":"设备","path":"logs/app.log","tail":200,"match":"ERROR"}'
 wb device write '{"device":"设备","path":"notes/a.md","content":"文本"}'
 wb device run '{"device":"设备","command":"npm test","cwd":"/绝对路径","timeout":300}'
-                     查看和修改其他设备上的文件，范围按项目设置里的跨设备权限（默认：查看整台设备，写入项目目录）。相对路径从项目目录算起。ls 可按 name 过滤并向下 depth 层（最多 5，结果最多 500 项，不进 .git、node_modules 等目录，要看就把 path 指进去）；read 默认给最后 tail 行（默认 200，最多 1000），或用 offset/limit 读一页（最多 64 KB，按 nextOffset 续读）；带 match 时在整个文件里找含该文字的行，给最后 tail 条，行首数字是该行的字节位置，可用 offset 读它前后；read 带 "to":"本机路径" 时改为把整个文件复制到本机（任何类型，如图片、安装包、表格，最多 10 MB）。write 用 content（文本，最多 1 MB）或 file（本机任意文件，最多 10 MB，原样复制过去）写入，append:true 追加，目录不存在会自动创建；"delete":true 删除 path 指向的文件或文件夹，"moveTo":"路径" 移动或改名（moveTo 已存在时不覆盖）。密钥、凭据和 .env 文件不可读写。
+                     查看和修改其他设备上的文件，范围按项目设置里的跨设备权限（默认：查看整台设备，写入项目目录）。相对路径从项目目录算起。ls 可按 name 过滤并向下 depth 层（最多 5，结果最多 500 项，不进 .git、node_modules 等目录，要看就把 path 指进去）；read 默认给最后 tail 行（默认 200，最多 1000），或用 offset/limit 读一页（最多 64 KB，按 nextOffset 续读）；带 match 时在整个文件里找含该文字的行，给最后 tail 条，行首数字是该行的字节位置，可用 offset 读它前后；read 带 "to":"本机路径" 时改为把整个文件复制到本机（任何类型，如图片、安装包、表格，最多 10 MB）。write 用 content（文本，最多 1 MB）或 file（本机任意文件，最多 10 MB，原样复制过去）写入，append:true 追加，目录不存在会自动创建；"delete":true 删除 path 指向的文件或文件夹，"moveTo":"路径" 在同一块磁盘内移动或改名（原位置也须可查看；moveTo 已存在时不覆盖）。密钥、凭据和 .env 文件不可读写。
                      run 在那台设备上执行一条 shell 命令，只在 wb device ls 显示 run=yes（查看和写入都是“整台设备”）时可用：用用户的登录 shell，从 cwd 开始（默认那台设备上的项目目录，没有就是用户主目录），没有输入，最多 timeout 秒（默认 60，最多 600，到时停止）。返回最后 64 KB 输出和退出码；命令失败时 wb 也失败。要一直运行的程序放到后台并把输出写进文件（nohup 命令 > 文件 2>&1 &），再用 wb device read 跟进。
 wb run finish 轮次编号  仅主管：无进展核查时，收尾一个回答已结束、只剩废弃后台命令的轮次（保留回答、记为完成、结束这些后台命令）。
 wb timer list
@@ -2049,6 +2049,7 @@ wb 表示这个完整前缀；每次调用都使用本轮前缀，不复用历�
   'wbCli.deviceCopyTooLarge': 'wb device 只能复制不超过 10 MB 的文件；更大的文件请提交后用 wb deliver，或作为附件传送。',
   'wbCli.deviceRunDenied': '{device} 不允许执行命令：需要在项目设置或会话设置的跨设备权限里，把 {device} 的查看和写入都设为“整台设备”。',
   'wbCli.deviceRunTimedOut': '{seconds} 秒到时，已停止',
+  'wbCli.deviceRunBusy': '{device} 上已有两条命令在执行，这条没有启动；等其中一条结束后再试。',
   'wbCli.deviceRunOutputCut': '输出共 {bytes} 字节，只显示最后 64 KB',
   'wbCli.nativeHistoryUsage': `用法：wb history [--project 项目] [--chat 群聊] [关键词] [--steps]，wb history read 编号 [偏移 版本] [--project 项目]，wb history read 运行编号 --at 步骤 [--project 项目]，或 wb history --tasks [--project 项目] [--chat 群聊] [--status todo|in_progress|done|cancelled|all]`,
   'wbCli.nativeHistoryProject': '请用 --project 指定项目：{projects}',
@@ -2152,7 +2153,7 @@ wb device ls '{"device":"设备","path":"/绝对路径","name":"*.log","depth":3
 wb device read '{"device":"设备","path":"/绝对路径/app.log","tail":200,"match":"ERROR"}'
 wb device write '{"device":"设备","path":"/绝对路径/a.md","content":"文本"}'
 wb device run '{"device":"设备","command":"npm test","cwd":"/绝对路径","timeout":300}'
-                     范围按会话设置里的跨设备权限（默认：查看整台设备，写入会话所在目录）。路径写绝对路径。ls 可按 name 过滤并向下 depth 层（不进 .git、node_modules 等目录）；read 默认给最后 tail 行（默认 200，最多 1000），或用 offset/limit 读一页（最多 64 KB）；带 match 时在整个文件里找含该文字的行，给最后 tail 条，行首数字是该行的字节位置，可用 offset 读它前后；read 带 "to":"本机路径" 时把整个文件复制到本机（任何类型，最多 10 MB）；write 用 content（文本，最多 1 MB）或 file（本机任意文件，最多 10 MB），append:true 追加；"delete":true 删除 path 指向的文件或文件夹，"moveTo":"路径" 移动或改名。密钥、凭据和 .env 文件不可读写。
+                     范围按会话设置里的跨设备权限（默认：查看整台设备，写入会话所在目录）。路径写绝对路径。ls 可按 name 过滤并向下 depth 层（不进 .git、node_modules 等目录）；read 默认给最后 tail 行（默认 200，最多 1000），或用 offset/limit 读一页（最多 64 KB）；带 match 时在整个文件里找含该文字的行，给最后 tail 条，行首数字是该行的字节位置，可用 offset 读它前后；read 带 "to":"本机路径" 时把整个文件复制到本机（任何类型，最多 10 MB）；write 用 content（文本，最多 1 MB）或 file（本机任意文件，最多 10 MB），append:true 追加；"delete":true 删除 path 指向的文件或文件夹，"moveTo":"路径" 在同一块磁盘内移动或改名。密钥、凭据和 .env 文件不可读写。
                      run 在那台设备上执行一条 shell 命令，只在 wb device ls 显示 run=yes（查看和写入都是“整台设备”）时可用：用用户的登录 shell，从 cwd 开始（默认会话所在目录，若不在那台设备就是用户主目录），没有输入，最多 timeout 秒（默认 60，最多 600）。返回最后 64 KB 输出和退出码。要一直运行的程序放到后台并把输出写进文件（nohup 命令 > 文件 2>&1 &）。
 wb history [--project 项目] [--chat 群聊] [关键词]   wb history read 编号 [--project 项目]
                      只读查看项目群聊的消息和每轮结论；只有一个项目时可省略 --project。

@@ -1,5 +1,5 @@
 import {constants} from 'node:fs';
-import {open,opendir,realpath,stat,lstat,mkdir,rename,rm,cp} from 'node:fs/promises';
+import {open,opendir,realpath,stat,lstat,mkdir,rename,rm} from 'node:fs/promises';
 import {spawn} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
 import {homedir,userInfo} from 'node:os';
@@ -28,7 +28,8 @@ const SECRET_NAMES=[
   /^\.env(?:\..*)?$/,/^kubeconfig$/,/^(?:worker-config|\.agent-workbench-project|auth(?:-profiles)?)\.json$/,
   /^id_(?:rsa|dsa|ecdsa|ed25519)(?:_sk)?(?:[._-]|$)/,
   /\.(?:pem|key|p12|pfx|jks|keystore|kdbx|ppk|asc|gpg|tfstate|tfvars|sqlite\d?|db|keychain(?:-db)?)(?:[.-].*)?$/,
-  /^(?:cookies|login data|web data|key\d\.db|logins\.json|cert\d\.db)$/,
+  /^(?:cookies|login data|login data for account|web data|local state|key\d\.db|logins\.json|cert\d\.db|wallet\.dat|ntuser\.dat(?:\..*)?)$/,
+  /\.(?:kdb|psafe3|agilekeychain|opvault|keyring|binarycookies)$/,
   /^(?:credentials?|secrets?)(?:[._-].*)?\.(?:md|txt|json|ya?ml|toml)$/,
 ];
 const SECRET_WORDS=[/^deploy[-_]?key/,/credential/,/serviceaccount/,/^\.?secrets?(?:[._-]|$)/,/^(?:api|access|refresh|worker|auth)?[-_]?tokens?(?:[._-]|$)/];
@@ -283,6 +284,9 @@ export async function deviceWrite(options){
   const bytes=Buffer.from(content,encoding);if(bytes.length>DEVICE_READ_LIMITS.write)throw fail('content_too_large');
   const {literal,inside}=await writable(options,options.path);
   const parent=await parentFolder(literal,inside),target=join(parent,basename(literal));inside(target);
+  // An existing file is judged by its real name too (a short or differently cased name of a credential file).
+  const present=await lstat(target).catch(()=>null);
+  if(present&&!present.isSymbolicLink())inside(await realpath(target).catch(()=>target));
   const temp=join(parent,`.wb-write-${uploadId||randomUUID()}.tmp`);
   // Home gives up on a write in parts (a part failed or timed out): its temporary file goes.
   if(options.abort===true){if(uploadId)await rm(temp,{force:true});return {path:target,aborted:true};}
@@ -312,8 +316,11 @@ export async function deviceWrite(options){
 async function entryOf(options,path){
   const {literal,inside,roots,project}=await writable(options,path);
   let parent;try{parent=await realpath(dirname(literal));}catch{throw fail('not_found');}
-  const target=join(parent,basename(literal));inside(target);
+  let target=join(parent,basename(literal));inside(target);
   const info=await lstat(target).catch(()=>null);if(!info)throw fail('not_found');
+  // The name as typed may be a short or differently cased form of another (ENV~1 for .env, App for app): the entry's
+  // real name is judged too.
+  if(!info.isSymbolicLink()){target=await realpath(target).catch(()=>{throw fail('not_found');});inside(target);}
   if(info.isDirectory()){
     const keep=await Promise.all((options.scope?.keep||[]).filter(k=>typeof k==='string'&&isAbsolute(k)).map(k=>realpath(k).catch(()=>resolve(k))));
     if(await tooWide(target)||[...roots,...keep].some(root=>within(target,root)))throw fail('folder_too_wide');
@@ -343,20 +350,18 @@ export async function deviceRemove(options){
 
 /**
  * Move or rename inside the write scope: `moveTo` must not exist yet (nothing is replaced) and missing folders on its way
- * are created. Across filesystems the entry is copied as it is (links stay links) and then removed.
+ * are created. Only a rename: a move to another filesystem would be a copy of unknown size, so it is refused.
  */
 export async function deviceMove(options){
   const {target,info}=await entryOf(options,options.path);
+  // Moving something into reach would get around the read level: the source must be inside what may be read too.
+  if(options.readScope){const {roots,denyRoots}=await scopeOf({scope:options.readScope});
+    if(!roots.some(root=>within(root,target))||denyRoots.some(d=>within(d,target)))throw fail('outside_allowed_folders');}
   const {literal,inside}=await writable(options,options.moveTo);
   const parent=await parentFolder(literal,inside),destination=join(parent,basename(literal));inside(destination);
   if(within(target,destination))throw fail('move_into_itself');
   if(await lstat(destination).catch(()=>null))throw fail('target_exists');
-  try{await rename(target,destination);}
-  catch(error){
-    if(error.code!=='EXDEV')throw fail(error.code==='ENOENT'?'not_found':'unwritable');
-    await cp(target,destination,{recursive:true,errorOnExist:true,force:false,verbatimSymlinks:true,preserveTimestamps:true});
-    await rm(target,{recursive:true,force:false});
-  }
+  await rename(target,destination).catch(error=>{throw fail(error.code==='EXDEV'?'other_filesystem':error.code==='ENOENT'?'not_found':'unwritable');});
   return {path:destination,from:target,moved:kindOf(info)};
 }
 
@@ -369,21 +374,35 @@ export async function deviceMove(options){
  * the background with its output sent to a file (nohup CMD > FILE 2>&1 &), which the command does not wait for.
  */
 const WORKER_VARIABLES=new Set(['API_TOKEN','HOME_URL','NODE_ID','NODE_NAME','NODE_KIND','WORKSPACE_ROOT','REMOTE_DESKTOP_URL']);
-const loginShell=()=>{try{return userInfo().shell;}catch{return null;}};
+// An account without a usable login shell (nologin, false) runs commands with /bin/sh.
+const loginShell=()=>{try{const shell=userInfo().shell;return shell&&!/(?:nologin|false)$/.test(shell)?shell:null;}catch{return null;}};
+/**
+ * The output as a reader wants it: terminal colors and titles left out, and of a line that redraws itself (progress shown
+ * with carriage returns) only its last non-empty state. Line by line, so a long single line costs no more than its length.
+ */
+export function tidyOutput(text){
+  return text.replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g,'').replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g,'')
+    .split('\n').map(line=>{if(!line.includes('\r'))return line;const states=line.split('\r').filter(Boolean);return states.length?states[states.length-1]:'';}).join('\n');
+}
+// Commands still running when the Worker exits are stopped with it rather than left without their timeout.
+const runningGroups=new Set();let stopOnExit=false;
 export const DEVICE_RUN_LIMITS=Object.freeze({timeout:60,maxTimeout:600,command:16*1024,output:64*1024,stopGrace:5000,drain:2000});
 export async function deviceRun(options,{env=process.env,platform=process.platform,shell=null}={}){
   const {command,cwd,timeout=DEVICE_RUN_LIMITS.timeout}=options;
   if(options.scope?.all!==true)throw fail('run_not_allowed');
   if(typeof command!=='string'||!command.trim()||command.includes('\0')||Buffer.byteLength(command)>DEVICE_RUN_LIMITS.command)throw fail('invalid_command');
   if(!Number.isSafeInteger(timeout)||timeout<1||timeout>DEVICE_RUN_LIMITS.maxTimeout)throw fail('invalid_timeout');
-  const folder=cwd??options.scope.base??homedir();
-  if(typeof folder!=='string'||!isAbsolute(folder)||folder.includes('\0'))throw fail('absolute_path_required');
-  if(!(await stat(folder).catch(()=>null))?.isDirectory())throw fail('not_a_folder');
+  if(cwd!==undefined&&(typeof cwd!=='string'||!isAbsolute(cwd)||cwd.includes('\0')))throw fail('absolute_path_required');
+  const isFolder=async path=>typeof path==='string'&&isAbsolute(path)&&Boolean((await stat(path).catch(()=>null))?.isDirectory());
+  // Without cwd: the folder Home names when it is there on disk, else the home folder.
+  const folder=cwd!==undefined?cwd:await isFolder(options.scope.base)?options.scope.base:homedir();
+  if(!await isFolder(folder))throw fail('not_a_folder');
   // The Worker's connection, identity and token stay with the Worker: a Worker or CLI the command starts must not take them.
   const clean=Object.fromEntries(Object.entries(env).filter(([key])=>!/^(?:WORKER_|WB_)/.test(key)&&!WORKER_VARIABLES.has(key)));
   const windows=platform==='win32',started=Date.now();
   const child=windows?spawn(command,{cwd:folder,env:clean,shell:true,windowsHide:true,stdio:['ignore','pipe','pipe']})
     :spawn(shell||env.SHELL||loginShell()||'/bin/sh',['-lc',command],{cwd:folder,env:clean,detached:true,stdio:['ignore','pipe','pipe']});
+  if(!windows&&child.pid){runningGroups.add(child.pid);if(!stopOnExit){stopOnExit=true;process.once('exit',()=>{for(const pid of runningGroups)try{process.kill(-pid,'SIGTERM');}catch{}});}}
   let kept=Buffer.alloc(0),total=0,timedOut=false;
   const keep=chunk=>{total+=chunk.length;kept=Buffer.concat([kept,chunk]);if(kept.length>DEVICE_RUN_LIMITS.output)kept=kept.subarray(kept.length-DEVICE_RUN_LIMITS.output);};
   child.stdout.on('data',keep);child.stderr.on('data',keep);
@@ -391,18 +410,18 @@ export async function deviceRun(options,{env=process.env,platform=process.platfo
   const result=await new Promise((resolveRun,rejectRun)=>{
     let killer=null;
     const timer=setTimeout(()=>{timedOut=true;stop('SIGTERM');killer=setTimeout(()=>stop('SIGKILL'),DEVICE_RUN_LIMITS.stopGrace);killer.unref?.();},timeout*1000);
-    child.on('error',error=>{clearTimeout(timer);clearTimeout(killer);rejectRun(fail(error.code==='ENOENT'?'shell_not_found':'run_failed'));});
+    child.on('error',error=>{clearTimeout(timer);clearTimeout(killer);runningGroups.delete(child.pid);rejectRun(fail(error.code==='ENOENT'?'shell_not_found':'run_failed'));});
     // The shell's exit ends the run; output still on its way is taken for a moment, then the pipes are let go (a background
     // job that kept them open does not hold the answer).
     child.on('exit',(exitCode,signal)=>{
       // A stopped command's leftovers still get the hard stop after the grace period.
-      clearTimeout(timer);if(!timedOut)clearTimeout(killer);
+      clearTimeout(timer);if(!timedOut)clearTimeout(killer);runningGroups.delete(child.pid);
       const done=()=>{child.stdout.destroy();child.stderr.destroy();resolveRun({exitCode,signal});};
       const drain=setTimeout(done,DEVICE_RUN_LIMITS.drain);child.on('close',()=>{clearTimeout(drain);done();});
     });
   });
   let start=0;while(start<kept.length&&(kept[start]&0xc0)===0x80)start++;
-  const output=kept.subarray(start).toString('utf8').replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g,'').replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g,'').replace(/[^\n]*\r(?!\n)/g,'');
+  const output=tidyOutput(kept.subarray(start).toString('utf8'));
   return {cwd:folder,exitCode:result.exitCode,...(result.signal?{signal:result.signal}:{}),...(timedOut?{timedOut:true,timeout}:{}),durationMs:Date.now()-started,
     output,outputBytes:total,...(total>kept.length?{outputCut:true}:{})};
 }

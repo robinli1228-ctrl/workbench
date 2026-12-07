@@ -1,6 +1,5 @@
 import {randomUUID} from 'node:crypto';
 import {deviceAccessFor,deviceAccessList,deviceRunAllowed,deviceScope,DEVICE_COPY_BYTES,DEVICE_TEXT_BYTES} from './device-access.mjs';
-import {resolveNodeKind} from './node-kind.mjs';
 import {tr} from './i18n.mjs';
 
 /**
@@ -15,12 +14,16 @@ const BASE64=/^[A-Za-z0-9+/]*={0,2}$/;
 const textParts=text=>{const parts=[];let part='',bytes=0;for(const ch of text){const size=Buffer.byteLength(ch);if(bytes+size>DEVICE_PART_BYTES){parts.push(part);part='';bytes=0;}part+=ch;bytes+=size;}parts.push(part);return parts;};
 const byteParts=bytes=>{const parts=[];for(let at=0;at<bytes.length;at+=DEVICE_PART_BYTES)parts.push(bytes.subarray(at,at+DEVICE_PART_BYTES).toString('base64'));return parts.length?parts:[''];};
 
-export function createDeviceOperations({db,online,query,data}){
+export function createDeviceOperations({db,online,query,data,runWaitMs=15000}){
   const slots=new Map();
-  async function slot(key,work){
+  // `wait` bounds how long a request waits for a place: a command that would start long after its caller gave up is refused.
+  async function slot(key,work,{wait=null,busy=null}={}){
     const entry=slots.get(key)||{busy:0,waiting:[]};slots.set(key,entry);
     // A finished request hands its place straight to the next waiter, so no newcomer slips in between.
-    if(entry.busy>=2)await new Promise(resolve=>entry.waiting.push(resolve));else entry.busy++;
+    if(entry.busy>=2)await new Promise((resolve,reject)=>{
+      const waiter=()=>{clearTimeout(timer);resolve();};entry.waiting.push(waiter);
+      const timer=wait===null?null:setTimeout(()=>{entry.waiting.splice(entry.waiting.indexOf(waiter),1);reject(busy());},wait);
+    });else entry.busy++;
     try{return await work();}
     finally{const next=entry.waiting.shift();if(next)next();else{entry.busy--;if(!entry.busy)slots.delete(key);}}
   }
@@ -50,15 +53,16 @@ export function createDeviceOperations({db,online,query,data}){
         ||Object.keys(b).some(k=>!['action','device','command','cwd','timeout',...keys].includes(k)))throw new Error(usage);
       const scope=deviceScope(db,'all',{projectId,nodeId:worker.id,folder:at});
       // The Worker stops the command at its timeout; the answer is given time for the stop and the output on top.
-      return slot(`${worker.id}:run`,async()=>({device:label,...await query(target,'device_run',{scope,command:b.command,...(b.cwd!==undefined?{cwd:b.cwd}:{}),timeout},(timeout+30)*1000)}));
+      return slot(`${worker.id}:run`,async()=>({device:label,...await query(target,'device_run',{scope,command:b.command,...(b.cwd!==undefined?{cwd:b.cwd}:{}),timeout},(timeout+30)*1000)}),
+        {wait:runWaitMs,busy:()=>new Error(tr('wbCli.deviceRunBusy',{device:label}))});
     }
     const write=b.action==='write';
     if(['content','append','data','delete','moveTo','command','cwd','timeout'].some(k=>!write&&b[k]!==undefined)||['command','cwd','timeout','download'].some(k=>write&&b[k]!==undefined))throw new Error(usage);
     const level=levels[write?'write':'read'];
     const scope=deviceScope(db,level,{projectId,nodeId:worker.id,folder:at});
     if(!scope)throw new Error(tr(write?'wbCli.deviceWriteDenied':'wbCli.deviceReadDenied',{device:label}));
-    // Home's own data stays out on the machine Home runs on (a local Worker shares it).
-    if(resolveNodeKind(worker.nodeKind,worker.platform)==='local')scope.deny=[data];
+    // Home's own data stays out on the machine Home runs on, whatever kind its Worker reports (elsewhere the path is harmless).
+    scope.deny=[data];
     if(!write&&b.download===true){
       // A whole file as bytes, page by page; it must not change between pages.
       if(b.action!=='read'||['tail','offset','limit','match'].some(k=>b[k]!==undefined))throw new Error(usage);
@@ -81,20 +85,21 @@ export function createDeviceOperations({db,online,query,data}){
     if(b.delete!==undefined||b.moveTo!==undefined){
       if(b.delete!==undefined&&b.delete!==true||b.moveTo!==undefined&&(typeof b.moveTo!=='string'||b.delete!==undefined)
         ||['content','data','append'].some(k=>b[k]!==undefined))throw new Error(usage);
-      // No project folder bound on that device is deleted or moved away whole, whatever the level.
-      scope.keep=[...new Set([...db.list('workspaces'),...db.list('repositoryWorkspaces')].filter(w=>w.nodeId===worker.id&&typeof w.localRoot==='string'&&w.localRoot).map(w=>w.localRoot))];
-      return slot(worker.id,async()=>({device:label,level,...await query(target,b.delete?'device_remove':'device_move',{scope,path:b.path,...(b.moveTo!==undefined?{moveTo:b.moveTo}:{})},30000)}));
+      // No project folder bound on that device, nor the session's own folder, is deleted or moved away whole, whatever the level.
+      scope.keep=[...new Set([...db.list('workspaces'),...db.list('repositoryWorkspaces')].filter(w=>w.nodeId===worker.id&&typeof w.localRoot==='string'&&w.localRoot).map(w=>w.localRoot).concat(at?[at]:[]))];
+      // A move also needs to read what it moves: moving a file into reach must not get around the read level.
+      const readScope=b.moveTo!==undefined?deviceScope(db,levels.read,{projectId,nodeId:worker.id,folder:at}):null;
+      if(b.moveTo!==undefined&&!readScope)throw new Error(tr('wbCli.deviceReadDenied',{device:label}));
+      return slot(worker.id,async()=>({device:label,level,...await query(target,b.delete?'device_remove':'device_move',{scope,path:b.path,...(b.moveTo!==undefined?{moveTo:b.moveTo,readScope}:{})},30000)}));
     }
-    let parts,encoding='utf8';
+    const encoding=b.data!==undefined?'base64':'utf8';
     if(b.data!==undefined){
       if(b.content!==undefined||typeof b.data!=='string'||b.data.length%4||!BASE64.test(b.data))throw new Error(usage);
-      const bytes=Buffer.from(b.data,'base64');if(bytes.length>DEVICE_COPY_BYTES)throw new Error(tr('wbCli.deviceCopyTooLarge'));
-      parts=byteParts(bytes);encoding='base64';
-    }else{
-      if(typeof b.content!=='string'||Buffer.byteLength(b.content)>DEVICE_TEXT_BYTES)throw new Error(tr('wbCli.deviceWriteTooLarge'));
-      parts=textParts(b.content);
-    }
+      if(b.data.length/4*3-(b.data.endsWith('==')?2:b.data.endsWith('=')?1:0)>DEVICE_COPY_BYTES)throw new Error(tr('wbCli.deviceCopyTooLarge'));
+    }else if(typeof b.content!=='string'||Buffer.byteLength(b.content)>DEVICE_TEXT_BYTES)throw new Error(tr('wbCli.deviceWriteTooLarge'));
     return slot(worker.id,async()=>{
+      // Split only once it is this request's turn, so writes waiting for a place hold just their body.
+      const parts=encoding==='base64'?byteParts(Buffer.from(b.data,'base64')):textParts(b.content);
       const uploadId=randomUUID();let result=null;
       try{for(let i=0;i<parts.length;i++)result=await query(target,'device_write',{scope,path:b.path,content:parts[i],encoding,append:b.append===true,uploadId:parts.length>1?uploadId:null,part:i,last:i===parts.length-1},30000);}
       catch(error){

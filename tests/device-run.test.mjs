@@ -11,7 +11,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {Store} from '../src/store.mjs';
 import {deviceAccessList,deviceRunAllowed} from '../src/device-access.mjs';
-import {deviceList,deviceRead,deviceWrite,deviceRemove,deviceMove,deviceRun} from '../src/device-read.mjs';
+import {deviceList,deviceRead,deviceWrite,deviceRemove,deviceMove,deviceRun,tidyOutput,secretName} from '../src/device-read.mjs';
 import {createDeviceOperations,DEVICE_PART_BYTES} from '../src/device-operations-home.mjs';
 import {startNativeBridges} from '../src/agent-bridge.mjs';
 
@@ -38,6 +38,7 @@ test('a command runs in the shell from its folder, without the Worker variables,
   assert.equal(ran.exitCode,3);assert.equal(ran.cwd,project,'the default folder is the one Home names');
   assert.equal(ran.output,`${project}\ntoken=none bridge=none node=none home=none keep=yes\noops\n`,'stdout and stderr together; the Worker token and identity stay out');
   assert.equal((await deviceRun({scope:all,command:'pwd',cwd:outside},sh)).output,`${outside}\n`);
+  assert.equal((await deviceRun({scope:{...all,base:join(outside,'gone')},command:'true'},sh)).cwd,(await import('node:os')).homedir(),'a project folder missing on disk falls back to the home folder');
   assert.equal(await code(deviceRun({scope,command:'echo x'},sh)),'run_not_allowed','a folder scope never runs commands');
   assert.equal(await code(deviceRun({scope:all,command:'echo x',cwd:'relative'},sh)),'absolute_path_required');
   assert.equal(await code(deviceRun({scope:all,command:'echo x',cwd:join(outside,'missing')},sh)),'not_a_folder');
@@ -46,6 +47,10 @@ test('a command runs in the shell from its folder, without the Worker variables,
   // Colors and overwritten progress lines are left out; only the last 64 KB come back.
   const progress=await deviceRun({scope:all,command:String.raw`printf '\033[32mgreen\033[0m\n10%%\r50%%\r100%%\ndone\n'`},sh);
   assert.equal(progress.output,'green\n100%\ndone\n');
+  // Real output survives: Windows line ends with doubled carriage returns, a last line ending in one; long lines stay cheap.
+  assert.equal(tidyOutput('line1\r\r\nline2\r\r\n'),'line1\nline2\n');assert.equal(tidyOutput('result: 42\r'),'result: 42');
+  let started=Date.now();tidyOutput('a'.repeat(200000)+'\r'+'b');tidyOutput('\r'.repeat(70000));tidyOutput('\x1b['+'1'.repeat(70000));
+  assert.ok(Date.now()-started<500,'linear in the length of the output');
   const long=await deviceRun({scope:all,command:'i=0; while [ $i -lt 3000 ]; do echo "line $i ................................."; i=$((i+1)); done'},sh);
   assert.equal(long.outputCut,true);assert.ok(Buffer.byteLength(long.output)<=64*1024);assert.match(long.output,/line 2999 \.+\n$/);assert.ok(long.outputBytes>64*1024);
 });
@@ -61,7 +66,7 @@ test('a command is stopped at its timeout, and a job left in the background does
   await new Promise(resolve=>setTimeout(resolve,3000));
   assert.equal(await readFile(join(outside,'bg.txt'),'utf8'),'later\n','the background job kept running');
   started=Date.now();
-  const held=await deviceRun({scope:all,command:'sleep 20 & echo quick'},sh);
+  const held=await deviceRun({scope:all,command:'sleep 3 & echo quick'},sh);
   assert.equal(held.output,'quick\n');assert.ok(Date.now()-started<5000,'open pipes of a background job are let go');
 });
 
@@ -77,6 +82,9 @@ test('any file is copied as bytes: raw pages out, base64 parts in', async t => {
   assert.ok(Buffer.concat([Buffer.from(first.data,'base64'),Buffer.from(second.data,'base64')]).equals(bytes));
   assert.equal(await code(deviceRead({scope,path:'shot.png',raw:true,limit:64*1024+1})),'invalid_page');
   assert.equal(await code(deviceRead({scope,path:'.env',raw:true})),'secret_path','credentials stay out of copies too');
+  // Copies skip the binary check, so binary credential stores are refused by name; ordinary names are not.
+  for(const name of ['Login Data For Account','Local State','wallet.dat','NTUSER.DAT','vault.kdb','x.psafe3','Cookies.binarycookies'])assert.equal(secretName(name),true,name);
+  for(const name of ['security','SecurityConfig.java','data.bin'])assert.equal(secretName(name),false,name);
   const half=bytes.length/2,id='0123456789abcdef';
   await deviceWrite({scope,path:'copy.png',content:bytes.subarray(0,half).toString('base64'),encoding:'base64',uploadId:id,part:0,last:false});
   await deviceWrite({scope,path:'copy.png',content:bytes.subarray(half).toString('base64'),encoding:'base64',uploadId:id,part:1,last:true});
@@ -109,22 +117,26 @@ test('delete and move stay inside the write scope and refuse credentials, writab
   assert.equal(await code(deviceMove({scope,path:'taken.md',moveTo:join(outside,'t.md')})),'outside_allowed_folders');
   assert.equal(await code(deviceMove({scope,path:'taken.md',moveTo:'.ssh/t.md'})),'secret_path');
   assert.equal(await readFile(join(project,'taken.md'),'utf8'),'y');
+  // A move needs to read what it moves: with read limited to the project, a file elsewhere cannot be moved into reach.
+  await writeFile(join(outside,'private.txt'),'p');
+  assert.equal(await code(deviceMove({scope:all,readScope:scope,path:join(outside,'private.txt'),moveTo:join(project,'p.txt')})),'outside_allowed_folders');
+  assert.equal((await deviceMove({scope:all,readScope:{all:true,roots:[]},path:join(outside,'private.txt'),moveTo:join(outside,'p2.txt')})).moved,'file');
 });
 
 /** Home's side over an in-process Worker: what reaches the device, and what the caller may do. */
-function home({levels,version=4,deny=[]}={}){
+function home({levels,version=4,deny=[],runWaitMs}={}){
   const db=new Store(':memory:'),calls=[];
   db.put('workers',{id:'mac',name:'Mac',capabilities:{deviceRead:version}});
   const worker={device_read:args=>args.list?deviceList(args):deviceRead(args),device_write:deviceWrite,device_remove:deviceRemove,device_move:deviceMove,device_run:args=>deviceRun(args,sh)};
   const query=async(target,action,payload,timeout)=>{calls.push({action,payload,timeout});return worker[action]({...payload,readRoots:[],denyRoots:deny});};
-  const operate=createDeviceOperations({db,online:()=>true,query,data:'/xxxxx/home-data'});
+  const operate=createDeviceOperations({db,online:()=>true,query,data:'/xxxxx/home-data',runWaitMs});
   return {calls,run:(b,{folder=null,route}={})=>operate(b,{owner:{deviceAccess:{mac:levels}},folder,usage:'usage',keys:['caller'],route:route??(['write','run'].includes(b.action)?b.action:'read')})};
 }
 
 test('Home: run needs the whole device for both levels, a newer Worker and its own endpoint; it waits past the timeout', async t => {
   const {project}=await layout(t);
   const denied=home({levels:{read:'all',write:'project'}});
-  assert.match(await code(denied.run({action:'run',device:'Mac',command:'echo hi'},{folder:project})),/Mac/);
+  assert.match(await code(denied.run({action:'run',device:'Mac',command:'echo hi'},{folder:project})),/Running commands on Mac is not allowed/);
   assert.equal(denied.calls.length,0,'nothing reaches the device');
   const old=home({levels:{read:'all',write:'all'},version:3});
   for(const b of [{action:'run',device:'Mac',command:'echo hi'},{action:'read',device:'Mac',path:'/xxxxx/a',download:true},{action:'write',device:'Mac',path:'/xxxxx/a',delete:true}])
@@ -136,6 +148,12 @@ test('Home: run needs the whole device for both levels, a newer Worker and its o
   assert.equal(await code(ok.run({action:'run',device:'Mac',command:'pwd'},{route:'read'})),'usage','a run sent to the read endpoint is refused');
   assert.equal(await code(ok.run({action:'run',device:'Mac',command:'pwd',path:'/xxxxx'})),'usage');
   assert.equal(await code(ok.run({action:'run',device:'Mac',command:'pwd',timeout:9999})),'usage');
+  // Two commands at a time per device; a third that finds no place soon is refused, not started after its caller gave up.
+  const busy=home({levels:{read:'all',write:'all'},runWaitMs:50});
+  const first=busy.run({action:'run',device:'Mac',command:'sleep 1'}),second=busy.run({action:'run',device:'Mac',command:'sleep 1'});
+  assert.match(await code(busy.run({action:'run',device:'Mac',command:'echo late'})),/already running on Mac/);
+  await Promise.all([first,second]);assert.equal(busy.calls.length,2,'the refused command never reached the device');
+  assert.equal((await busy.run({action:'run',device:'Mac',command:'echo again'})).output,'again\n','places free up again');
 });
 
 test('Home: whole files cross in 48 KB parts both ways; delete and move go to the device; mixed requests are refused', async t => {
@@ -151,7 +169,10 @@ test('Home: whole files cross in 48 KB parts both ways; delete and move go to th
   assert.deepEqual(h.calls.map(c=>[c.payload.raw,c.payload.offset]),[[true,0],[true,DEVICE_PART_BYTES],[true,DEVICE_PART_BYTES*2]]);
   await writeFile(join(project,'empty.bin'),'');
   assert.equal((await h.run({action:'read',device:'Mac',path:join(project,'empty.bin'),download:true},{folder:project})).data,'','an empty file copies too');
+  assert.deepEqual(h.calls[0].payload.scope.deny,['/xxxxx/home-data'],'Home\'s data is denied on every device');
   assert.equal((await h.run({action:'write',device:'Mac',path:join(project,'pkg.apk'),moveTo:join(project,'dist','pkg.apk')},{folder:project})).moved,'file');
+  assert.deepEqual([h.calls.at(-1).payload.readScope.all,h.calls.at(-1).payload.scope.keep],[true,[project]],'a move carries the read scope; the session folder is kept');
+  assert.match(await code(home({levels:{read:'none',write:'project'}}).run({action:'write',device:'Mac',path:join(project,'a'),moveTo:join(project,'b')},{folder:project})),/Reading Mac is not allowed/);
   assert.equal((await h.run({action:'write',device:'Mac',path:join(project,'dist'),delete:true},{folder:project})).deleted,'folder');
   for(const b of [{action:'write',device:'Mac',path:join(project,'a'),delete:true,content:'x'},{action:'write',device:'Mac',path:join(project,'a'),delete:true,moveTo:join(project,'b')},
     {action:'write',device:'Mac',path:join(project,'a'),data:'x',content:'y'},{action:'write',device:'Mac',path:join(project,'a'),data:'@@@@'},{action:'read',device:'Mac',path:join(project,'a'),download:true,tail:5},
@@ -181,6 +202,10 @@ test('the CLI copies files both ways, deletes, and prints a command\'s output wi
   const cli=args=>new Promise(resolve=>{const child=spawn(process.execPath,[join(import.meta.dirname,'..','src','wb-cli.mjs'),...args],{cwd:local,env:{PATH:process.env.PATH,WB_NATIVE:'1',WB_BRIDGE:folder,LANG:'en'}});
     let stdout='',stderr='';child.stdout.on('data',chunk=>{stdout+=chunk;});child.stderr.on('data',chunk=>{stderr+=chunk;});child.on('close',status=>resolve({status,stdout,stderr}));});
   const bytes=Buffer.from(Array.from({length:120000},(_,i)=>(i*13)%256));await writeFile(join(local,'app.apk'),bytes);
+  await writeFile(join(local,'notes.md'),'# 说明\n');h.calls.length=0;
+  const text=await cli(['device','write',JSON.stringify({device:'Mac',path:join(project,'out','notes.md'),file:'notes.md'})]);
+  assert.equal(text.status,0,text.stderr);assert.equal(h.calls[0].payload.encoding,'utf8','a small text file still goes as text, which older Workers take');
+  assert.equal(await readFile(join(project,'out','notes.md'),'utf8'),'# 说明\n');
   const up=await cli(['device','write',JSON.stringify({device:'Mac',path:join(project,'out','app.apk'),file:'app.apk'})]);
   assert.equal(up.status,0,up.stderr);assert.ok((await readFile(join(project,'out','app.apk'))).equals(bytes),'a binary file arrives as it is');
   const down=await cli(['device','read',JSON.stringify({device:'Mac',path:join(project,'out','app.apk'),to:'copies/'})]);

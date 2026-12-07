@@ -1,6 +1,8 @@
 import { mkdir, readdir, readFile, writeFile, rename, link, lstat, unlink, rmdir, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { randomUUID, createHash } from 'node:crypto';
+import { request as httpRequest } from 'node:http';
+import { request as httpsRequest } from 'node:https';
 import { tr } from './i18n.mjs';
 
 // Paths a role's wb command may reach; Home re-checks each request against the run and its role.
@@ -83,12 +85,32 @@ async function agentRequestOnce(pathname,payload,final=false) {
 // Device writes and copies (up to 10 MB) go in parts over a possibly slow link and may take minutes; a command may run for
 // up to 10 minutes, plus its stop and output.
 const waitFor = pathname => /\/(?:native-)?device-run$/.test(pathname) ? 660000 : /\/(?:native-)?device-(?:read|write)$/.test(pathname) ? 300000 : 20000;
+/**
+ * A POST whose answer may take longer than fetch waits for response headers (300 s): a command run with wb device run.
+ * Plain node:http has no such limit; only the given time bounds it.
+ */
+function postLong(url, token, payload, ms) {
+  return new Promise((resolve, reject) => {
+    const body = Buffer.from(JSON.stringify(payload));
+    const request = (url.protocol === 'https:' ? httpsRequest : httpRequest)(url, { method: 'POST', headers: { 'Content-Type': 'application/json', 'Content-Length': body.length, Authorization: `Bearer ${token || ''}` } }, response => {
+      const chunks = [];
+      response.on('data', chunk => chunks.push(chunk));
+      response.on('error', error => { clearTimeout(timer); reject(error); });
+      response.on('end', () => { clearTimeout(timer); const text = Buffer.concat(chunks).toString('utf8');
+        resolve({ ok: response.statusCode >= 200 && response.statusCode < 300, status: response.statusCode, json: async () => JSON.parse(text) }); });
+    });
+    const timer = setTimeout(() => request.destroy(Object.assign(new Error(tr('agentBridge.workerCommunicationTimedOutOutcome')), { name: 'TimeoutError' })), ms);
+    request.on('error', error => { clearTimeout(timer); reject(error); });
+    request.end(body);
+  });
+}
 /** Only allowlisted Agent endpoints pass through the bridge, never arbitrary URLs or shell. */
 export async function homeRequest(home, token, pathname, payload) {
   if (!home || !allowed.has(pathname)) throw new Error(tr('agentBridge.invalidHomeToolPath'));
   try {
-  const response = await fetch(new URL(pathname, home), { method: 'POST', signal: AbortSignal.timeout(waitFor(pathname)),
-    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token || ''}` }, body: JSON.stringify(payload) });
+  const response = /\/(?:native-)?device-run$/.test(pathname) ? await postLong(new URL(pathname, home), token, payload, waitFor(pathname))
+    : await fetch(new URL(pathname, home), { method: 'POST', signal: AbortSignal.timeout(waitFor(pathname)),
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token || ''}` }, body: JSON.stringify(payload) });
   const data = await response.json();
   if (!response.ok) throw Object.assign(new Error(data.error || `HTTP ${response.status}`),{status:response.status,code:data.code,outcomeUnknown:response.status>=500});
   return data;
@@ -123,6 +145,7 @@ export async function startAgentBridge({ workspace, runId, home, token, canSend,
             const path = join(directory, file), info = await lstat(path);
             if (!info.isFile() || info.size > REQUEST_FILE_BYTES) throw new Error(tr('agentBridge.toolRequestFileInvalidToo'));
             const input = JSON.parse(await readFile(path, 'utf8'));
+            if (info.size > SMALL_REQUEST_BYTES && !LARGE_REQUEST.test(input.pathname)) throw new Error(tr('agentBridge.toolRequestFileInvalidToo'));
             assertAgentSender(input.payload,input.pathname);
             const block=blockReason?blockReason(input.pathname,input.payload,{final:input.final===true}):canSend(input.pathname,input.payload)?null:'run_ended';
             if (block) throw Object.assign(new Error(blockMessage(block)),{code:block});
@@ -156,8 +179,9 @@ export async function startAgentBridge({ workspace, runId, home, token, canSend,
  */
 export const NATIVE_BRIDGE_PATH='/api/agent/native-memory/search',NATIVE_DEVICE_PATH='/api/agent/native-device-read';
 const NATIVE_PATHS=new Set([NATIVE_BRIDGE_PATH,NATIVE_DEVICE_PATH,'/api/agent/native-device-write','/api/agent/native-device-run','/api/agent/native-history']);
-// A request file holds at most a 10 MB file as base64 (or a 1 MB text write, escaped) plus its fields.
-const REQUEST_FILE_BYTES=16*1024*1024;
+// A device write's request file holds at most a 10 MB file as base64 (or a 1 MB text write, escaped) plus its fields;
+// every other request stays within 3 MB.
+const REQUEST_FILE_BYTES=16*1024*1024,SMALL_REQUEST_BYTES=3*1024*1024,LARGE_REQUEST=/\/(?:native-)?device-write$/;
 export async function nativeBridgeFolder(root,runtime,sessionId) {
   const directory=join(root,createHash('sha256').update(`${runtime}/${sessionId}`).digest('hex').slice(0,24));
   await mkdir(directory,{recursive:true,mode:0o700});
@@ -177,6 +201,7 @@ export function startNativeBridges({root,home,token,device,canSend=()=>true,acti
         if(!info.isFile()||info.size>REQUEST_FILE_BYTES)throw new Error(tr('agentBridge.toolRequestFileInvalidToo'));
         const input=JSON.parse(await readFile(path,'utf8'));
         if(!NATIVE_PATHS.has(input.pathname))throw new Error(tr('agentBridge.operationNotAgentTool'));
+        if(info.size>SMALL_REQUEST_BYTES&&!LARGE_REQUEST.test(input.pathname))throw new Error(tr('agentBridge.toolRequestFileInvalidToo'));
         assertAgentSender(input.payload,input.pathname);
         if(!canSend())throw Object.assign(new Error(blockMessage('home_disconnected')),{code:'home_disconnected'});
         response={result:await homeRequest(home,token,input.pathname,{...input.payload,caller:{cli:binding.runtime,device,sessionId:binding.sessionId}})};
