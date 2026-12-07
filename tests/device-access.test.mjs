@@ -100,10 +100,10 @@ test('ls without a device lists every device with what the caller may actually d
   const online=id=>id!=='srv';
   // A role of p1: the project folder exists only on the Mac, so "write project folder" means nothing on the server.
   assert.deepEqual(deviceAccessList(db,{deviceAccess:{mac:{write:'all'}}},{projectId:'p1',online}),[
-    {device:'Mac',id:'mac',online:true,read:'all',write:'all'},
-    {device:'Server',id:'srv',online:false,read:'all',write:'none'},
-    {device:'Old',id:'old',online:false,read:'all',write:'none'},
-  ],'offline and not-yet-upgraded devices are not reachable');
+    {device:'Mac',id:'mac',online:true,read:'all',write:'all',run:true},
+    {device:'Server',id:'srv',online:false,read:'all',write:'none',run:false},
+    {device:'Old',id:'old',online:false,read:'all',write:'none',run:false},
+  ],'offline and not-yet-upgraded devices are not reachable; commands run only with the whole device for both');
   // A session writes its own folder on its own device.
   const session=deviceAccessList(db,{},{folder:id=>id==='srv'?'/xxxxx/session':null,online});
   assert.deepEqual(session.map(d=>[d.id,d.write]),[['mac','none'],['srv','project'],['old','none']]);

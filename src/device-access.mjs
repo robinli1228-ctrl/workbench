@@ -3,9 +3,13 @@
  * and one for writing, set in the project's settings (for its roles) or in a session's settings. Levels: none; project
  * (the project's folders on that device); platform (every project folder bound on that device); all (the whole device;
  * credentials and keys stay refused by the Worker). Unset devices read everything and write the project folder.
+ * Running commands there (wb device run) has no level of its own: a command reaches the whole device, credentials included,
+ * so it is allowed exactly where both reading and writing are "all".
  */
 export const DEVICE_ACCESS_LEVELS=Object.freeze(['none','project','platform','all']);
 export const DEFAULT_DEVICE_ACCESS=Object.freeze({read:'all',write:'project'});
+/** Whole files copied with wb device (read "to", write "file") are at most 10 MB; text written inline at most 1 MB. */
+export const DEVICE_COPY_BYTES=10*1024*1024,DEVICE_TEXT_BYTES=1024*1024;
 
 /** A stored map `{[nodeId]:{read,write}}`, kept only for valid levels; anything else is dropped. */
 export function normalizeDeviceAccess(value){
@@ -24,6 +28,9 @@ export function deviceAccessFor(owner,nodeId){
   const stored=normalizeDeviceAccess(owner?.deviceAccess)[nodeId]||{};
   return {read:stored.read||DEFAULT_DEVICE_ACCESS.read,write:stored.write||DEFAULT_DEVICE_ACCESS.write};
 }
+
+/** Whether wb device run may start commands on a device, from the levels deviceAccessFor gives there. */
+export const deviceRunAllowed=levels=>levels?.read==='all'&&levels?.write==='all';
 
 const projectFolders=(db,projectId,nodeId)=>[...new Set([
   db.get('workspaces',`${projectId}:${nodeId}`)?.localRoot,
@@ -47,12 +54,13 @@ export function deviceScope(db,level,{projectId=null,nodeId,folder=null}={}){
 
 /**
  * `wb device ls` without a device: every device with whether it is reachable and the levels that actually apply to the
- * caller there (a level that gives no folder on that device, such as project without a project folder, shows as none).
+ * caller there (a level that gives no folder on that device, such as project without a project folder, shows as none),
+ * and whether commands may run there.
  */
 export function deviceAccessList(db,owner,{projectId=null,folder=null,online=()=>false}={}){
   return db.list('workers').map(worker=>{
     const levels=deviceAccessFor(owner,worker.id),at=typeof folder==='function'?folder(worker.id):folder;
     const effective=level=>deviceScope(db,level,{projectId,nodeId:worker.id,folder:at})?level:'none';
-    return {device:worker.name||worker.id,id:worker.id,online:online(worker.id)&&worker.capabilities?.deviceRead>=3,read:effective(levels.read),write:effective(levels.write)};
+    return {device:worker.name||worker.id,id:worker.id,online:online(worker.id)&&worker.capabilities?.deviceRead>=3,read:effective(levels.read),write:effective(levels.write),run:deviceRunAllowed(levels)};
   });
 }
