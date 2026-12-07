@@ -40,6 +40,7 @@ test('a command runs in the shell from its folder, without the Worker variables,
   assert.equal((await deviceRun({scope:all,command:'pwd',cwd:outside},sh)).output,`${outside}\n`);
   assert.equal((await deviceRun({scope:{...all,base:join(outside,'gone')},command:'true'},sh)).cwd,(await import('node:os')).homedir(),'a project folder missing on disk falls back to the home folder');
   assert.equal(await code(deviceRun({scope,command:'echo x'},sh)),'run_not_allowed','a folder scope never runs commands');
+  assert.equal((await deviceRun({scope:all,command:'echo ok'},{env:{...sh.env,SHELL:'/usr/sbin/nologin'}})).output,'ok\n','a nologin shell falls back to a usable one');
   assert.equal(await code(deviceRun({scope:all,command:'echo x',cwd:'relative'},sh)),'absolute_path_required');
   assert.equal(await code(deviceRun({scope:all,command:'echo x',cwd:join(outside,'missing')},sh)),'not_a_folder');
   assert.equal(await code(deviceRun({scope:all,command:'  '},sh)),'invalid_command');
@@ -83,7 +84,7 @@ test('any file is copied as bytes: raw pages out, base64 parts in', async t => {
   assert.equal(await code(deviceRead({scope,path:'shot.png',raw:true,limit:64*1024+1})),'invalid_page');
   assert.equal(await code(deviceRead({scope,path:'.env',raw:true})),'secret_path','credentials stay out of copies too');
   // Copies skip the binary check, so binary credential stores are refused by name; ordinary names are not.
-  for(const name of ['Login Data For Account','Local State','wallet.dat','NTUSER.DAT','vault.kdb','x.psafe3','Cookies.binarycookies'])assert.equal(secretName(name),true,name);
+  for(const name of ['Login Data For Account','Login Data-journal','Cookies-wal','Local State','wallet.dat','NTUSER.DAT','vault.kdb','x.psafe3','Cookies.binarycookies'])assert.equal(secretName(name),true,name);
   for(const name of ['security','SecurityConfig.java','data.bin'])assert.equal(secretName(name),false,name);
   const half=bytes.length/2,id='0123456789abcdef';
   await deviceWrite({scope,path:'copy.png',content:bytes.subarray(0,half).toString('base64'),encoding:'base64',uploadId:id,part:0,last:false});

@@ -28,7 +28,7 @@ const SECRET_NAMES=[
   /^\.env(?:\..*)?$/,/^kubeconfig$/,/^(?:worker-config|\.agent-workbench-project|auth(?:-profiles)?)\.json$/,
   /^id_(?:rsa|dsa|ecdsa|ed25519)(?:_sk)?(?:[._-]|$)/,
   /\.(?:pem|key|p12|pfx|jks|keystore|kdbx|ppk|asc|gpg|tfstate|tfvars|sqlite\d?|db|keychain(?:-db)?)(?:[.-].*)?$/,
-  /^(?:cookies|login data|login data for account|web data|local state|key\d\.db|logins\.json|cert\d\.db|wallet\.dat|ntuser\.dat(?:\..*)?)$/,
+  /^(?:cookies|login data|login data for account|web data|local state|key\d\.db|logins\.json|cert\d\.db|wallet\.dat|ntuser\.dat(?:\..*)?)(?:-journal|-wal|-shm)?$/,
   /\.(?:kdb|psafe3|agilekeychain|opvault|keyring|binarycookies)$/,
   /^(?:credentials?|secrets?)(?:[._-].*)?\.(?:md|txt|json|ya?ml|toml)$/,
 ];
@@ -375,7 +375,8 @@ export async function deviceMove(options){
  */
 const WORKER_VARIABLES=new Set(['API_TOKEN','HOME_URL','NODE_ID','NODE_NAME','NODE_KIND','WORKSPACE_ROOT','REMOTE_DESKTOP_URL']);
 // An account without a usable login shell (nologin, false) runs commands with /bin/sh.
-const loginShell=()=>{try{const shell=userInfo().shell;return shell&&!/(?:nologin|false)$/.test(shell)?shell:null;}catch{return null;}};
+const usable=shell=>typeof shell==='string'&&shell&&!/(?:nologin|false)$/.test(shell)?shell:null;
+const loginShell=env=>{try{return usable(env.SHELL)||usable(userInfo().shell);}catch{return usable(env.SHELL);}};
 /**
  * The output as a reader wants it: terminal colors and titles left out, and of a line that redraws itself (progress shown
  * with carriage returns) only its last non-empty state. Line by line, so a long single line costs no more than its length.
@@ -401,7 +402,7 @@ export async function deviceRun(options,{env=process.env,platform=process.platfo
   const clean=Object.fromEntries(Object.entries(env).filter(([key])=>!/^(?:WORKER_|WB_)/.test(key)&&!WORKER_VARIABLES.has(key)));
   const windows=platform==='win32',started=Date.now();
   const child=windows?spawn(command,{cwd:folder,env:clean,shell:true,windowsHide:true,stdio:['ignore','pipe','pipe']})
-    :spawn(shell||env.SHELL||loginShell()||'/bin/sh',['-lc',command],{cwd:folder,env:clean,detached:true,stdio:['ignore','pipe','pipe']});
+    :spawn(shell||loginShell(env)||'/bin/sh',['-lc',command],{cwd:folder,env:clean,detached:true,stdio:['ignore','pipe','pipe']});
   if(!windows&&child.pid){runningGroups.add(child.pid);if(!stopOnExit){stopOnExit=true;process.once('exit',()=>{for(const pid of runningGroups)try{process.kill(-pid,'SIGTERM');}catch{}});}}
   let kept=Buffer.alloc(0),total=0,timedOut=false;
   const keep=chunk=>{total+=chunk.length;kept=Buffer.concat([kept,chunk]);if(kept.length>DEVICE_RUN_LIMITS.output)kept=kept.subarray(kept.length-DEVICE_RUN_LIMITS.output);};
