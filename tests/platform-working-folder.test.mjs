@@ -265,6 +265,11 @@ const ASK_DIRECT_EDITS = {
   en: [["Ask with the question tool (AskUserQuestion / request_user_input) if your CLI has one.\n", "Ask with the question tool (AskUserQuestion / request_user_input) if your CLI has one.\nAsk directly on assigned work too; do not pass the question back to the assigner.\n"]]
 };
 
+const DEVICE_RUN_EDITS = {
+  zh: [["- 要看另一台项目设备上的文件或日志（例如用户本机运行的服务日志），或改那台设备上的文件，自己用 wb device ls / read / write（用法见 wb help），不要请别人摘抄或转发。\n", "- 要看另一台项目设备上的文件或日志（例如用户本机运行的服务日志），或改那台设备上的文件，自己用 wb device ls / read / write（用法见 wb help），不要请别人摘抄或转发。wb device ls 显示 run=yes 的设备，需要执行命令时自己用 wb device run。\n"]],
+  en: [["- To see or change files or logs on another project device, use wb device ls / read / write yourself (see wb help); do not ask others to copy them.\n", "- To see or change files or logs on another project device, use wb device ls / read / write yourself (see wb help); do not ask others to copy them. Where wb device ls shows run=yes, run commands there yourself with wb device run.\n"]]
+};
+
 const STEER_EDITS = {
   zh: [["- 发出后继续做不依赖它的部分，真正需要结果时再等；要等别人的结果，就真的发出请求并登记等待，没有在等的事就说明已经完成。\n", "- 发出后继续做不依赖它的部分，真正需要结果时再等；要等别人的结果，就真的发出请求并登记等待，没有在等的事就说明已经完成。\n- 派出去的活要留意进度（wb discuss peers 的 detail，或 wb history read 运行编号）。指令有误或对方做偏了：先用 wb call --kind withdraw 撤回，对方还没开始就到此为止；已在执行，用 --kind steer 纠正，必须马上停下才用 --kind interrupt。不是你派的活，把问题告诉主管。\n"]],
   en: [["- After sending, keep doing what does not depend on it; wait only when you need the result, after actually sending the request; waiting for nothing means the work is complete.\n", "- After sending, keep doing what does not depend on it; wait only when you need the result, after actually sending the request; waiting for nothing means the work is complete.\n- Keep an eye on work you handed out (wb discuss peers detail, or wb history read RUN_ID). When the brief was wrong or the work goes wrong: first take it back with wb call --kind withdraw, which settles it if the role has not started; if it is already running, correct it with --kind steer, and use --kind interrupt only when it must stop at once. For work you did not hand out, tell the manager.\n"]]
@@ -284,7 +289,10 @@ for (const [lang, heading, next, help] of [['zh', '工作目录：', '找人协�
   test(`${lang}: working-folder rules, upgrade from the previous default, and wb help sync`, () => runWithLanguage(lang, () => {
     const current = defaultPlatformPrompt();
     const undo = edits => (text => edits.reduce((rebuilt, [old, now]) => { assert.ok(rebuilt.includes(now), now.slice(0, 40)); return rebuilt.replace(now, old); }, text));
-    const beforeSteer = undo(STEER_EDITS[lang])(current);
+    const beforeDeviceRun = undo(DEVICE_RUN_EDITS[lang])(current);
+    assert.equal(createHash('sha256').update(beforeDeviceRun.trim()).digest('hex'), { zh: '9719f6c9aba2d0f7fc1783047f7acfee83f09eadde68732731372b88e8059b15', en: 'c618938c2548b1ccb7ba1806547c551ad52dcda0d8ba3def2da6598847135f4b' }[lang]);
+    assert.equal(normalizePlatformSettings({ platformPrompt: beforeDeviceRun }).platformPrompt, current, 'a saved copy of that default follows the new one');
+    const beforeSteer = undo(STEER_EDITS[lang])(beforeDeviceRun);
     assert.equal(createHash('sha256').update(beforeSteer.trim()).digest('hex'), { zh: '34bb536ccad14af56ef07246ddb71e498b2cdd5296fcec24d0623bb3d04a9948', en: 'cb5089e5fc403994ceb405ef8610ee249bdd276fd75bb06ba62c0243d11b21f4' }[lang]);
     assert.equal(normalizePlatformSettings({ platformPrompt: beforeSteer }).platformPrompt, current, 'a saved copy of that default follows the new one');
     const beforeMemory = undo(MEMORY_SEARCH_EDITS[lang])(beforeSteer);

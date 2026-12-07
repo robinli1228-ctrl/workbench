@@ -1,7 +1,8 @@
 import {constants} from 'node:fs';
-import {open,opendir,realpath,stat,lstat,mkdir,rename,rm} from 'node:fs/promises';
+import {open,opendir,realpath,stat,lstat,mkdir,rename,rm,cp} from 'node:fs/promises';
+import {spawn} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
-import {homedir} from 'node:os';
+import {homedir,userInfo} from 'node:os';
 import {isAbsolute,join,relative,resolve,sep,parse,dirname,basename} from 'node:path';
 
 /**
@@ -9,7 +10,8 @@ import {isAbsolute,join,relative,resolve,sep,parse,dirname,basename} from 'node:
  * project or session settings allow on this device: the folders (a project's, or every project's on this device) or the
  * whole device; folders the owner lists in WORKER_READ_ROOTS stay readable too. Paths resolve through realpath and the
  * opened file is checked to be the one that was resolved, so a link cannot lead outside; credentials and keys and the
- * Worker's own data are refused; reads are bounded pages of text, writes at most 1 MB and land whole.
+ * Worker's own data are refused; reads are bounded pages of text (or of bytes, for a copy), writes at most 1 MB per part
+ * and land whole. Deleting and moving stay inside the write scope; running commands needs the whole device.
  */
 export const DEVICE_READ_LIMITS=Object.freeze({bytes:64*1024,tailLines:1000,tailWindow:512*1024,entries:500,sniff:8192,depth:5,write:1024*1024,walk:20000,walkMs:10000,scan:512*1024*1024,scanMs:10000,scanLine:1024*1024});
 // A deep ls does not go into these (they are listed, not walked): version-control internals, dependencies and caches would
@@ -183,10 +185,10 @@ async function matchLines(read,size,match,tail){
 /**
  * A text page of one file: the last `tail` lines (within the last 512 KiB), the lines containing `match` anywhere in the
  * file (matchLines), or `limit` bytes from `offset`. A file whose first 8 KiB hold a NUL byte is binary and refused
- * whatever page is asked for.
+ * whatever text page is asked for; `raw` pages carry any file's bytes (base64) for a copy.
  */
 export async function deviceRead(options){
-  const {tail,offset,limit,match}=options;
+  const {tail,offset,limit,match,raw}=options;
   if(match!==undefined&&(typeof match!=='string'||!match||match.length>200))throw fail('invalid_match');
   const {target,check}=await locate(options,options.path);
   // No link is followed and nothing blocks (a FIFO swapped in); the opened file must be the regular file that was checked.
@@ -197,9 +199,16 @@ export async function deviceRead(options){
     if(again!==target||!now||now.ino!==info.ino||now.dev!==info.dev)throw fail('changed_while_reading');
     check(again);
     const read=async(start,length)=>{const buffer=Buffer.alloc(length),{bytesRead}=await handle.read(buffer,0,length,start);return buffer.subarray(0,bytesRead);};
+    const common={path:target,size:info.size,modifiedAt:info.mtime.toISOString()};
+    // A copy (wb device read with "to") takes the bytes as they are, any kind of file, one page at a time.
+    if(raw===true){
+      const from=offset??0,length=limit??DEVICE_READ_LIMITS.bytes;
+      if(tail!==undefined||match!==undefined||!Number.isSafeInteger(from)||from<0||!Number.isSafeInteger(length)||length<1||length>DEVICE_READ_LIMITS.bytes)throw fail('invalid_page');
+      const bytes=await read(from,Math.min(length,Math.max(0,info.size-from)));
+      return {...common,mode:'raw',offset:from,data:bytes.toString('base64'),nextOffset:from+bytes.length<info.size&&bytes.length?from+bytes.length:null};
+    }
     if((await read(0,Math.min(DEVICE_READ_LIMITS.sniff,info.size))).includes(0))throw fail('binary_file');
     const text=bytes=>{if(bytes.includes(0))throw fail('binary_file');return bytes.toString('utf8');};
-    const common={path:target,size:info.size,modifiedAt:info.mtime.toISOString()};
     if(match!==undefined)return {...common,...await matchLines(read,info.size,match,tail)};
     if(offset===undefined&&limit===undefined||tail!==undefined){
       const lines=tail??200;if(!Number.isSafeInteger(lines)||lines<1||lines>DEVICE_READ_LIMITS.tailLines)throw fail('invalid_tail');
@@ -236,16 +245,10 @@ export async function deviceRead(options){
 }
 
 /**
- * Write or append text. The folders on the way are created inside the allowed scope; a whole write goes to a temporary
- * file first and replaces the target only once complete, so a dropped link never leaves half a file. Home sends a large
- * write in parts with one `uploadId`: the parts gather in the temporary file and `last` puts it in place.
+ * The write scope for one path: `inside` checks a candidate against the writable folders, Home's denied folders and the
+ * credential names; relative paths start at the base Home names.
  */
-export async function deviceWrite(options){
-  const {content,append=false,uploadId=null,part=0,last=true}=options;
-  if(typeof content!=='string')throw fail('invalid_content');
-  if(uploadId!==null&&!/^[a-zA-Z0-9-]{8,64}$/.test(String(uploadId))||!Number.isSafeInteger(part)||part<0)throw fail('invalid_upload');
-  const bytes=Buffer.from(content,'utf8');if(bytes.length>DEVICE_READ_LIMITS.write)throw fail('content_too_large');
-  const path=options.path;
+async function writable(options,path){
   if(typeof path!=='string'||!path||path.length>4096||path.includes('\0'))throw fail('invalid_path');
   const {roots,project,denyRoots}=await scopeOf(options,{write:true});if(!roots.length)throw fail('no_writable_folders');
   if(!project&&!isAbsolute(path))throw fail('absolute_path_required');
@@ -253,13 +256,33 @@ export async function deviceWrite(options){
   const inside=candidate=>{const root=roots.find(r=>within(r,candidate));if(!root||denyRoots.some(d=>within(d,candidate)))throw fail('outside_allowed_folders');
     if(secretPath(relative(root,candidate).split(sep).filter(Boolean)))throw fail('secret_path');return root;};
   inside(literal);
-  // Create missing folders level by level from the nearest existing one; each must stay inside after links resolve.
+  return {literal,inside,roots,project};
+}
+
+/** The real parent of `literal`, creating missing folders level by level from the nearest existing one; each must stay inside after links resolve. */
+async function parentFolder(literal,inside){
   let folder=dirname(literal);const missing=[];
   while(!(await stat(folder).catch(()=>null))){missing.unshift(folder);const up=dirname(folder);if(up===folder)break;folder=up;}
   if(!(await stat(folder)).isDirectory())throw fail('not_a_folder');
   inside(await realpath(folder));
   for(const next of missing){await mkdir(next).catch(e=>{if(e.code!=='EEXIST')throw e;});inside(await realpath(next));}
-  const parent=await realpath(dirname(literal)),target=join(parent,basename(literal));inside(target);
+  return realpath(dirname(literal));
+}
+
+/**
+ * Write or append. The folders on the way are created inside the allowed scope; a whole write goes to a temporary file
+ * first and replaces the target only once complete, so a dropped link never leaves half a file. Home sends a large write
+ * in parts with one `uploadId`: the parts gather in the temporary file and `last` puts it in place. `encoding: "base64"`
+ * carries the bytes of any file (a copy with wb device write "file"); otherwise `content` is UTF-8 text.
+ */
+export async function deviceWrite(options){
+  const {content,append=false,uploadId=null,part=0,last=true,encoding='utf8'}=options;
+  if(typeof content!=='string'||!['utf8','base64'].includes(encoding))throw fail('invalid_content');
+  if(encoding==='base64'&&(content.length%4||!/^[A-Za-z0-9+/]*={0,2}$/.test(content)))throw fail('invalid_content');
+  if(uploadId!==null&&!/^[a-zA-Z0-9-]{8,64}$/.test(String(uploadId))||!Number.isSafeInteger(part)||part<0)throw fail('invalid_upload');
+  const bytes=Buffer.from(content,encoding);if(bytes.length>DEVICE_READ_LIMITS.write)throw fail('content_too_large');
+  const {literal,inside}=await writable(options,options.path);
+  const parent=await parentFolder(literal,inside),target=join(parent,basename(literal));inside(target);
   const temp=join(parent,`.wb-write-${uploadId||randomUUID()}.tmp`);
   // Home gives up on a write in parts (a part failed or timed out): its temporary file goes.
   if(options.abort===true){if(uploadId)await rm(temp,{force:true});return {path:target,aborted:true};}
@@ -278,4 +301,107 @@ export async function deviceWrite(options){
   }
   const info=await stat(target);
   return {path:target,size:info.size,modifiedAt:info.mtime.toISOString(),appended:Boolean(append)};
+}
+
+/**
+ * The entry a delete or move acts on: its parent resolves through links, the entry itself does not (a link is removed or
+ * moved as a link). A folder must not be the filesystem root, the home folder or hold it, nor be or hold one of the
+ * writable folders or a project folder bound on this device (`scope.keep`, from Home); everything in it is checked first, so a credential inside, a denied folder or more than the walk limit refuses
+ * the whole folder instead of taking part of it.
+ */
+async function entryOf(options,path){
+  const {literal,inside,roots,project}=await writable(options,path);
+  let parent;try{parent=await realpath(dirname(literal));}catch{throw fail('not_found');}
+  const target=join(parent,basename(literal));inside(target);
+  const info=await lstat(target).catch(()=>null);if(!info)throw fail('not_found');
+  if(info.isDirectory()){
+    const keep=await Promise.all((options.scope?.keep||[]).filter(k=>typeof k==='string'&&isAbsolute(k)).map(k=>realpath(k).catch(()=>resolve(k))));
+    if(await tooWide(target)||[...roots,...keep].some(root=>within(target,root)))throw fail('folder_too_wide');
+    const {denyRoots}=await scopeOf(options,{write:true}),until=Date.now()+DEVICE_READ_LIMITS.walkMs;let seen=0;
+    const walk=async folder=>{
+      const dir=await opendir(folder).catch(()=>{throw fail('unreadable');});
+      const folders=[];
+      try{for await(const item of dir){
+        if(++seen>DEVICE_READ_LIMITS.walk||Date.now()>until)throw fail('folder_too_large');
+        const path=join(folder,item.name);inside(path);if(denyRoots.some(d=>within(path,d)))throw fail('outside_allowed_folders');
+        if(item.isDirectory())folders.push(path);
+      }}finally{await dir.close().catch(()=>{});}
+      for(const next of folders)await walk(next);
+    };
+    await walk(target);
+  }
+  return {target,info,inside,project};
+}
+const kindOf=info=>info.isDirectory()?'folder':info.isSymbolicLink()?'link':info.isFile()?'file':'other';
+
+/** Delete a file, a link or a folder with everything in it (entryOf decides what may go). */
+export async function deviceRemove(options){
+  const {target,info}=await entryOf(options,options.path);
+  await rm(target,{recursive:info.isDirectory(),force:false}).catch(e=>{throw fail(e.code==='ENOENT'?'not_found':'unwritable');});
+  return {path:target,deleted:kindOf(info)};
+}
+
+/**
+ * Move or rename inside the write scope: `moveTo` must not exist yet (nothing is replaced) and missing folders on its way
+ * are created. Across filesystems the entry is copied as it is (links stay links) and then removed.
+ */
+export async function deviceMove(options){
+  const {target,info}=await entryOf(options,options.path);
+  const {literal,inside}=await writable(options,options.moveTo);
+  const parent=await parentFolder(literal,inside),destination=join(parent,basename(literal));inside(destination);
+  if(within(target,destination))throw fail('move_into_itself');
+  if(await lstat(destination).catch(()=>null))throw fail('target_exists');
+  try{await rename(target,destination);}
+  catch(error){
+    if(error.code!=='EXDEV')throw fail(error.code==='ENOENT'?'not_found':'unwritable');
+    await cp(target,destination,{recursive:true,errorOnExist:true,force:false,verbatimSymlinks:true,preserveTimestamps:true});
+    await rm(target,{recursive:true,force:false});
+  }
+  return {path:destination,from:target,moved:kindOf(info)};
+}
+
+/**
+ * wb device run: one shell command on this device, only when Home sends the whole device as the scope (reading and writing
+ * are both "all" there). It runs in the user's login shell (their PATH and tools) without the Worker's own variables, from
+ * `cwd` (absolute; default the project or session folder Home names, else the home folder), with no input; stdout and
+ * stderr come back together, the last 64 KB, with terminal colors and overwritten progress lines left out. After `timeout`
+ * seconds the command and what it started in the foreground are stopped. Something meant to keep running is started in
+ * the background with its output sent to a file (nohup CMD > FILE 2>&1 &), which the command does not wait for.
+ */
+const loginShell=()=>{try{return userInfo().shell;}catch{return null;}};
+export const DEVICE_RUN_LIMITS=Object.freeze({timeout:60,maxTimeout:600,command:16*1024,output:64*1024,stopGrace:5000,drain:2000});
+export async function deviceRun(options,{env=process.env,platform=process.platform,shell=null}={}){
+  const {command,cwd,timeout=DEVICE_RUN_LIMITS.timeout}=options;
+  if(options.scope?.all!==true)throw fail('run_not_allowed');
+  if(typeof command!=='string'||!command.trim()||command.includes('\0')||Buffer.byteLength(command)>DEVICE_RUN_LIMITS.command)throw fail('invalid_command');
+  if(!Number.isSafeInteger(timeout)||timeout<1||timeout>DEVICE_RUN_LIMITS.maxTimeout)throw fail('invalid_timeout');
+  const folder=cwd??options.scope.base??homedir();
+  if(typeof folder!=='string'||!isAbsolute(folder)||folder.includes('\0'))throw fail('absolute_path_required');
+  if(!(await stat(folder).catch(()=>null))?.isDirectory())throw fail('not_a_folder');
+  // The Worker's connection and token stay with the Worker.
+  const clean=Object.fromEntries(Object.entries(env).filter(([key])=>!/^(?:WORKER_|WB_)/.test(key)&&!['API_TOKEN'].includes(key)));
+  const windows=platform==='win32',started=Date.now();
+  const child=windows?spawn(command,{cwd:folder,env:clean,shell:true,windowsHide:true,stdio:['ignore','pipe','pipe']})
+    :spawn(shell||env.SHELL||loginShell()||'/bin/sh',['-lc',command],{cwd:folder,env:clean,detached:true,stdio:['ignore','pipe','pipe']});
+  let kept=Buffer.alloc(0),total=0,timedOut=false;
+  const keep=chunk=>{total+=chunk.length;kept=Buffer.concat([kept,chunk]);if(kept.length>DEVICE_RUN_LIMITS.output)kept=kept.subarray(kept.length-DEVICE_RUN_LIMITS.output);};
+  child.stdout.on('data',keep);child.stderr.on('data',keep);
+  const stop=signal=>{try{if(windows)spawn('taskkill',['/pid',String(child.pid),'/T','/F'],{windowsHide:true,stdio:'ignore'}).on('error',()=>{});else process.kill(-child.pid,signal);}catch{}};
+  const result=await new Promise((resolveRun,rejectRun)=>{
+    let killer=null;
+    const timer=setTimeout(()=>{timedOut=true;stop('SIGTERM');killer=setTimeout(()=>stop('SIGKILL'),DEVICE_RUN_LIMITS.stopGrace);killer.unref?.();},timeout*1000);
+    child.on('error',error=>{clearTimeout(timer);clearTimeout(killer);rejectRun(fail(error.code==='ENOENT'?'shell_not_found':'run_failed'));});
+    // The shell's exit ends the run; output still on its way is taken for a moment, then the pipes are let go (a background
+    // job that kept them open does not hold the answer).
+    child.on('exit',(exitCode,signal)=>{
+      // A stopped command's leftovers still get the hard stop after the grace period.
+      clearTimeout(timer);if(!timedOut)clearTimeout(killer);
+      const done=()=>{child.stdout.destroy();child.stderr.destroy();resolveRun({exitCode,signal});};
+      const drain=setTimeout(done,DEVICE_RUN_LIMITS.drain);child.on('close',()=>{clearTimeout(drain);done();});
+    });
+  });
+  let start=0;while(start<kept.length&&(kept[start]&0xc0)===0x80)start++;
+  const output=kept.subarray(start).toString('utf8').replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g,'').replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g,'').replace(/[^\n]*\r(?!\n)/g,'');
+  return {cwd:folder,exitCode:result.exitCode,...(result.signal?{signal:result.signal}:{}),...(timedOut?{timedOut:true,timeout}:{}),durationMs:Date.now()-started,
+    output,outputBytes:total,...(total>kept.length?{outputCut:true}:{})};
 }

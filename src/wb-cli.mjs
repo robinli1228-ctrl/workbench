@@ -1,6 +1,7 @@
 import { fileURLToPath } from 'node:url';
-import { resolve } from 'node:path';
-import { readFile, stat } from 'node:fs/promises';
+import { resolve, join, basename, dirname, sep } from 'node:path';
+import { readFile, stat, writeFile, mkdir, rename, rm } from 'node:fs/promises';
+import { DEVICE_COPY_BYTES } from './device-access.mjs';
 import { loadTurnContext } from './turn-context.mjs';
 import { agentRequest } from './agent-bridge.mjs';
 import { setupCatalog, setupPropose } from './setup-tools.mjs';
@@ -33,31 +34,52 @@ export async function main(argv = process.argv.slice(2)) {
   const turnId=argv[0]==='--turn'?argv[1]:undefined;
   if(argv[0]==='--turn')argv=argv.slice(2);
   const [cmd, sub, ...rest] = argv;
-  // wb device ls|read|write '{JSON}': write takes "content", or "file" (a local text file of at most 1 MB) read here.
+  // wb device ls|read|write|run '{JSON}'. write takes "content" (text), or "file": a local file of any kind, at most 10 MB, read
+  // here and sent as bytes; read takes "to", a local path the whole file (any kind, at most 10 MB) is saved to.
+  let saveTo=null;
   const deviceInput=async usage=>{
-    if(!['ls','read','write'].includes(sub)||rest.length>1||sub!=='ls'&&rest.length!==1)throw new Error(tr(usage));
+    if(!['ls','read','write','run'].includes(sub)||rest.length>1||sub!=='ls'&&rest.length!==1)throw new Error(tr(usage));
     let input={};if(rest.length)try{input=JSON.parse(rest[0]);}catch{throw new Error(tr(usage));}
     if(!input||typeof input!=='object'||Array.isArray(input))throw new Error(tr(usage));
     if(sub==='write'&&input.file!==undefined){
-      if(typeof input.file!=='string'||input.content!==undefined)throw new Error(tr(usage));
+      if(typeof input.file!=='string'||!input.file||input.content!==undefined)throw new Error(tr(usage));
       const {file,...rest}=input,path=resolve(file);
-      if((await stat(path)).size>1024*1024)throw new Error(tr('wbCli.deviceWriteTooLarge'));
-      // Text only: a binary file would arrive as replacement characters.
-      let content;try{content=new TextDecoder('utf-8',{fatal:true}).decode(await readFile(path));}catch{throw new Error(tr('wbCli.deviceWriteTooLarge'));}
-      if(content.includes('\0'))throw new Error(tr('wbCli.deviceWriteTooLarge'));
-      input={...rest,content};
+      if((await stat(path)).size>DEVICE_COPY_BYTES)throw new Error(tr('wbCli.deviceCopyTooLarge'));
+      input={...rest,data:(await readFile(path)).toString('base64')};
+    }
+    if(sub==='read'&&input.to!==undefined){
+      if(typeof input.to!=='string'||!input.to)throw new Error(tr(usage));
+      const {to,...rest}=input;saveTo=to;input={...rest,download:true};
     }
     return {...input,action:sub};
   };
+  const devicePath=base=>`/api/agent/${base}device-${sub==='write'||sub==='run'?sub:'read'}`;
+  // A copied file lands whole (a temporary file renamed into place); "to" naming a folder keeps the file's own name.
+  const saveCopy=async result=>{
+    let path=resolve(saveTo);
+    if(saveTo.endsWith('/')||saveTo.endsWith(sep)||(await stat(path).catch(()=>null))?.isDirectory())path=join(path,basename(result.path.replace(/\\/g,'/')));
+    await mkdir(dirname(path),{recursive:true});
+    const temporary=`${path}.wb-copy-${process.pid}.tmp`;
+    try{await writeFile(temporary,Buffer.from(result.data,'base64'));await rename(temporary,path);}catch(error){await rm(temporary,{force:true}).catch(()=>{});throw error;}
+    const {data,...rest}=result;return {...rest,savedTo:path};
+  };
   // ls answers as one line per entry (or device) instead of indented JSON: about a third of the text for the model to read.
+  // run answers with the command's output as it is and a last line with how it ended; a failed command fails wb too.
   const deviceText=result=>{
-    if(sub!=='ls'||!result||typeof result!=='object')return result;
-    if(Array.isArray(result.devices))return result.devices.map(d=>[d.device,d.online?'online':'offline',`read=${d.read}`,`write=${d.write}`,...(d.id!==d.device?[`id=${d.id}`]:[])].join('\t')).join('\n');
+    if(!result||typeof result!=='object')return result;
+    if(sub==='run'&&typeof result.output==='string'){
+      if(result.exitCode!==0||result.timedOut)process.exitCode=1;
+      const end=result.timedOut?tr('wbCli.deviceRunTimedOut',{seconds:result.timeout}):result.signal?`signal=${result.signal}`:`exit=${result.exitCode}`;
+      return `${result.output}${result.output&&!result.output.endsWith('\n')?'\n':''}[${result.device} ${result.cwd}: ${end}, ${(result.durationMs/1000).toFixed(1)}s${result.outputCut?`, ${tr('wbCli.deviceRunOutputCut',{bytes:result.outputBytes})}`:''}]`;
+    }
+    if(sub!=='ls')return result;
+    if(Array.isArray(result.devices))return result.devices.map(d=>[d.device,d.online?'online':'offline',`read=${d.read}`,`write=${d.write}`,`run=${d.run?'yes':'no'}`,...(d.id!==d.device?[`id=${d.id}`]:[])].join('\t')).join('\n');
     if(!Array.isArray(result.items))return result;
     const entry=item=>item.kind==='folder'?`${item.name}/`:item.kind==='link'?`${item.name}@`:[item.name,item.size??'',(item.modifiedAt||'').slice(0,16).replace('T',' ')].join('\t');
     return [`${result.device}:${result.path??''} (read=${result.level}, ${result.items.length})`,...result.items.map(entry),
       ...(result.partial?[tr('wbCli.deviceListPartial')]:[]),...(result.skipped?.length?[tr('wbCli.deviceListSkipped',{names:result.skipped.join(', ')})]:[])].join('\n');
   };
+  const deviceAnswer=async result=>out(deviceText(saveTo?await saveCopy(result):result));
   const tail = [sub, ...rest].filter(v => v !== undefined);
   try {
     // Discovery must work even when a retained process inherited a deleted turn context.
@@ -65,7 +87,7 @@ export async function main(argv = process.argv.slice(2)) {
     // A sessions-page CLI has no Run and no collaboration tools: only platform memory search, relayed by its Worker.
     if(process.env.WB_NATIVE==='1'){
       if(cmd==='memory'&&sub==='search'&&!tail.some(value=>['--help','-h'].includes(value)))return out(await agentRequest('/api/agent/native-memory/search',memorySearchInput(rest)));
-      if(cmd==='device'){const input=await deviceInput('wbCli.nativeDeviceUsage');return out(deviceText(await agentRequest(sub==='write'?'/api/agent/native-device-write':'/api/agent/native-device-read',input)));}
+      if(cmd==='device'){const input=await deviceInput('wbCli.nativeDeviceUsage');return deviceAnswer(await agentRequest(devicePath('native-'),input));}
       // The group chats this session may read: wb history [--project NAME] [WORDS], wb history read ID --project NAME.
       if(cmd==='history'){
         if(tail.some(value=>['--help','-h'].includes(value)))return out(tr('wbCli.nativeHistoryUsage'));
@@ -109,7 +131,7 @@ export async function main(argv = process.argv.slice(2)) {
     }
     if (cmd === 'capabilities') return out({protocol:2,sourceSyncTools:sourceSync?1:0,sessionTools:1,timerTools:1,transfer:1,
       tools:[...(sourceSync?['sync status','sync read','sync request','sync propose']:[]),'task list','task show','task create','task update','discuss peers','call','wait','note','timer',
-        'history','history search','history read','history summary','memory search','device ls','device read','deliver','session current',...(process.env.WB_PLATFORM_ASSISTANT==='1'?['setup catalog','setup propose']:[])]});
+        'history','history search','history read','history summary','memory search','device ls','device read','device write','device run','deliver','session current',...(process.env.WB_PLATFORM_ASSISTANT==='1'?['setup catalog','setup propose']:[])]});
     if (cmd === 'session' && sub === 'current') return out(await agentRequest('/api/agent/sessions/current',{runId:process.env.WB_RUN_ID}));
     // Configuration cards belong to the platform assistant; project roles read the team with wb discuss peers.
     if (cmd === 'setup' && process.env.WB_PLATFORM_ASSISTANT === '1' && sub === 'catalog') return out(await setupCatalog());
@@ -133,7 +155,7 @@ export async function main(argv = process.argv.slice(2)) {
     }
     if (cmd === 'device') {
       const input=await deviceInput('wbCli.deviceUsage');
-      return out(deviceText(await agentRequest(sub==='write'?'/api/agent/device-write':'/api/agent/device-read',{...input,runId:process.env.WB_RUN_ID})));
+      return deviceAnswer(await agentRequest(devicePath(''),{...input,runId:process.env.WB_RUN_ID}));
     }
     // Supervisor only: end another role's quiet turn whose reply is complete and only an abandoned background task keeps open.
     if (cmd === 'run') {

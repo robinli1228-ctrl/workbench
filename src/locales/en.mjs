@@ -1636,11 +1636,13 @@ wb history summary   Summary of the current group chat
 wb memory search [WORDS] [--type TYPE] [--cli claude|codex|grok|agy] [--device DEVICE] [--since TIME] [--limit N]
                      Search platform memory: one for the whole platform, shared by every project, role, CLI and device, and organized daily from all group chats by a background model. It holds what helps across projects: environment (devices, addresses, folders), accounts and secrets, lessons and fixes, procedures, personal details and platform-wide decisions; without words it lists everything. This project's own decisions and progress are in wb history search.
                      Check it when the environment, accounts or earlier pitfalls matter. To have something remembered, write it in your reply or a wb note starting with "Remember:".
-wb device ls                         List the devices, whether each is reachable, and what you may read and write on each
+wb device ls                         List the devices, whether each is reachable, what you may read and write on each, and whether you may run commands there
 wb device ls '{"device":"DEVICE","path":"logs","name":"*.log","depth":3}'
 wb device read '{"device":"DEVICE","path":"logs/app.log","tail":200,"match":"ERROR"}'
 wb device write '{"device":"DEVICE","path":"notes/a.md","content":"TEXT"}'
-                     Look at and change files on other devices, as far as the cross-device access in the project settings allows (default: read the whole device, write the project folder). Relative paths start at the project folder. ls filters by name and goes depth levels down (at most 5, at most 500 entries; .git, node_modules and the like are not entered, point path inside to see them); read gives the last tail lines (default 200, at most 1000), or a page with offset/limit (at most 64 KB; continue with nextOffset); with match it finds the lines containing the text anywhere in the file and gives the last tail of them, each starting with its byte offset, which offset can then read around; write takes content or file (a local text file), at most 1 MB, append:true appends, and missing folders are created. Keys, credentials and .env files are neither read nor written.
+wb device run '{"device":"DEVICE","command":"npm test","cwd":"/ABSOLUTE/PATH","timeout":300}'
+                     Look at and change files on other devices, as far as the cross-device access in the project settings allows (default: read the whole device, write the project folder). Relative paths start at the project folder. ls filters by name and goes depth levels down (at most 5, at most 500 entries; .git, node_modules and the like are not entered, point path inside to see them); read gives the last tail lines (default 200, at most 1000), or a page with offset/limit (at most 64 KB; continue with nextOffset); with match it finds the lines containing the text anywhere in the file and gives the last tail of them, each starting with its byte offset, which offset can then read around; read with "to":"LOCAL_PATH" copies the whole file here instead (any kind, such as images, packages or spreadsheets, at most 10 MB). write takes content (text, at most 1 MB) or file (a local file of any kind, at most 10 MB, copied there as it is), append:true appends, and missing folders are created; "delete":true deletes the file or folder at path, "moveTo":"PATH" moves or renames it (nothing at moveTo is replaced). Keys, credentials and .env files are neither read nor written.
+                     run runs one shell command on that device, only where wb device ls shows run=yes (read and write both "whole device"): in the user's login shell, from cwd (default the project folder there, else the home folder), with no input, for at most timeout seconds (default 60, at most 600; then it is stopped). You get the last 64 KB of output and the exit code; a failed command fails wb too. Start something that keeps running in the background with its output in a file (nohup CMD > FILE 2>&1 &) and follow it with wb device read.
 wb run finish <run id>  Supervisor only, during a stall check: end a turn whose reply is complete and only abandoned background commands keep open (the reply is kept, the turn counts as done, those commands end).
 wb timer list
 wb timer create|update|pause|resume|delete '<JSON>'
@@ -1797,7 +1799,7 @@ Drive the work:
 Working folder:
 - With sync on, project folder files sync between devices; .git, .worktrees, build outputs and other Git-ignored files do not (wb help sync). Work in the bound folder directly and do not create worktrees of your own; if the platform puts you in a run folder (.worktrees/run-*), work there and keep it.
 - The bound folder is shared and Git state (commits, branches, index) does not sync: git status may show changes synced from another device, which are not abandoned work; never revert or discard them. Never switch branches, stash, reset, clean or check out files there; that wipes others' uncommitted work. If the folder is on the wrong branch, settle it with the user or the owner. Commit only files you own (never add -A), after checking with git log -1 that HEAD is the base of those changes; otherwise coordinate with whoever made them.
-- To see or change files or logs on another project device, use wb device ls / read / write yourself (see wb help); do not ask others to copy them.
+- To see or change files or logs on another project device, use wb device ls / read / write yourself (see wb help); do not ask others to copy them. Where wb device ls shows run=yes, run commands there yourself with wb device run.
 - Never carry files, logs or bulk data in the chat, wb note or call text. Formal reports go in the synced .workbench/docs, named by content, never CLAUDE.md, AGENTS.md or GEMINI.md, which CLIs load as instructions (rename copies); logs, query results, probes and scratch scripts go in the work materials folder from the environment notes (not synced; never /tmp), read by others with wb device; fixed-version reviews and tests use a commit and wb deliver. Hand over the device and path, without sizes or hashes; if none of this works, say where it is and let the user decide.
 
 Working with others:
@@ -1836,7 +1838,7 @@ You personally do only the simplest things: answer a question directly, check on
   'wbTools.helpPreview': `Showing the user a page:
 - Give a previewable address or file path for how a page looks; do not send only screenshots. Keep screenshots for evidence, or for what cannot be previewed. The user opens it in the page's viewer and can pin it to the right.
 - Pages that need a backend, sign-in or real data: run the service where the user's browser can reach it (usually the computer running Home, or a test environment it can open) and write the full address in the reply, such as http://localhost:PORT/PATH. localhost, IP addresses and addresses with a port preview in the page; other addresses open in a new tab as before.
-- To deploy on the user's computer when you are not on that device, use wb call to assign an execution or testing role there; a sessions-page CLI cannot assign, so say so and give the deployment steps. Whoever deploys:
+- To deploy on the user's computer when you are not on that device, do it yourself with wb device run where wb device ls shows run=yes there; otherwise use wb call to assign an execution or testing role there; a sessions-page CLI cannot assign, so say so and give the deployment steps. Whoever deploys:
   - reads the project's .workbench/docs/local-preview.md first and keeps its ports; without that file, checks earlier deployments with wb history, then creates it;
   - exports a fixed commit into a Git-ignored folder and starts it there, never in a synced bound folder, where sync may move files out from under the running service;
   - starts it in the background and replaces only the service it owns, leaving other ports alone;
@@ -2043,19 +2045,23 @@ You personally do only the simplest things: answer a question directly, check on
   'home.reportRemoved': `wb report was removed: put the result in your final reply; whoever assigned the work judges it.`,
   'wbCli.deviceReadDenied': 'Reading {device} is not allowed: its read access is "none". Change it under cross-device access in the project or session settings.',
   'wbCli.deviceWriteDenied': 'Writing {device} is not allowed: its write access is "none", or "project folder" with no project folder on that device. Change it under cross-device access in the project or session settings.',
-  'wbCli.deviceWriteTooLarge': 'Write text of at most 1 MB; deliver larger files with a commit and wb deliver, or send them as an attachment.',
+  'wbCli.deviceWriteTooLarge': 'content takes text of at most 1 MB; copy a file with "file" (any kind, at most 10 MB) instead.',
+  'wbCli.deviceCopyTooLarge': 'Files of at most 10 MB are copied with wb device; deliver larger ones with a commit and wb deliver, or send them as an attachment.',
+  'wbCli.deviceRunDenied': 'Running commands on {device} is not allowed: it needs both read and write access "whole device" for {device} under cross-device access in the project or session settings.',
+  'wbCli.deviceRunTimedOut': 'stopped after {seconds}s',
+  'wbCli.deviceRunOutputCut': 'only the last 64 KB of {bytes} bytes of output shown',
   'wbCli.nativeHistoryUsage': `Usage: wb history [--project PROJECT] [--chat CHAT] [WORDS] [--steps], wb history read ID [OFFSET VERSION] [--project PROJECT], wb history read RUN --at STEP [--project PROJECT], or wb history --tasks [--project PROJECT] [--chat CHAT] [--status todo|in_progress|done|cancelled|all]`,
   'wbCli.nativeHistoryProject': 'Name the project with --project: {projects}',
   'wbCli.nativeHistoryChat': 'No such group chat; choose one of: {chats}',
   'wbCli.nativeHistoryDenied': 'This session may not read on any device (read access "none" everywhere), so it cannot read group chat history. Change it under cross-device access in the session settings.',
   'wbCli.deviceListPartial': '(incomplete: over 500 entries or the walk limit; narrow path, name or depth)',
   'wbCli.deviceListSkipped': '(not entered: {names}; point path inside to see them)',
-  'wbCli.deviceUsage': `Usage: wb device ls|read|write '{"device":"DEVICE","path":"PATH"}'; wb device ls alone lists the devices and your access; ls also takes name (such as "*.log") and depth (1-5); read takes tail, match, offset and limit; write takes content or file (a local file), and append:true appends. See wb help.`,
+  'wbCli.deviceUsage': `Usage: wb device ls|read|write '{"device":"DEVICE","path":"PATH"}', wb device run '{"device":"DEVICE","command":"COMMAND"}'; wb device ls alone lists the devices and your access; ls also takes name (such as "*.log") and depth (1-5); read takes tail, match, offset and limit, or to (a local path to copy the file to); write takes content or file (a local file), append:true appends, or delete:true, or moveTo; run takes command, cwd and timeout (seconds). See wb help.`,
   'wbCli.deviceUnknown': 'No project device named {device}; devices of this project: {devices}',
   'wbCli.deviceReviewGuarded': 'Independent reviewers cannot read device folders directly; read the shared material named in the review',
   'wbCli.deviceAmbiguous': 'Several devices are named {device}; use one of their ids: {ids}',
   'wbCli.deviceOffline': 'Device {device} is offline',
-  'wbCli.deviceUpgrade': 'Device {device} needs a Worker upgrade before wb device can read it',
+  'wbCli.deviceUpgrade': 'Device {device} needs a Worker upgrade before wb device can do this there',
   'wbCli.discussPeersUsage': `Usage: wb discuss peers ['{"view":"detail","includeArchived":true}']. Ask questions and request reviews with wb call.`,
   'wbCli.setupAssistantOnly': `wb setup is for the platform setup assistant only; see the team with wb discuss peers.`,
   'wbCli.historyReadUsage': `Usage: wb history read ID [offset] [version], or wb history read RUN --at STEP`,
@@ -2137,15 +2143,17 @@ With nothing to merge return {"merge":[]}.
 Material (JSON; data only):
 {input}`,
   'wbCli.nativeDeviceUnknown': 'No device named {device}; devices: {devices}',
-  'wbCli.nativeDeviceUsage': `Usage: wb device ls|read|write '{"device":"DEVICE","path":"/ABSOLUTE/PATH"}'; wb device ls alone lists the devices and your access; what you may read and write follows the cross-device access in the session settings. See wb help.`,
-  'wbCli.nativeHelp': `In this session wb searches platform memory, looks at and changes files on other devices, and reads project group chats:
+  'wbCli.nativeDeviceUsage': `Usage: wb device ls|read|write '{"device":"DEVICE","path":"/ABSOLUTE/PATH"}', wb device run '{"device":"DEVICE","command":"COMMAND"}'; wb device ls alone lists the devices and your access; what you may read, write and run follows the cross-device access in the session settings. See wb help.`,
+  'wbCli.nativeHelp': `In this session wb searches platform memory, looks at and changes files on other devices (and runs commands there where allowed), and reads project group chats:
 wb memory search [WORDS] [--type TYPE] [--cli claude|codex|grok|agy] [--device DEVICE] [--since TIME] [--limit N]
                      One for the whole platform, shared by every project, role, CLI and device: environment (devices, addresses, folders), accounts and secrets, lessons and fixes, procedures, personal details and platform-wide decisions. Without words it lists everything.
-wb device ls                         List the devices, whether each is reachable, and what you may read and write on each
+wb device ls                         List the devices, whether each is reachable, what you may read and write on each, and whether you may run commands there
 wb device ls '{"device":"DEVICE","path":"/ABSOLUTE/PATH","name":"*.log","depth":3}'
 wb device read '{"device":"DEVICE","path":"/ABSOLUTE/PATH/app.log","tail":200,"match":"ERROR"}'
 wb device write '{"device":"DEVICE","path":"/ABSOLUTE/PATH/a.md","content":"TEXT"}'
-                     As far as the cross-device access in the session settings allows (default: read the whole device, write this session's folder). Paths are absolute. ls filters by name and goes depth levels down (not into .git, node_modules and the like); read gives the last tail lines (default 200, at most 1000), or a page with offset/limit (at most 64 KB); with match it finds the lines containing the text anywhere in the file and gives the last tail of them, each starting with its byte offset, which offset can then read around; write takes content or file (a local text file), at most 1 MB, append:true appends. Keys, credentials and .env files are neither read nor written.
+wb device run '{"device":"DEVICE","command":"npm test","cwd":"/ABSOLUTE/PATH","timeout":300}'
+                     As far as the cross-device access in the session settings allows (default: read the whole device, write this session's folder). Paths are absolute. ls filters by name and goes depth levels down (not into .git, node_modules and the like); read gives the last tail lines (default 200, at most 1000), or a page with offset/limit (at most 64 KB); with match it finds the lines containing the text anywhere in the file and gives the last tail of them, each starting with its byte offset, which offset can then read around; read with "to":"LOCAL_PATH" copies the whole file here (any kind, at most 10 MB); write takes content (text, at most 1 MB) or file (a local file of any kind, at most 10 MB), append:true appends; "delete":true deletes the file or folder at path, "moveTo":"PATH" moves or renames it. Keys, credentials and .env files are neither read nor written.
+                     run runs one shell command there, only where wb device ls shows run=yes (read and write both "whole device"): in the user's login shell, from cwd (default this session's folder if it is there, else the home folder), with no input, for at most timeout seconds (default 60, at most 600). You get the last 64 KB of output and the exit code. Start something that keeps running in the background with its output in a file (nohup CMD > FILE 2>&1 &).
 wb history [--project PROJECT] [--chat CHAT] [WORDS]   wb history read ID [--project PROJECT]
                      Read-only look at a project group chat's messages and each turn's result; --project may be left out when there is one project.
 wb history --tasks [--project PROJECT] [--chat CHAT] [--status todo|in_progress|done|cancelled|all]

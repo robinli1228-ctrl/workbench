@@ -4,7 +4,7 @@ import { randomUUID, createHash } from 'node:crypto';
 import { tr } from './i18n.mjs';
 
 // Paths a role's wb command may reach; Home re-checks each request against the run and its role.
-const allowed = new Set(['/api/agent/conversation-tasks', '/api/agent/setup/catalog', '/api/agent/setup/propose', '/api/agent/timers', '/api/agent/run-finish', '/api/agent/note', '/api/agent/calls', '/api/agent/wait', '/api/agent/deliveries', '/api/agent/deliveries/review', '/api/agent/history/search', '/api/agent/history/read', '/api/agent/sessions/current', '/api/agent/conversation/summary', '/api/agent/memory/search', '/api/agent/device-read', '/api/agent/device-write', '/api/agent/native-memory/search','/api/agent/native-device-read', '/api/agent/native-device-write', '/api/agent/native-history',
+const allowed = new Set(['/api/agent/conversation-tasks', '/api/agent/setup/catalog', '/api/agent/setup/propose', '/api/agent/timers', '/api/agent/run-finish', '/api/agent/note', '/api/agent/calls', '/api/agent/wait', '/api/agent/deliveries', '/api/agent/deliveries/review', '/api/agent/history/search', '/api/agent/history/read', '/api/agent/sessions/current', '/api/agent/conversation/summary', '/api/agent/memory/search', '/api/agent/device-read', '/api/agent/device-write', '/api/agent/device-run', '/api/agent/native-memory/search','/api/agent/native-device-read', '/api/agent/native-device-write', '/api/agent/native-device-run', '/api/agent/native-history',
   '/api/agent/discussions', '/api/agent/source-sync']);
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 
@@ -80,8 +80,9 @@ async function agentRequestOnce(pathname,payload,final=false) {
   throw Object.assign(new Error(tr('agentBridge.workerCommunicationTimedOutOutcome')),{outcomeUnknown:true});
 }
 
-// A device write of up to 1 MB goes to the device in parts over a possibly slow link; it may take minutes, not seconds.
-const waitFor = pathname => /\/(?:native-)?device-write$/.test(pathname) ? 300000 : /\/(?:native-)?device-read$/.test(pathname) ? 60000 : 20000;
+// Device writes and copies (up to 10 MB) go in parts over a possibly slow link and may take minutes; a command may run for
+// up to 10 minutes, plus its stop and output.
+const waitFor = pathname => /\/(?:native-)?device-run$/.test(pathname) ? 660000 : /\/(?:native-)?device-(?:read|write)$/.test(pathname) ? 300000 : 20000;
 /** Only allowlisted Agent endpoints pass through the bridge, never arbitrary URLs or shell. */
 export async function homeRequest(home, token, pathname, payload) {
   if (!home || !allowed.has(pathname)) throw new Error(tr('agentBridge.invalidHomeToolPath'));
@@ -150,13 +151,13 @@ export async function startAgentBridge({ workspace, runId, home, token, canSend,
 
 /**
  * Sessions-page CLIs have no Run: each session gets its own request folder under the Worker's data (named in its env as
- * WB_BRIDGE), and the Worker relays only memory search and device reads, adding that session's CLI and this device. Files are removed a
+ * WB_BRIDGE), and the Worker relays only memory search, wb device and group-chat reads, adding that session's CLI and this device. Files are removed a
  * minute after the answer is written.
  */
 export const NATIVE_BRIDGE_PATH='/api/agent/native-memory/search',NATIVE_DEVICE_PATH='/api/agent/native-device-read';
-const NATIVE_PATHS=new Set([NATIVE_BRIDGE_PATH,NATIVE_DEVICE_PATH,'/api/agent/native-device-write','/api/agent/native-history']);
-// A request file holds at most a 1 MB write (as JSON, escaped) plus its fields.
-const REQUEST_FILE_BYTES=3*1024*1024;
+const NATIVE_PATHS=new Set([NATIVE_BRIDGE_PATH,NATIVE_DEVICE_PATH,'/api/agent/native-device-write','/api/agent/native-device-run','/api/agent/native-history']);
+// A request file holds at most a 10 MB file as base64 (or a 1 MB text write, escaped) plus its fields.
+const REQUEST_FILE_BYTES=16*1024*1024;
 export async function nativeBridgeFolder(root,runtime,sessionId) {
   const directory=join(root,createHash('sha256').update(`${runtime}/${sessionId}`).digest('hex').slice(0,24));
   await mkdir(directory,{recursive:true,mode:0o700});
