@@ -42,7 +42,8 @@ import {RoleDiscussions} from './role-discussions.mjs';
 import {supportsDiscussion} from './discussion-policy.mjs';
 import {recentProjectArtifacts,recordedArtifactPath} from './run-artifacts.mjs';
 import {RecentOutputs} from './recent-outputs-cache.mjs';
-import {deviceAccessFor,deviceAccessList,deviceScope,normalizeDeviceAccess} from './device-access.mjs';
+import {deviceAccessFor,normalizeDeviceAccess} from './device-access.mjs';
+import {createDeviceOperations} from './device-operations-home.mjs';
 import {ProjectFiles} from './project-files.mjs';
 import {MediaStreams,MEDIA_CACHE_CONTROL,cachedMediaAllowed} from './media-streams.mjs';
 import {MediaCache} from './media-cache.mjs';
@@ -245,50 +246,8 @@ const online = id => sockets.get(id)?.readyState === 1&&!reconnectingNodes.has(i
 const sourceSync=new SourceSyncHome({db,data,diagnostics:slowOperations,online,socket:id=>online(id)?sockets.get(id):null,change,rooms,query:workerQuery,watchUpload:(nodeId,req)=>mediaStreams.watchUpload(nodeId,req)});
 const projectSyncSetup=new ProjectSyncSetup({db,query:workerQuery,sourceSync,online,change});projectSyncSetup.recover();
 const projectFiles=new ProjectFiles({db,online,query:workerQuery});
-// wb device ls / read / write for roles and Sessions-page CLIs: the device's level in the project or session settings
-// decides the scope the Worker gets; at most two requests per device at a time, and a write goes in 48 KB parts, so a
-// slow link keeps carrying the chat's own messages between them.
-const deviceSlots=new Map();
-async function deviceSlot(nodeId,work){
-  const slot=deviceSlots.get(nodeId)||{busy:0,waiting:[]};deviceSlots.set(nodeId,slot);
-  // A finished request hands its place straight to the next waiter, so no newcomer slips in between.
-  if(slot.busy>=2)await new Promise(resolve=>slot.waiting.push(resolve));else slot.busy++;
-  try{return await work();}
-  finally{const next=slot.waiting.shift();if(next)next();else{slot.busy--;if(!slot.busy)deviceSlots.delete(nodeId);}}
-}
-const writeParts=text=>{const parts=[];let part='',bytes=0;for(const ch of text){const size=Buffer.byteLength(ch);if(bytes+size>48*1024){parts.push(part);part='';bytes=0;}part+=ch;bytes+=size;}parts.push(part);return parts;};
-async function deviceOperation(b,{owner,projectId=null,folder=null,usage,keys}){
-  const allowed=[...keys,'action','device','path','tail','offset','limit','match','depth','name','content','append'];
-  // ls without a device lists the devices and what this caller may do on each, so a model never has to guess names.
-  if(b.action==='ls'&&(b.device===undefined||b.device==='')&&Object.keys(b).every(k=>[...keys,'action','device'].includes(k)))return {devices:deviceAccessList(db,owner,{projectId,folder,online})};
-  if(Object.keys(b).some(k=>!allowed.includes(k))||!['ls','read','write'].includes(b.action)||typeof b.device!=='string'||!b.device.trim())throw new Error(usage);
-  const name=b.device.trim(),devices=db.list('workers');
-  const named=devices.find(w=>w.id===name)?[devices.find(w=>w.id===name)]:devices.filter(w=>w.name===name),worker=named[0];
-  if(named.length>1)throw new Error(tr('wbCli.deviceAmbiguous',{device:name,ids:named.map(w=>w.id).join(', ')}));
-  if(!worker)throw new Error(tr('wbCli.deviceUnknown',{device:name,devices:devices.map(w=>w.name||w.id).join(', ')||'-'}));
-  const label=worker.name||worker.id;
-  if(!online(worker.id))throw new Error(tr('wbCli.deviceOffline',{device:label}));
-  if(!(worker.capabilities?.deviceRead>=3))throw new Error(tr('wbCli.deviceUpgrade',{device:label}));
-  const write=b.action==='write',level=deviceAccessFor(owner,worker.id)[write?'write':'read'];
-  const scope=deviceScope(db,level,{projectId,nodeId:worker.id,folder:typeof folder==='function'?folder(worker.id):folder});
-  if(!scope)throw new Error(tr(write?'wbCli.deviceWriteDenied':'wbCli.deviceReadDenied',{device:label}));
-  // Home's own data stays out on the machine Home runs on (a local Worker shares it).
-  if(resolveNodeKind(worker.nodeKind,worker.platform)==='local')scope.deny=[data];
-  const input=Object.fromEntries(Object.entries(b).filter(([k])=>!['action','device',...keys].includes(k)));
-  const target={nodeId:worker.id,...(projectId?{projectId}:{})};
-  return deviceSlot(worker.id,async()=>{
-    if(!write)return {device:label,level,...await workerQuery(target,'device_read',{...input,scope,list:b.action==='ls'},15000)};
-    if(typeof b.content!=='string'||Buffer.byteLength(b.content)>1024*1024)throw new Error(tr('wbCli.deviceWriteTooLarge'));
-    const parts=writeParts(b.content),uploadId=randomUUID();let result=null;
-    try{for(let i=0;i<parts.length;i++)result=await workerQuery(target,'device_write',{scope,path:b.path,content:parts[i],append:b.append===true,uploadId:parts.length>1?uploadId:null,part:i,last:i===parts.length-1},30000);}
-    catch(error){
-      // A write in parts that did not finish leaves no temporary file behind (an append keeps what already arrived).
-      if(parts.length>1&&b.append!==true)await workerQuery(target,'device_write',{scope,path:b.path,content:'',uploadId,abort:true},15000).catch(()=>{});
-      throw error;
-    }
-    return {device:label,level,...result};
-  });
-}
+// wb device ls / read / write / run for roles and Sessions-page CLIs (src/device-operations-home.mjs).
+const deviceOperation=createDeviceOperations({db,online,query:workerQuery,data});
 const recentOutputs=new RecentOutputs({db,compute:(projectId,options)=>recentProjectArtifacts(db,projectId,workerQuery,online,projectFiles,options)});
 // The media ticket key survives restarts, so a file version keeps its link (and the browser its cached copy) across them.
 const mediaKeyFile=join(data,'media-ticket.key');
@@ -1342,7 +1301,8 @@ const server = http.createServer(async (req, res) => {
         db.put('workers',{...db.get('workers',worker.id),name:config.name,workspaceRoot:config.workspaceRoot}); change(); return json(res,config);
       }
       if (pathname.startsWith('/api/agent/') && req.method === 'POST') {
-        const b = await body(req,/^\/api\/agent\/(?:native-)?device-write$/.test(pathname)?3*1024*1024:undefined);
+        // A device write carries at most a 10 MB file as base64 (about 13.4 MB) plus its fields.
+        const b = await body(req,/^\/api\/agent\/(?:native-)?device-write$/.test(pathname)?16*1024*1024:undefined);
         assertAgentSender(b,pathname);
         // Sessions-page CLIs search platform memory without a Run; their Worker adds which CLI and device is asking.
         if(pathname==='/api/agent/native-memory/search') {
@@ -1367,11 +1327,11 @@ const server = http.createServer(async (req, res) => {
         }
         // Sessions-page CLIs read and write other devices as far as the session's settings allow; their own folder counts as
         // the project folder on their own device. The Worker that relays the request names the session.
-        if(pathname==='/api/agent/native-device-read'||pathname==='/api/agent/native-device-write') {
+        if(/^\/api\/agent\/native-device-(?:read|write|run)$/.test(pathname)) {
           const caller=b.caller||{},entry=db.list('nativeCatalogEntries').find(e=>e.nodeId===caller.device&&e.runtime===caller.cli&&e.sessionId===caller.sessionId)||null;
           // A Worker too old to name the session cannot have its settings applied: it gets nothing beyond WORKER_READ_ROOTS.
           if(typeof caller.sessionId!=='string'||!caller.sessionId)throw new Error(tr('wbCli.deviceUpgrade',{device:caller.device||'-'}));
-          return json(res,await deviceOperation(b,{owner:entry,folder:nodeId=>entry?.nodeId===nodeId?entry.workspace||null:null,usage:tr('wbCli.nativeDeviceUsage'),keys:['caller']}));
+          return json(res,await deviceOperation(b,{owner:entry,folder:nodeId=>entry?.nodeId===nodeId?entry.workspace||null:null,usage:tr('wbCli.nativeDeviceUsage'),keys:['caller'],route:pathname.split('-').pop()}));
         }
         const run = db.get('runs', b.runId);
         // wb report was removed: results are the final reply, judged by whoever assigned the work.
@@ -1419,9 +1379,9 @@ const server = http.createServer(async (req, res) => {
           if(Object.keys(b).some(k=>!['runId','query','type','cli','device','since','limit'].includes(k)))throw new Error(tr('platformMemory.searchUsage'));
           return json(res,platformMemory.search(b,{projectId:run.projectId,runtime:run.roleSnapshot?.runtime||null,nodeId:run.nodeId||null}));
         }
-        if (pathname === '/api/agent/device-read' || pathname === '/api/agent/device-write') {
+        if (/^\/api\/agent\/device-(?:read|write|run)$/.test(pathname)) {
           // A role reads and writes another device's files as far as the project's settings allow on that device.
-          return json(res,await deviceOperation(b,{owner:db.get('projects',run.projectId),projectId:run.projectId,usage:tr('wbCli.deviceUsage'),keys:['runId']}));
+          return json(res,await deviceOperation(b,{owner:db.get('projects',run.projectId),projectId:run.projectId,usage:tr('wbCli.deviceUsage'),keys:['runId'],route:pathname.split('-').pop()}));
         }
         if (pathname === '/api/agent/conversation/summary') return json(res,new SessionTools(readView).chatSummary(run,b));
         if (pathname === '/api/agent/setup/catalog' && run.roleSnapshot?.platformAssistant) return json(res, assistant.catalog(run));

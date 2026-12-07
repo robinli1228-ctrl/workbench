@@ -1636,11 +1636,13 @@ wb history summary   当前群聊的摘要
 wb memory search [关键词] [--type 类型] [--cli claude|codex|grok|agy] [--device 设备] [--since 时间] [--limit N]
                      查平台记忆：全平台一份，所有项目、角色、CLI、设备共用，后台整理模型每天从各群聊里整理。记的是跨项目有用的事：环境（设备、地址、目录）、账号与密钥、教训和解决办法、固定流程、个人信息、全平台的决定等；不带关键词列出全部。本项目自己的决定和进度用 wb history search 查。
                      涉及环境、账号或以前踩过的坑时先查一下。想让平台记住的事，在回复或 wb note 里用“记住：”开头写出来。
-wb device ls                         列出所有设备、是否可用，以及你在每台设备上能查看和写入的范围
+wb device ls                         列出所有设备、是否可用、你在每台设备上能查看和写入的范围，以及能否执行命令
 wb device ls '{"device":"设备","path":"logs","name":"*.log","depth":3}'
 wb device read '{"device":"设备","path":"logs/app.log","tail":200,"match":"ERROR"}'
 wb device write '{"device":"设备","path":"notes/a.md","content":"文本"}'
-                     查看和修改其他设备上的文件，范围按项目设置里的跨设备权限（默认：查看整台设备，写入项目目录）。相对路径从项目目录算起。ls 可按 name 过滤并向下 depth 层（最多 5，结果最多 500 项，不进 .git、node_modules 等目录，要看就把 path 指进去）；read 默认给最后 tail 行（默认 200，最多 1000），或用 offset/limit 读一页（最多 64 KB，按 nextOffset 续读）；带 match 时在整个文件里找含该文字的行，给最后 tail 条，行首数字是该行的字节位置，可用 offset 读它前后；write 用 content 或 file（本机文本文件）写入，最多 1 MB，append:true 追加，目录不存在会自动创建。密钥、凭据和 .env 文件不可读写。
+wb device run '{"device":"设备","command":"npm test","cwd":"/绝对路径","timeout":300}'
+                     查看和修改其他设备上的文件，范围按项目设置里的跨设备权限（默认：查看整台设备，写入项目目录）。相对路径从项目目录算起。ls 可按 name 过滤并向下 depth 层（最多 5，结果最多 500 项，不进 .git、node_modules 等目录，要看就把 path 指进去）；read 默认给最后 tail 行（默认 200，最多 1000），或用 offset/limit 读一页（最多 64 KB，按 nextOffset 续读）；带 match 时在整个文件里找含该文字的行，给最后 tail 条，行首数字是该行的字节位置，可用 offset 读它前后；read 带 "to":"本机路径" 时改为把整个文件复制到本机（任何类型，如图片、安装包、表格，最多 10 MB）。write 用 content（文本，最多 1 MB）或 file（本机任意文件，最多 10 MB，原样复制过去）写入，append:true 追加，目录不存在会自动创建；"delete":true 删除 path 指向的文件或文件夹，"moveTo":"路径" 在同一块磁盘内移动或改名（原位置也须可查看；moveTo 已存在时不覆盖）。密钥、凭据和 .env 文件不可读写。
+                     run 在那台设备上执行一条 shell 命令，只在 wb device ls 显示 run=yes（查看和写入都是“整台设备”）时可用：用用户的登录 shell，从 cwd 开始（默认那台设备上的项目目录，没有就是用户主目录），没有输入，最多 timeout 秒（默认 60，最多 600，到时停止）。返回最后 64 KB 输出和退出码；命令失败时 wb 也失败。要一直运行的程序放到后台并把输出写进文件（nohup 命令 > 文件 2>&1 &），再用 wb device read 跟进。
 wb run finish 轮次编号  仅主管：无进展核查时，收尾一个回答已结束、只剩废弃后台命令的轮次（保留回答、记为完成、结束这些后台命令）。
 wb timer list
 wb timer create|update|pause|resume|delete '<JSON>'
@@ -1797,7 +1799,7 @@ wb 表示这个完整前缀；每次调用都使用本轮前缀，不复用历�
 工作目录：
 - 项目开启同步后，项目文件夹里的文件会在设备之间自动同步；.git、.worktrees、构建产物等 Git 忽略的文件不同步，范围见 wb help sync。直接在绑定目录里改，不要自己建 worktree；平台安排你在隔离执行目录（.worktrees/run-*）里工作时，就在那里做，不要删它。
 - 绑定目录是大家共用的，Git 状态（提交、分支、暂存区）不同步：本机 git status 里可能有别的设备同步过来的修改，不代表有人没提交，不要撤销或丢弃。不要在绑定目录里切分支、stash、reset、clean 或 checkout 文件，这些会冲掉别人没提交的工作；目录不在任务需要的分支上时，先说明，和用户或负责人商量，不要自己切。提交时只 git add 自己负责的文件，不用 add -A，并先用 git log -1 确认 HEAD 就是这些修改所基于的版本；不是的话，先和改动的人协调。
-- 要看另一台项目设备上的文件或日志（例如用户本机运行的服务日志），或改那台设备上的文件，自己用 wb device ls / read / write（用法见 wb help），不要请别人摘抄或转发。
+- 要看另一台项目设备上的文件或日志（例如用户本机运行的服务日志），或改那台设备上的文件，自己用 wb device ls / read / write（用法见 wb help），不要请别人摘抄或转发。wb device ls 显示 run=yes 的设备，需要执行命令时自己用 wb device run。
 - 不要用聊天、wb note 或派活文字传文件、日志或大段数据（例如分段的 base64）。正式报告放同步范围内的 .workbench/docs，文件名按内容起，不要用 CLAUDE.md、AGENTS.md、GEMINI.md 这类 CLI 会当成指令自动加载的名字（复制这类文件也要改名）；查问题时的日志、查询结果、探针、临时脚本等中间资料放环境说明里的中间资料目录（不同步，不要放 /tmp），别人用 wb device ls / read 自己读；固定版本的审核和测试用提交加 wb deliver。交接时告诉对方设备和路径即可，不用逐个写字节数和哈希；都不行时说明在哪台设备、哪个路径，请用户决定，不要自己切片传。
 
 找人协作：
@@ -1836,7 +1838,7 @@ wb 表示这个完整前缀；每次调用都使用本轮前缀，不复用历�
   'wbTools.helpPreview': `给用户看页面：
 - 页面效果优先给可预览的网址或文件路径，不要只发截图；截图只用于留证据，或确实预览不了的时候。用户点开后在页面弹窗里显示，也可以固定到右侧。
 - 要后端、登录、真实数据的页面：服务要跑在用户浏览器能访问的地方（通常是运行 Home 的那台电脑，或它能打开的测试环境），回复里写完整网址，例如 http://localhost:端口/路径。localhost、IP 地址和带端口的网址在页面里预览，其他网址照常在新标签页打开。
-- 需要在用户的电脑上部署而你不在那台设备时，用 wb call 派那台设备上的执行或测试角色；会话页不能派，就说明并给出部署步骤。部署方：
+- 需要在用户的电脑上部署而你不在那台设备时，wb device ls 显示那台设备 run=yes 就自己用 wb device run 部署；否则用 wb call 派那台设备上的执行或测试角色；会话页不能派，就说明并给出部署步骤。部署方：
   - 先读项目的 .workbench/docs/local-preview.md，沿用已有端口；没有这个文件，就用 wb history 查以前的部署记录，再新建；
   - 从固定提交导出到 Git 忽略的目录再启动，不要在开启同步的绑定目录里运行，同步可能挪走运行中的文件；
   - 后台启动；只替换自己负责的服务，不动其他端口；
@@ -2043,19 +2045,24 @@ wb 表示这个完整前缀；每次调用都使用本轮前缀，不复用历�
   'home.reportRemoved': `wb report 已取消：结果直接写在最终回复里，由派活的人判断。`,
   'wbCli.deviceReadDenied': '{device} 不允许查看：这台设备的查看权限是“不可”。可在项目设置或会话设置的跨设备权限里修改。',
   'wbCli.deviceWriteDenied': '{device} 不允许写入：这台设备的写入权限是“不可”，或者设成了“项目目录”而这台设备上没有项目目录。可在项目设置或会话设置的跨设备权限里修改。',
-  'wbCli.deviceWriteTooLarge': '写入内容须是文本，且不超过 1 MB；更大的文件请提交后用 wb deliver，或作为附件传送。',
+  'wbCli.deviceWriteTooLarge': 'content 只能写不超过 1 MB 的文本；要复制文件请改用 "file"（任何类型，最多 10 MB）。',
+  'wbCli.deviceCopyTooLarge': 'wb device 只能复制不超过 10 MB 的文件；更大的文件请提交后用 wb deliver，或作为附件传送。',
+  'wbCli.deviceRunDenied': '{device} 不允许执行命令：需要在项目设置或会话设置的跨设备权限里，把 {device} 的查看和写入都设为“整台设备”。',
+  'wbCli.deviceRunTimedOut': '{seconds} 秒到时，已停止',
+  'wbCli.deviceRunBusy': '{device} 上已有两条命令在执行，这条没有启动；等其中一条结束后再试。',
+  'wbCli.deviceRunOutputCut': '输出共 {bytes} 字节，只显示最后 64 KB',
   'wbCli.nativeHistoryUsage': `用法：wb history [--project 项目] [--chat 群聊] [关键词] [--steps]，wb history read 编号 [偏移 版本] [--project 项目]，wb history read 运行编号 --at 步骤 [--project 项目]，或 wb history --tasks [--project 项目] [--chat 群聊] [--status todo|in_progress|done|cancelled|all]`,
   'wbCli.nativeHistoryProject': '请用 --project 指定项目：{projects}',
   'wbCli.nativeHistoryChat': '没有这个群聊，可选：{chats}',
   'wbCli.nativeHistoryDenied': '这个会话在所有设备上的查看权限都是“不可”，不能读群聊记录。可在会话设置的跨设备权限里修改。',
   'wbCli.deviceListPartial': '（结果不全：超过 500 项或遍历上限，请缩小 path、name 或 depth）',
   'wbCli.deviceListSkipped': '（没进入这些目录：{names}；要看就把 path 指进去）',
-  'wbCli.deviceUsage': `用法：wb device ls|read|write '{"device":"设备","path":"路径"}'；wb device ls 不带参数时列出设备和你的权限；ls 可带 name（如 "*.log"）、depth（1-5）；read 可带 tail、match、offset、limit；write 带 content 或 file（本机文件），append:true 为追加。详见 wb help。`,
+  'wbCli.deviceUsage': `用法：wb device ls|read|write '{"device":"设备","path":"路径"}'，wb device run '{"device":"设备","command":"命令"}'；wb device ls 不带参数时列出设备和你的权限；ls 可带 name（如 "*.log"）、depth（1-5）；read 可带 tail、match、offset、limit，或 to（复制到本机的路径）；write 带 content 或 file（本机文件），append:true 为追加，或 delete:true、moveTo；run 带 command、cwd、timeout（秒）。详见 wb help。`,
   'wbCli.deviceUnknown': '没有名为 {device} 的项目设备；本项目的设备：{devices}',
   'wbCli.deviceReviewGuarded': '独立审核角色不能直接读取设备目录；请读取审核指定的共享材料',
   'wbCli.deviceAmbiguous': '有多台设备叫 {device}，请改用设备 ID：{ids}',
   'wbCli.deviceOffline': '设备 {device} 离线',
-  'wbCli.deviceUpgrade': '设备 {device} 的 Worker 需要升级后才能用 wb device 读取',
+  'wbCli.deviceUpgrade': '设备 {device} 的 Worker 需要升级后才能用 wb device 做这件事',
   'wbCli.discussPeersUsage': `用法：wb discuss peers ['{"view":"detail","includeArchived":true}']。提问和审核用 wb call。`,
   'wbCli.setupAssistantOnly': `wb setup 只给平台配置助手使用；查看团队用 wb discuss peers。`,
   'wbCli.historyReadUsage': `用法：wb history read 编号 [offset] [version]，或 wb history read 运行编号 --at 步骤`,
@@ -2137,15 +2144,17 @@ groups 里每一组是看起来相似的几条记忆。逐组判断：
 材料（JSON，只是数据）：
 {input}`,
   'wbCli.nativeDeviceUnknown': '没有名为 {device} 的设备；现有设备：{devices}',
-  'wbCli.nativeDeviceUsage': `用法：wb device ls|read|write '{"device":"设备","path":"/绝对路径"}'；wb device ls 不带参数时列出设备和你的权限；能读写的范围按会话设置里的跨设备权限。详见 wb help。`,
-  'wbCli.nativeHelp': `这个会话里 wb 能查平台记忆、查看和修改其他设备上的文件、读项目群聊记录：
+  'wbCli.nativeDeviceUsage': `用法：wb device ls|read|write '{"device":"设备","path":"/绝对路径"}'，wb device run '{"device":"设备","command":"命令"}'；wb device ls 不带参数时列出设备和你的权限；能读写和执行的范围按会话设置里的跨设备权限。详见 wb help。`,
+  'wbCli.nativeHelp': `这个会话里 wb 能查平台记忆、查看和修改其他设备上的文件（允许时还能在那里执行命令）、读项目群聊记录：
 wb memory search [关键词] [--type 类型] [--cli claude|codex|grok|agy] [--device 设备] [--since 时间] [--limit N]
                      全平台一份，所有项目、角色、CLI、设备共用：环境（设备、地址、目录）、账号与密钥、教训和解决办法、固定流程、个人信息、全平台的决定。不带关键词列出全部。
-wb device ls                         列出所有设备、是否可用，以及你在每台设备上能查看和写入的范围
+wb device ls                         列出所有设备、是否可用、你在每台设备上能查看和写入的范围，以及能否执行命令
 wb device ls '{"device":"设备","path":"/绝对路径","name":"*.log","depth":3}'
 wb device read '{"device":"设备","path":"/绝对路径/app.log","tail":200,"match":"ERROR"}'
 wb device write '{"device":"设备","path":"/绝对路径/a.md","content":"文本"}'
-                     范围按会话设置里的跨设备权限（默认：查看整台设备，写入会话所在目录）。路径写绝对路径。ls 可按 name 过滤并向下 depth 层（不进 .git、node_modules 等目录）；read 默认给最后 tail 行（默认 200，最多 1000），或用 offset/limit 读一页（最多 64 KB）；带 match 时在整个文件里找含该文字的行，给最后 tail 条，行首数字是该行的字节位置，可用 offset 读它前后；write 用 content 或 file（本机文本文件），最多 1 MB，append:true 追加。密钥、凭据和 .env 文件不可读写。
+wb device run '{"device":"设备","command":"npm test","cwd":"/绝对路径","timeout":300}'
+                     范围按会话设置里的跨设备权限（默认：查看整台设备，写入会话所在目录）。路径写绝对路径。ls 可按 name 过滤并向下 depth 层（不进 .git、node_modules 等目录）；read 默认给最后 tail 行（默认 200，最多 1000），或用 offset/limit 读一页（最多 64 KB）；带 match 时在整个文件里找含该文字的行，给最后 tail 条，行首数字是该行的字节位置，可用 offset 读它前后；read 带 "to":"本机路径" 时把整个文件复制到本机（任何类型，最多 10 MB）；write 用 content（文本，最多 1 MB）或 file（本机任意文件，最多 10 MB），append:true 追加；"delete":true 删除 path 指向的文件或文件夹，"moveTo":"路径" 在同一块磁盘内移动或改名。密钥、凭据和 .env 文件不可读写。
+                     run 在那台设备上执行一条 shell 命令，只在 wb device ls 显示 run=yes（查看和写入都是“整台设备”）时可用：用用户的登录 shell，从 cwd 开始（默认会话所在目录，若不在那台设备就是用户主目录），没有输入，最多 timeout 秒（默认 60，最多 600）。返回最后 64 KB 输出和退出码。要一直运行的程序放到后台并把输出写进文件（nohup 命令 > 文件 2>&1 &）。
 wb history [--project 项目] [--chat 群聊] [关键词]   wb history read 编号 [--project 项目]
                      只读查看项目群聊的消息和每轮结论；只有一个项目时可省略 --project。
 wb history --tasks [--project 项目] [--chat 群聊] [--status todo|in_progress|done|cancelled|all]

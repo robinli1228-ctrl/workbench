@@ -984,7 +984,7 @@ export function createNativeSessionUI({api,documentPreview,getData,onModeChange,
   else deleteNote.textContent=t('Upgrade this Worker to branch or delete sessions');
   // wb device from this session: a read and a write level per device (only sessions created in Workbench keep settings).
   const access=el('section','native-settings-section native-device-access');access.append(el('h3','',t('Cross-device access')));
-  const accessNote=el('p','native-side-hint',t(value.entryId?'What this session may read and write on each device with wb device.':'Only sessions created in Workbench have cross-device settings.'));
+  const accessNote=el('p','native-side-hint',t(value.entryId?'What this session may read and write on each device with wb device; with the whole device for both, it may also run commands there.':'Only sessions created in Workbench have cross-device settings.'));
   const accessRows=el('div','device-access-rows');
   accessRows.append(...deviceAccessRows({workers:getData().workers||[],value:value.deviceAccess,create:el,disabled:!value.entryId,save:async next=>{
    accessNote.className='native-side-hint';accessNote.textContent=t('Saving…');

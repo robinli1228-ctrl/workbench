@@ -137,7 +137,10 @@ const LEGACY_PLATFORM_DEFAULTS = new Set([
   '88dc45f7e62b484aa31a070d59e245003d16bf070cf8aed37431c95a4860281c',
   // Defaults before roles were told to follow long work they handed out and correct it with wb call --kind steer|interrupt.
   'cb5089e5fc403994ceb405ef8610ee249bdd276fd75bb06ba62c0243d11b21f4',
-  '34bb536ccad14af56ef07246ddb71e498b2cdd5296fcec24d0623bb3d04a9948'
+  '34bb536ccad14af56ef07246ddb71e498b2cdd5296fcec24d0623bb3d04a9948',
+  // Defaults before roles were told to run commands on another device themselves with wb device run.
+  'c618938c2548b1ccb7ba1806547c551ad52dcda0d8ba3def2da6598847135f4b',
+  '9719f6c9aba2d0f7fc1783047f7acfee83f09eadde68732731372b88e8059b15'
 ]);
 
 /** Text saved while a built-in default was shown in another language still counts as "the default" and follows the current language; customised text is kept verbatim. */
