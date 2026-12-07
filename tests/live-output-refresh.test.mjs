@@ -45,23 +45,34 @@ test('output steps announce their runs only; usage waits; other events still ref
   let seq=0;const emit=(runId,type,payload={})=>{const id=randomUUID();ws.send(JSON.stringify({type:'event',event:{id,runId,seq:++seq,type,payload,createdAt:new Date().toISOString()}}));return id;};
   const settled=ids=>until(()=>ids.every(id=>acks.has(id)),'acks');
 
-  await t.test('a burst of text and tool steps is one run-output frame naming each run and its last step, and no change',async()=>{
+  await t.test('a burst of reply text, commentary, tool steps, logs and tasks is one run-output frame per 100 ms, and no change',async()=>{
     frames.length=0;
-    const ids=[emit('r1','tool',{name:'Read'}),emit('r1','message',{text:'xxxxx'}),emit('r2','tool',{name:'Bash'}),emit('r1','tool',{name:'Edit'}),emit('r2','message',{text:'xxxxx'})];
+    const ids=[emit('r1','text',{text:'xxxxx'}),emit('r1','tool',{name:'Read'}),emit('r2','log',{text:'xxxxx'}),emit('r1','message',{text:'xxxxx'}),emit('r2','task',{id:'x',status:'running'}),emit('r2','text',{text:'xxxxx'})];
     await settled(ids);await pause(400);
     assert.deepEqual(frames.map(f=>f.event),['run-output'],JSON.stringify(frames));
-    assert.deepEqual(frames[0].data.runs.sort((a,b)=>a.runId.localeCompare(b.runId)),[{runId:'r1',seq:4},{runId:'r2',seq:5}]);
+    assert.deepEqual(frames[0].data.runs.sort((a,b)=>a.runId.localeCompare(b.runId)),[{runId:'r1',seq:4},{runId:'r2',seq:6}]);
   });
-  await t.test('usage samples do not refresh at once; a real state change does, and covers them',async()=>{
-    frames.length=0;
-    await settled([emit('r1','context_usage',{usedTokens:1000,limitTokens:200000}),emit('r1','usage',{inputTokens:10,outputTokens:5})]);
+  await t.test('usage samples refresh once after 5 seconds, not at once',async()=>{
+    frames.length=0;const sent=Date.now();
+    await settled([emit('r1','context_usage',{usedTokens:1000,limitTokens:200000}),emit('r1','usage',{inputTokens:10,outputTokens:5}),emit('r1','context_usage',{usedTokens:1100,limitTokens:200000})]);
     await pause(600);
     assert.deepEqual(frames,[],'usage alone waits for the slow re-read');
+    await until(()=>frames.length,'the slow re-read');
+    assert.deepEqual(frames.map(f=>f.event),['change']);
+    const waited=frames[0].at-sent;assert.ok(waited>=4500&&waited<6500,`about 5 s, got ${waited} ms`);
+    await pause(700);assert.equal(frames.length,1,'one re-read for all of them');
+  });
+  await t.test('a real state change refreshes at once and covers a waiting usage refresh',async()=>{
+    frames.length=0;
+    await settled([emit('r1','context_usage',{usedTokens:1200,limitTokens:200000})]);
     await settled([emit('r1','status',{status:'running'})]);
     await until(()=>frames.some(f=>f.event==='change'),'change after a status event');
+    assert.ok(frames[0].at-Date.now()<1000);
+    await pause(5600);
+    assert.deepEqual(frames.map(f=>f.event),['change'],'the waiting usage refresh was covered');
   });
   await t.test('Home stored every step: the page reads them by run as before',async()=>{
     const r=await fetch(url+'/api/runs/r1/events?after=0',{headers:{Authorization:`Bearer ${token}`}});const body=await r.json();
-    assert.deepEqual(body.events.map(e=>e.type),['tool','message','tool','context_usage','usage','status']);
+    assert.deepEqual(body.events.map(e=>e.type),['text','tool','message','context_usage','usage','context_usage','context_usage','status']);
   });
 });

@@ -1992,11 +1992,20 @@ function formatBytes(size) {
   return `${(bytes / 1024 ** 2).toFixed(1)} MB`;
 }
 
-/** New output of the run in the details dialog: one read at a time, and one more if more arrived meanwhile. */
+/**
+ * New output of the run in the details dialog: only its new events are read (files and the run record follow the next
+ * state refresh, as before), one read at a time and one more if more arrived meanwhile.
+ */
 let detailFollow=null,detailAgain=false;
 function followRunDetails(){
   if(detailFollow){detailAgain=true;return;}
-  detailFollow=refreshRunDetails().catch(()=>{}).finally(()=>{detailFollow=null;if(detailAgain){detailAgain=false;followRunDetails();}});
+  const task=getCurrentTask(),run=task?getDetailRun(task.id):null;
+  if(!dom.runDialog.open||!run||run.id!==app.loadedRunId)return;
+  const version=app.requestVersion,stillCurrent=()=>dom.runDialog.open&&version===app.requestVersion&&app.selectedTaskId===task.id&&app.loadedRunId===run.id;
+  detailFollow=api(`/api/runs/${encodeURIComponent(run.id)}/events?after=${app.events.at(-1)?.seq||0}`).then(result=>{
+    if(!stillCurrent())return;
+    app.events=mergeRunEvents(app.events,Array.isArray(result.events)?result.events:[]);renderTaskDetail();
+  }).catch(()=>{}).finally(()=>{detailFollow=null;if(detailAgain){detailAgain=false;followRunDetails();}});
 }
 /** Event deltas are shown first; a slow remote file query does not block the CLI's streamed output. */
 async function refreshRunDetails() {

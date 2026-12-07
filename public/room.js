@@ -897,7 +897,7 @@ export function createRoomUI({ api, documentPreview, refreshState, openTask, sto
       const after=partSeq(runId), previousText=liveTextAfter(prior,after), live=mergeLiveEvents(prior,incoming);
       liveByRun.set(runId,live);
       updateLiveFullscreen();
-      if(projectId && (liveTextAfter(live,after)!==previousText || incoming.some(event=>event.type==='tool')))updateLiveCard(runId);
+      if(projectId && (liveTextAfter(live,after)!==previousText || incoming.some(event=>event.type==='tool'||event.type==='task')))updateLiveCard(runId);
     } catch {
       if(fullscreenView?.runId===runId)fullscreenView.heading.textContent='Live reply · connection unavailable; content already received is kept';
     } finally {
@@ -921,16 +921,22 @@ export function createRoomUI({ api, documentPreview, refreshState, openTask, sto
    */
   function updateLiveCard(runId) {
     const key=`run:${runId}`,entry=liveEntries.get(key);
+    // A card kept as it was because its run left the list stays as it is (renderMessages keeps it frozen too).
+    if(entry?.missingRun)return void updateLiveFullscreen();
     const old=[...feed.querySelectorAll('[data-entry-key]')].find(node=>node.dataset.entryKey===key&&node.dataset.entryScope===scopeId);
-    if(!entry||!old)return renderMessages();
-    const scrollTop=scroller.scrollTop,atBottom=scroller.scrollHeight-scroller.clientHeight-scrollTop<120;
-    const previewScroll=new Map();
-    for(const preview of old.querySelectorAll('.chat-reply-preview'))if(preview.scrollTop||preview.scrollLeft)previewScroll.set(preview.dataset.previewKey,{top:preview.scrollTop,left:preview.scrollLeft});
-    const node=entry.node(entry.hold?drawnLiveText.get(old)||'':'');
+    if(!entry)return renderMessages();
+    const node=entry.node(old&&entry.hold?drawnLiveText.get(old)||'':'');
+    // A run that shows no card (a background follow-up, a quiet handoff) changes nothing on screen; one that now has a card
+    // where none was drawn takes the full draw to find its place.
+    if(!old){if(node)renderMessages();else updateLiveFullscreen();return;}
     if(!node)return renderMessages();
     node.dataset.entryKey=key;node.dataset.entryScope=scopeId;node.dataset.entryAt=old.dataset.entryAt||'';
     const markup=liveMarkup(node);
     if(drawnMarkup.get(old)===markup)return void updateLiveFullscreen();
+    // Positions are read only when the card is actually swapped (a tool step often leaves its markup unchanged).
+    const scrollTop=scroller.scrollTop,atBottom=scroller.scrollHeight-scroller.clientHeight-scrollTop<120;
+    const previewScroll=new Map();
+    for(const preview of old.querySelectorAll('.chat-reply-preview'))if(preview.scrollTop||preview.scrollLeft)previewScroll.set(preview.dataset.previewKey,{top:preview.scrollTop,left:preview.scrollLeft});
     drawnMarkup.set(node,markup);old.replaceWith(node);
     if(previewScroll.size)node.querySelectorAll('.chat-reply-preview').forEach(preview=>{const position=previewScroll.get(preview.dataset.previewKey);if(position){preview.scrollTop=position.top;preview.scrollLeft=position.left;}});
     highlightLatestChatCard(feed);
@@ -1644,6 +1650,7 @@ export function createRoomUI({ api, documentPreview, refreshState, openTask, sto
       projectId = nextProjectId;
       conversationId=nextConversationId;scopeId=conversationId===projectId?projectId:JSON.stringify([projectId,conversationId]);
       if (projectId) input.value = draft().pending && !draft().pending.discussion ? '' : draft().text || '';
+      sizedFor = null;
     }
     if (!projectId) return;
     mentionInput.refresh();
@@ -1805,6 +1812,8 @@ export function createRoomUI({ api, documentPreview, refreshState, openTask, sto
     hideMentionMenu();
   });
   input.addEventListener('input', e => {
+    // Pasted or replaced text may be longer yet take fewer lines: it is measured from scratch.
+    if (/^insertFrom|Replacement/.test(e.inputType || '')) sizedFor = null;
     resizeInput();
     captureDraftText();
     if (composingMessage || e.isComposing) return;
@@ -1835,7 +1844,8 @@ export function createRoomUI({ api, documentPreview, refreshState, openTask, sto
     if (window.matchMedia('(max-width: 1000px)').matches) return;
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && !send.disabled) { e.preventDefault(); form.requestSubmit(); }
   });
-  if (manualInputSizing) window.addEventListener('resize', () => { sizedFor = null; resizeInput(); });
+  // A box that got wider or narrower (window, side panels) is measured again from scratch.
+  if (manualInputSizing) { let width = 0; new ResizeObserver(([entry]) => { if (entry.contentRect.width === width) return; width = entry.contentRect.width; sizedFor = null; resizeInput(); }).observe(input); }
   form.addEventListener('submit', async e => {
     e.preventDefault();
     hideMentionMenu();

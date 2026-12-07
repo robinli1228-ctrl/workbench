@@ -237,7 +237,7 @@ const roleSwitches=new RoleSwitches(db);
 const roleSwitchRuntime=new RoleSwitchRuntime({db,switches:roleSwitches,query:workerQuery,dispatch,change:()=>change(),
   stopRun:(runId,commandId)=>{const run=db.requestStop(runId,commandId);dispatch(run.nodeId);}});
 const matches = (a, b) => typeof a === 'string' && Buffer.byteLength(a) === Buffer.byteLength(b) && timingSafeEqual(Buffer.from(a), Buffer.from(b));
-let usageTimer=null,runOutputTimer=null;const runOutputs=new Map();
+let usageTimer=null,runOutputTimer=null;const runOutputs=new Map(),RUN_OUTPUT_EVENTS=new Set(['text','message','tool','log','task']);
 // "change" makes every page re-read its state; a usage sample still waiting for its slow re-read is covered by this one.
 const change = () => { clearTimeout(usageTimer);usageTimer=null;for (const r of viewers) r.write('event: change\ndata: {}\n\n'); };
 // A role's output steps (text, tool calls) only add to that run's live card: pages are told which runs grew, at most every
@@ -2100,19 +2100,24 @@ wss.on('connection', ws => {
           send(ws,{type:'ack',id:m.event.id,disposition:'project_deleted'});return;
         }
         if (db.get('runs', m.event?.runId)?.nodeId !== nodeId) throw new Error(tr('home.runDoesNotBelongCurrent'));
+        let stateChanged=false;
         db.transaction(()=>{
           const current=db.event(m.event);
           roleSwitchRuntime.onRunSettled(current);
           if(m.event.type==='source_provenance')acceptSourceProvenance(db,current,m.event.payload);
           if (m.event.type === 'delivery') deliveries.accept(current.id, m.event.payload);
-          if(!discussions.finishRun(current.id).handled)calls.finish(current.id);
+          // The first step after a reconnect can move a discussion delivery on (accepted again): that is a state change.
+          const discussion=discussions.finishRun(current.id);stateChanged=discussion.changed;
+          if(!discussion.handled)calls.finish(current.id);
           rooms.complete(current);
           // A role whose work has ended with a large context is marked for compaction in its retained process once it stays idle.
           if(m.event.type==='status')noteRoleCompaction(db,db.get('runs',current.id),{online});
           if(m.event.type==='home_disconnected')connectionNotices.stopped(db.get('runs',current.id));
         });
         send(ws, { type: 'ack', id: m.event.id });
-        if(['message','tool'].includes(m.event.type))runOutput(m.event.runId,m.event.seq);else if(['usage','context_usage'].includes(m.event.type))usageChanged();else change();
+        // Output only (reply text, commentary, tool steps, logs, subagent and background tasks): the runs' live views follow it.
+        if(!stateChanged&&RUN_OUTPUT_EVENTS.has(m.event.type))runOutput(m.event.runId,m.event.seq);
+        else if(!stateChanged&&['usage','context_usage'].includes(m.event.type))usageChanged();else change();
         // A run that ended (or a delivery that settled) can let the next turn, a wake or a queued message start now.
         if(m.event.type==='delivery'||m.event.type==='status'&&terminal.has(db.get('runs',m.event.runId)?.status))scheduleChatSoon();
       }
