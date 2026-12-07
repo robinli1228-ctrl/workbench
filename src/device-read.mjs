@@ -368,6 +368,7 @@ export async function deviceMove(options){
  * seconds the command and what it started in the foreground are stopped. Something meant to keep running is started in
  * the background with its output sent to a file (nohup CMD > FILE 2>&1 &), which the command does not wait for.
  */
+const WORKER_VARIABLES=new Set(['API_TOKEN','HOME_URL','NODE_ID','NODE_NAME','NODE_KIND','WORKSPACE_ROOT','REMOTE_DESKTOP_URL']);
 const loginShell=()=>{try{return userInfo().shell;}catch{return null;}};
 export const DEVICE_RUN_LIMITS=Object.freeze({timeout:60,maxTimeout:600,command:16*1024,output:64*1024,stopGrace:5000,drain:2000});
 export async function deviceRun(options,{env=process.env,platform=process.platform,shell=null}={}){
@@ -378,8 +379,8 @@ export async function deviceRun(options,{env=process.env,platform=process.platfo
   const folder=cwd??options.scope.base??homedir();
   if(typeof folder!=='string'||!isAbsolute(folder)||folder.includes('\0'))throw fail('absolute_path_required');
   if(!(await stat(folder).catch(()=>null))?.isDirectory())throw fail('not_a_folder');
-  // The Worker's connection and token stay with the Worker.
-  const clean=Object.fromEntries(Object.entries(env).filter(([key])=>!/^(?:WORKER_|WB_)/.test(key)&&!['API_TOKEN'].includes(key)));
+  // The Worker's connection, identity and token stay with the Worker: a Worker or CLI the command starts must not take them.
+  const clean=Object.fromEntries(Object.entries(env).filter(([key])=>!/^(?:WORKER_|WB_)/.test(key)&&!WORKER_VARIABLES.has(key)));
   const windows=platform==='win32',started=Date.now();
   const child=windows?spawn(command,{cwd:folder,env:clean,shell:true,windowsHide:true,stdio:['ignore','pipe','pipe']})
     :spawn(shell||env.SHELL||loginShell()||'/bin/sh',['-lc',command],{cwd:folder,env:clean,detached:true,stdio:['ignore','pipe','pipe']});

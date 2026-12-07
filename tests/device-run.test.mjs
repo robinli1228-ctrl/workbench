@@ -21,7 +21,7 @@ async function layout(t){
   await mkdir(project);await mkdir(outside);t.after(()=>rm(base,{recursive:true,force:true}));
   return {base,project,outside,scope:{all:false,roots:[project],base:project},all:{all:true,roots:[],base:project}};
 }
-const sh={shell:'/bin/sh',env:{PATH:process.env.PATH,HOME:process.env.HOME||'/tmp',WORKER_TOKEN:'xxxxx-secret',WB_BRIDGE:'/xxxxx',KEEP:'yes'}};
+const sh={shell:'/bin/sh',env:{PATH:process.env.PATH,HOME:process.env.HOME||'/tmp',WORKER_TOKEN:'xxxxx-secret',WB_BRIDGE:'/xxxxx',NODE_ID:'xxxxx-node',HOME_URL:'ws://xxxxx/worker',KEEP:'yes'}};
 
 test('commands run only where read and write are both the whole device', () => {
   assert.equal(deviceRunAllowed({read:'all',write:'all'}),true);
@@ -34,9 +34,9 @@ test('commands run only where read and write are both the whole device', () => {
 
 test('a command runs in the shell from its folder, without the Worker variables, with its output and exit code', async t => {
   const {project,outside,scope,all}=await layout(t);
-  const ran=await deviceRun({scope:all,command:'pwd; echo "token=${WORKER_TOKEN:-none} bridge=${WB_BRIDGE:-none} keep=$KEEP"; echo oops >&2; exit 3'},sh);
+  const ran=await deviceRun({scope:all,command:'pwd; echo "token=${WORKER_TOKEN:-none} bridge=${WB_BRIDGE:-none} node=${NODE_ID:-none} home=${HOME_URL:-none} keep=$KEEP"; echo oops >&2; exit 3'},sh);
   assert.equal(ran.exitCode,3);assert.equal(ran.cwd,project,'the default folder is the one Home names');
-  assert.equal(ran.output,`${project}\ntoken=none bridge=none keep=yes\noops\n`,'stdout and stderr together; the Worker token stays out');
+  assert.equal(ran.output,`${project}\ntoken=none bridge=none node=none home=none keep=yes\noops\n`,'stdout and stderr together; the Worker token and identity stay out');
   assert.equal((await deviceRun({scope:all,command:'pwd',cwd:outside},sh)).output,`${outside}\n`);
   assert.equal(await code(deviceRun({scope,command:'echo x'},sh)),'run_not_allowed','a folder scope never runs commands');
   assert.equal(await code(deviceRun({scope:all,command:'echo x',cwd:'relative'},sh)),'absolute_path_required');
