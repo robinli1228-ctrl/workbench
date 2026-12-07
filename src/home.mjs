@@ -237,9 +237,17 @@ const roleSwitches=new RoleSwitches(db);
 const roleSwitchRuntime=new RoleSwitchRuntime({db,switches:roleSwitches,query:workerQuery,dispatch,change:()=>change(),
   stopRun:(runId,commandId)=>{const run=db.requestStop(runId,commandId);dispatch(run.nodeId);}});
 const matches = (a, b) => typeof a === 'string' && Buffer.byteLength(a) === Buffer.byteLength(b) && timingSafeEqual(Buffer.from(a), Buffer.from(b));
-let changeTimer;
-const change = () => { clearTimeout(changeTimer);changeTimer=null;for (const r of viewers) r.write('event: change\ndata: {}\n\n'); };
-const outputChanged=()=>{if(!changeTimer){changeTimer=setTimeout(change,100);changeTimer.unref();}};
+let usageTimer=null,runOutputTimer=null;const runOutputs=new Map();
+// "change" makes every page re-read its state; a usage sample still waiting for its slow re-read is covered by this one.
+const change = () => { clearTimeout(usageTimer);usageTimer=null;for (const r of viewers) r.write('event: change\ndata: {}\n\n'); };
+// A role's output steps (text, tool calls) only add to that run's live card: pages are told which runs grew, at most every
+// 100 ms, and fetch just those runs' new events instead of re-reading and redrawing everything.
+const flushRunOutputs=()=>{runOutputTimer=null;if(!runOutputs.size)return;
+  const frame=`event: run-output\ndata: ${JSON.stringify({runs:[...runOutputs].map(([runId,seq])=>({runId,seq}))})}\n\n`;runOutputs.clear();
+  for(const r of viewers)r.write(frame);};
+const runOutput=(runId,seq)=>{runOutputs.set(runId,Math.max(seq,runOutputs.get(runId)||0));if(!runOutputTimer){runOutputTimer=setTimeout(flushRunOutputs,100);runOutputTimer.unref();}};
+// Token and context usage come with nearly every step and only feed counters: pages re-read for them at most every 5 seconds.
+const usageChanged=()=>{if(!usageTimer){usageTimer=setTimeout(change,5000);usageTimer.unref();}};
 const send = (ws, payload) => { if (ws?.readyState === 1) ws.send(JSON.stringify(payload)); };
 const online = id => sockets.get(id)?.readyState === 1&&!reconnectingNodes.has(id);
 const sourceSync=new SourceSyncHome({db,data,diagnostics:slowOperations,online,socket:id=>online(id)?sockets.get(id):null,change,rooms,query:workerQuery,watchUpload:(nodeId,req)=>mediaStreams.watchUpload(nodeId,req)});
@@ -2104,7 +2112,7 @@ wss.on('connection', ws => {
           if(m.event.type==='home_disconnected')connectionNotices.stopped(db.get('runs',current.id));
         });
         send(ws, { type: 'ack', id: m.event.id });
-        if(['message','tool','usage','context_usage'].includes(m.event.type))outputChanged();else change();
+        if(['message','tool'].includes(m.event.type))runOutput(m.event.runId,m.event.seq);else if(['usage','context_usage'].includes(m.event.type))usageChanged();else change();
         // A run that ended (or a delivery that settled) can let the next turn, a wake or a queued message start now.
         if(m.event.type==='delivery'||m.event.type==='status'&&terminal.has(db.get('runs',m.event.runId)?.status))scheduleChatSoon();
       }
