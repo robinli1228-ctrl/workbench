@@ -65,9 +65,9 @@ test('output steps announce their runs only; usage waits; other events still ref
   await t.test('a real state change refreshes at once and covers a waiting usage refresh',async()=>{
     frames.length=0;
     await settled([emit('r1','context_usage',{usedTokens:1200,limitTokens:200000})]);
-    await settled([emit('r1','status',{status:'running'})]);
+    const sent=Date.now();await settled([emit('r1','status',{status:'running'})]);
     await until(()=>frames.some(f=>f.event==='change'),'change after a status event');
-    assert.ok(frames[0].at-Date.now()<1000);
+    assert.ok(frames[0].at-sent<1000,`at once, got ${frames[0].at-sent} ms`);
     await pause(5600);
     assert.deepEqual(frames.map(f=>f.event),['change'],'the waiting usage refresh was covered');
   });

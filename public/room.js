@@ -1660,6 +1660,7 @@ export function createRoomUI({ api, documentPreview, refreshState, openTask, sto
       conversationId=nextConversationId;scopeId=conversationId===projectId?projectId:JSON.stringify([projectId,conversationId]);
       if (projectId) input.value = draft().pending && !draft().pending.discussion ? '' : draft().text || '';
       sizedFor = null;
+      liveDrawnAt.clear();
     }
     if (!projectId) return;
     mentionInput.refresh();
