@@ -897,7 +897,7 @@ export function createRoomUI({ api, documentPreview, refreshState, openTask, sto
       const after=partSeq(runId), previousText=liveTextAfter(prior,after), live=mergeLiveEvents(prior,incoming);
       liveByRun.set(runId,live);
       updateLiveFullscreen();
-      if(projectId && (liveTextAfter(live,after)!==previousText || incoming.some(event=>event.type==='tool'||event.type==='task')))updateLiveCard(runId);
+      if(projectId && (liveTextAfter(live,after)!==previousText || incoming.some(event=>event.type==='tool'||event.type==='task')))scheduleLiveCard(runId);
     } catch {
       if(fullscreenView?.runId===runId)fullscreenView.heading.textContent='Live reply · connection unavailable; content already received is kept';
     } finally {
@@ -905,6 +905,15 @@ export function createRoomUI({ api, documentPreview, refreshState, openTask, sto
       const more=liveWanted.get(runId);liveWanted.delete(runId);
       if(more&&more>(liveByRun.get(runId)?.seq||0))void pullLive(runId);
     }
+  }
+  // A streaming card is redrawn at most every 300 ms (its whole reply is rendered again each time; CLIs send text about as
+  // often): the first change draws at once, later ones within the interval share one draw at its end.
+  const liveDrawnAt = new Map(), liveDrawTimers = new Map();
+  function scheduleLiveCard(runId) {
+    if (liveDrawTimers.has(runId)) return;
+    const wait = 300 - (Date.now() - (liveDrawnAt.get(runId) || 0));
+    const draw = () => { liveDrawTimers.delete(runId); liveDrawnAt.set(runId, Date.now()); if (projectId) updateLiveCard(runId); };
+    if (wait <= 0) draw(); else liveDrawTimers.set(runId, setTimeout(draw, wait));
   }
   /**
    * Home announced new output of a run (text or tool steps). Only a run of the open project, or the one in full screen, is
