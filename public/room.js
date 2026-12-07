@@ -640,10 +640,18 @@ export function createRoomUI({ api, documentPreview, refreshState, openTask, sto
   // Respect the compact CSS baseline while retaining automatic growth for actual text.
   // Measuring the box forces a layout of the whole page; it is measured again only when its text changed (or the window did).
   const manualInputSizing = !CSS.supports('field-sizing', 'content');
-  let sizedFor = null;
+  let sizedFor = null, composingMessage = false;
+  const lineBreaks = text => text.split('\n').length;
+  /**
+   * Browsers without field-sizing size the box by hand. Text that only grew needs one read of its scroll height (the box
+   * grows when the text overflows it); only text that got shorter, or lost a line, resets the height first, which lays the
+   * whole chat out twice. While an input method is composing nothing is measured: the box is sized once the text is chosen.
+   */
   function resizeInput() {
-    if (!manualInputSizing || input.value === sizedFor) return;
+    if (!manualInputSizing || composingMessage || input.value === sizedFor) return;
+    const grew = sizedFor !== null && input.value.length >= sizedFor.length && lineBreaks(input.value) >= lineBreaks(sizedFor);
     sizedFor = input.value;
+    if (grew) { if (input.scrollHeight > input.clientHeight) input.style.height = `${input.scrollHeight}px`; return; }
     input.style.height = 'auto';
     input.style.height = `${input.scrollHeight}px`;
   }
@@ -875,8 +883,11 @@ export function createRoomUI({ api, documentPreview, refreshState, openTask, sto
     // After an answer the live card shows only what the role says from then on; the earlier part is its own card.
     return liveTextAfter(live,after);
   }
-  async function pullLive(runId) {
-    if (!runId || liveFetching.has(runId)) return;
+  // A run whose new output was announced while its events were being fetched is fetched once more afterwards.
+  const liveWanted = new Map();
+  async function pullLive(runId, wanted = 0) {
+    if (!runId) return;
+    if (liveFetching.has(runId)) { if (wanted) liveWanted.set(runId, Math.max(wanted, liveWanted.get(runId) || 0)); return; }
     liveFetching.add(runId);
     try {
       const prior=liveByRun.get(runId);
@@ -886,10 +897,60 @@ export function createRoomUI({ api, documentPreview, refreshState, openTask, sto
       const after=partSeq(runId), previousText=liveTextAfter(prior,after), live=mergeLiveEvents(prior,incoming);
       liveByRun.set(runId,live);
       updateLiveFullscreen();
-      if(projectId && (liveTextAfter(live,after)!==previousText || incoming.some(event=>event.type==='tool')))renderMessages();
+      if(projectId && (liveTextAfter(live,after)!==previousText || incoming.some(event=>event.type==='tool'||event.type==='task')))scheduleLiveCard(runId);
     } catch {
       if(fullscreenView?.runId===runId)fullscreenView.heading.textContent='Live reply · connection unavailable; content already received is kept';
-    } finally { liveFetching.delete(runId); }
+    } finally {
+      liveFetching.delete(runId);
+      const more=liveWanted.get(runId);liveWanted.delete(runId);
+      if(more&&more>(liveByRun.get(runId)?.seq||0))void pullLive(runId);
+    }
+  }
+  // A streaming card is redrawn at most every 300 ms (its whole reply is rendered again each time; CLIs send text about as
+  // often): the first change draws at once, later ones within the interval share one draw at its end.
+  const liveDrawnAt = new Map(), liveDrawTimers = new Map();
+  function scheduleLiveCard(runId) {
+    if (liveDrawTimers.has(runId)) return;
+    const wait = 300 - (Date.now() - (liveDrawnAt.get(runId) || 0));
+    const draw = () => { liveDrawTimers.delete(runId); liveDrawnAt.set(runId, Date.now()); if (projectId) updateLiveCard(runId); };
+    if (wait <= 0) draw(); else liveDrawTimers.set(runId, setTimeout(draw, wait));
+  }
+  /**
+   * Home announced new output of a run (text or tool steps). Only a run of the open project, or the one in full screen, is
+   * fetched now; others catch up from the next state read when they are shown.
+   */
+  function liveOutput(runId, seq) {
+    if ((liveByRun.get(runId)?.seq || 0) >= seq) return;
+    const run = data.runs?.find(r => r.id === runId);
+    if (fullscreenView?.runId === runId || (run && projectId && run.projectId === projectId)) void pullLive(runId, seq);
+  }
+  /**
+   * New live output changes one card: only that card is drawn again, with the builder the last full draw used for it, and
+   * swapped in only when its markup changed. Anything else (no card yet, the card going away) takes the full draw.
+   */
+  function updateLiveCard(runId) {
+    const key=`run:${runId}`,entry=liveEntries.get(key);
+    // A card kept as it was because its run left the list stays as it is (renderMessages keeps it frozen too).
+    if(entry?.missingRun)return void updateLiveFullscreen();
+    const old=[...feed.querySelectorAll('[data-entry-key]')].find(node=>node.dataset.entryKey===key&&node.dataset.entryScope===scopeId);
+    if(!entry)return renderMessages();
+    const node=entry.node(old&&entry.hold?drawnLiveText.get(old)||'':'');
+    // A run that shows no card (a background follow-up, a quiet handoff) changes nothing on screen; one that now has a card
+    // where none was drawn takes the full draw to find its place.
+    if(!old){if(node)renderMessages();else updateLiveFullscreen();return;}
+    if(!node)return renderMessages();
+    node.dataset.entryKey=key;node.dataset.entryScope=scopeId;node.dataset.entryAt=old.dataset.entryAt||'';
+    const markup=liveMarkup(node);
+    if(drawnMarkup.get(old)===markup)return void updateLiveFullscreen();
+    // Positions are read only when the card is actually swapped (a tool step often leaves its markup unchanged).
+    const scrollTop=scroller.scrollTop,atBottom=scroller.scrollHeight-scroller.clientHeight-scrollTop<120;
+    const previewScroll=new Map();
+    for(const preview of old.querySelectorAll('.chat-reply-preview'))if(preview.scrollTop||preview.scrollLeft)previewScroll.set(preview.dataset.previewKey,{top:preview.scrollTop,left:preview.scrollLeft});
+    drawnMarkup.set(node,markup);old.replaceWith(node);
+    if(previewScroll.size)node.querySelectorAll('.chat-reply-preview').forEach(preview=>{const position=previewScroll.get(preview.dataset.previewKey);if(position){preview.scrollTop=position.top;preview.scrollLeft=position.left;}});
+    highlightLatestChatCard(feed);
+    scroller.scrollTop=atBottom?scroller.scrollHeight:scrollTop;
+    updateLiveFullscreen();
   }
 
   function quoteReply(m,{mentionSender=true}={}) {
@@ -1420,6 +1481,10 @@ export function createRoomUI({ api, documentPreview, refreshState, openTask, sto
 
   // Each chat entry keeps its DOM node while what it shows is unchanged (see renderMessages).
   const drawnMarkup=new WeakMap(),drawnLiveText=new WeakMap(),drawnSignature=new WeakMap();
+  // The live cards of the last full draw, by entry key, so new output can redraw one card alone (updateLiveCard).
+  const liveEntries=new Map();
+  // Running timers tick on their own, so their seconds are left out of the comparison.
+  const liveMarkup=node=>node.outerHTML.replace(/(class="[^"]*elapsed-time[^"]*"[^>]*>)[^<]*/g,'$1');
   // Cards of the last few chats left, by chat: switching back reuses the ones whose signature did not change.
   const leftScopes=new Map();
   /**
@@ -1533,6 +1598,7 @@ export function createRoomUI({ api, documentPreview, refreshState, openTask, sto
     // Keyed update: a node whose freshly drawn markup is unchanged stays in place (no flash, images and selection survive);
     // only changed entries are swapped and nodes are moved only when the order changed.
     const next=[];
+    liveEntries.clear();for(const entry of entries)if(entry.key.startsWith('run:'))liveEntries.set(entry.key,entry);
     for(const entry of entries){
       const old=previous.get(entry.key);
       if(entry.missingRun&&old){next.push(old);continue;}
@@ -1540,8 +1606,7 @@ export function createRoomUI({ api, documentPreview, refreshState, openTask, sto
       if(old&&signature&&drawnSignature.get(old)===signature&&old.dataset.entryAt===(entry.at||'')){next.push(old);continue;}
       // 只保留正文；状态外壳重新绘制，成功后不再留下 Stop 或运行计时。
       const node=entry.node(entry.hold&&old?drawnLiveText.get(old)||'':'');if(!node)continue;
-      // Running timers tick on their own, so their seconds are left out of the comparison.
-      node.dataset.entryKey=entry.key;node.dataset.entryScope=scopeId;node.dataset.entryAt=entry.at||'';const markup=node.outerHTML.replace(/(class="[^"]*elapsed-time[^"]*"[^>]*>)[^<]*/g,'$1');
+      node.dataset.entryKey=entry.key;node.dataset.entryScope=scopeId;node.dataset.entryAt=entry.at||'';const markup=liveMarkup(node);
       if(old&&drawnMarkup.get(old)===markup){if(signature)drawnSignature.set(old,signature);next.push(old);continue;}
       drawnMarkup.set(node,markup);if(signature)drawnSignature.set(node,signature);next.push(node);
     }
@@ -1594,6 +1659,8 @@ export function createRoomUI({ api, documentPreview, refreshState, openTask, sto
       projectId = nextProjectId;
       conversationId=nextConversationId;scopeId=conversationId===projectId?projectId:JSON.stringify([projectId,conversationId]);
       if (projectId) input.value = draft().pending && !draft().pending.discussion ? '' : draft().text || '';
+      sizedFor = null;
+      liveDrawnAt.clear();
     }
     if (!projectId) return;
     mentionInput.refresh();
@@ -1737,7 +1804,7 @@ export function createRoomUI({ api, documentPreview, refreshState, openTask, sto
     // Editing the automatic prefix makes it user-owned, even if the same mention is later retyped.
     if(d?.replyMention&&(start<d.replyMention.length||start===end&&start===d.replyMention.length&&e.inputType==='deleteContentBackward'))delete d.replyMention;
   });
-  let composingMessage = false, compositionCommit = 0;
+  let compositionCommit = 0;
   function captureDraftText() {
     if (!projectId) return;
     const d = draft();
@@ -1755,6 +1822,8 @@ export function createRoomUI({ api, documentPreview, refreshState, openTask, sto
     hideMentionMenu();
   });
   input.addEventListener('input', e => {
+    // Pasted or replaced text may be longer yet take fewer lines: it is measured from scratch.
+    if (/^insertFrom|Replacement/.test(e.inputType || '')) sizedFor = null;
     resizeInput();
     captureDraftText();
     if (composingMessage || e.isComposing) return;
@@ -1767,6 +1836,7 @@ export function createRoomUI({ api, documentPreview, refreshState, openTask, sto
     // Some engines deliver the final input after compositionend.
     compositionCommit = requestAnimationFrame(() => {
       if (ownerId !== scopeId) return;
+      resizeInput();
       captureDraftText();
       commitInput();
     });
@@ -1784,7 +1854,8 @@ export function createRoomUI({ api, documentPreview, refreshState, openTask, sto
     if (window.matchMedia('(max-width: 1000px)').matches) return;
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && !send.disabled) { e.preventDefault(); form.requestSubmit(); }
   });
-  if (manualInputSizing) window.addEventListener('resize', () => { sizedFor = null; resizeInput(); });
+  // A box that got wider or narrower (window, side panels) is measured again from scratch.
+  if (manualInputSizing) { let width = 0; new ResizeObserver(([entry]) => { if (entry.contentRect.width === width) return; width = entry.contentRect.width; sizedFor = null; resizeInput(); }).observe(input); }
   form.addEventListener('submit', async e => {
     e.preventDefault();
     hideMentionMenu();
@@ -2105,5 +2176,5 @@ export function createRoomUI({ api, documentPreview, refreshState, openTask, sto
       .map(card => card.id).sort();
     return { projectId, conversationId, receiptCursor: history.receiptCursor, approvalIds };
   }
-  return { refresh, openRoleEditor, jumpMessage, readReceipt };
+  return { refresh, openRoleEditor, jumpMessage, readReceipt, liveOutput };
 }

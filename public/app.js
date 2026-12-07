@@ -1992,6 +1992,21 @@ function formatBytes(size) {
   return `${(bytes / 1024 ** 2).toFixed(1)} MB`;
 }
 
+/**
+ * New output of the run in the details dialog: only its new events are read (files and the run record follow the next
+ * state refresh, as before), one read at a time and one more if more arrived meanwhile.
+ */
+let detailFollow=null,detailAgain=false;
+function followRunDetails(){
+  if(detailFollow){detailAgain=true;return;}
+  const task=getCurrentTask(),run=task?getDetailRun(task.id):null;
+  if(!dom.runDialog.open||!run||run.id!==app.loadedRunId)return;
+  const version=app.requestVersion,stillCurrent=()=>dom.runDialog.open&&version===app.requestVersion&&app.selectedTaskId===task.id&&app.loadedRunId===run.id;
+  detailFollow=api(`/api/runs/${encodeURIComponent(run.id)}/events?after=${app.events.at(-1)?.seq||0}`).then(result=>{
+    if(!stillCurrent())return;
+    app.events=mergeRunEvents(app.events,Array.isArray(result.events)?result.events:[]);renderTaskDetail();
+  }).catch(()=>{}).finally(()=>{detailFollow=null;if(detailAgain){detailAgain=false;followRunDetails();}});
+}
 /** Event deltas are shown first; a slow remote file query does not block the CLI's streamed output. */
 async function refreshRunDetails() {
   if (!dom.runDialog.open) return;
@@ -2199,6 +2214,17 @@ function startSse() {
     void refreshState();
   });
   source.addEventListener('change', () => refreshState({ quiet: true, background: true }));
+  // A role's new output steps: only the runs on screen fetch their new events (live card, full-screen view, run details);
+  // nothing else is re-read or redrawn, so typing is not held up by a page redraw on every step.
+  source.addEventListener('run-output', event => {
+    let runs=[];try{runs=JSON.parse(event.data).runs;}catch{return;}
+    if(!Array.isArray(runs))return;
+    for(const item of runs){
+      if(typeof item?.runId!=='string'||!Number.isSafeInteger(item.seq))continue;
+      if(!nativeSessionUI.active())room.liveOutput(item.runId,item.seq);
+      if(dom.runDialog.open&&getDetailRun(getCurrentTask()?.id)?.id===item.runId)followRunDetails();
+    }
+  });
   source.onerror = () => {
     source.close();
     if (app.eventSource === source) app.eventSource = null;
