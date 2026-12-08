@@ -62,6 +62,7 @@ export default Object.freeze({
   'teamCopy.filesReady':'The independent project folders are ready.',
   'teamCopy.missingSource':'A participating device has no source folder bound.',
   'teamCopy.upgradeWorker':'Upgrade participating Workers before copying project files.',
+  'teamCopy.sharedReady':'The new project uses the original working folder.',
   'teamCopy.welcome':'Team copied into empty business workspaces. No code, dependencies or history were copied. Review project-specific prompts before starting work.',
   'conversations.invalid': 'Group conversation not found in this project.',
   'conversations.workerUpgrade': 'Upgrade the target Worker before executing a parallel group chat.',

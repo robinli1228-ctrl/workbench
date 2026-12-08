@@ -42,6 +42,22 @@ export class FolderAccess {
    return grantView(this.db.put('folderGrantReceipts',{...(concurrent||receipt),preparedAt:Date.now()}));
   });
  }
+ /** Derive a separate receipt only for the exact folder already granted to the source project. */
+ async shareBoundFolder(sourceScope,destinationScope,path,operationId){
+  const root=await this.resolve(path);
+  if(!this.local||this.roots.some(allowed=>inside(allowed,root)))return {localRoot:root};
+  const source=this.context.getStore();
+  if(source?.scope!==sourceScope||source.grant?.root!==root||sourceScope===destinationScope)throw Error('Source project folder binding changed');
+  const id=this.nodeId+':'+operationId;
+  return this.db.transaction(()=>{
+   const original=this.db.get('folderGrantReceipts',source.grant.id);
+   if(!original||original.cancelledAt||original.scope!==sourceScope||original.root!==root||!sameFolder(original,source.grant))throw Error('Source project folder binding changed');
+   const prior=this.db.get('folderGrantReceipts',id);
+   if(prior&&(prior.cancelledAt||prior.scope!==destinationScope||prior.root!==root||!sameFolder(prior,original)))throw Error('Folder binding request changed');
+   const receipt=prior||this.db.put('folderGrantReceipts',{id,nodeId:this.nodeId,scope:destinationScope,root,dev:original.dev,ino:original.ino,birthtimeMs:original.birthtimeMs,preparedAt:Date.now()});
+   return {localRoot:root,sourceGrantId:original.id,grant:grantView(receipt)};
+  });
+ }
  /** Revocation preserves receipts, directories and files. */
  cancel({id,scope}){const receipt=this.db.get('folderGrantReceipts',id);if(receipt&&receipt.scope!==scope)throw Error('Folder binding identity changed');this.db.put('folderGrantReceipts',{...(receipt||{id,nodeId:this.nodeId,scope}),cancelledAt:Date.now()});return {cancelled:true};}
  /** A reconnect must not revive a cached envelope that Home revoked while this Worker was offline. */

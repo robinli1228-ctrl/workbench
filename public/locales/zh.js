@@ -4,6 +4,12 @@
  * Brand and product names (Codex, Gitee, GitHub, Windows App, iTerm, ...) are intentionally left as they are inside sentences.
  */
 export default {
+  "Branch into new project": "分支为新项目",
+  "Choose a name and working folder": "设置新项目名称和工作目录",
+  "New chat in this project": "在当前项目中新建群聊",
+  "Both projects edit the same files. Each keeps its own name and chat history.": "两个项目共用同一份文件，各自保留项目名称和聊天记录。",
+  "{name} (branch)": "{name}（分支）",
+
   "Working folder": "工作目录",
   "Use the same folder": "沿用原文件夹",
   "Copy project files into a new folder": "复制项目文件到新文件夹",

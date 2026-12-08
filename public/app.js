@@ -1485,7 +1485,8 @@ function renderWorkspace() {
   dom.workspaceTitle.translate = settingsOpen || !project;
   dom.workspaceTitle.textContent = settingsOpen ? settingsView(app.settingsTab).title : (app.data.conversations?.find(c=>c.id===app.selectedConversationId)?.title||project?.name||'Select a project');
   document.querySelector('#project-group-actions').hidden=!project;
-  document.querySelector('#branch-group-chat').disabled=app.data.capabilities?.groupConversations!==1;
+  document.querySelector('#branch-group-chat').disabled=app.data.capabilities?.projectFolderShare!==1;
+  document.querySelector('#new-project-chat').disabled=app.data.capabilities?.groupConversations!==1;
   document.querySelector('#copy-project-team').disabled=app.data.capabilities?.projectTeamCopy!==1;
   document.querySelector('#show-project-settings').disabled = !project;
   const repoBar = document.querySelector('#project-repository'); repoBar.replaceChildren(); repoBar.hidden = settingsOpen || !project?.repository;

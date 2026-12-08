@@ -220,4 +220,4 @@ On macOS, the installed Workbench app shows a Dock count for items needing atten
 
 ### Group chat folders
 
-When branching a group chat, keep the current project folder or copy its business files into an independent project. In copy mode the preview shows each participating device’s destination. Messages and native sessions start fresh.
+Name the new project and choose whether to share the source folder or copy its business files. Both choices give the project its own settings and chat history. The separate new-chat action keeps a chat inside the current project.
