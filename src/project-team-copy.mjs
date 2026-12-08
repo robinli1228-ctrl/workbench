@@ -33,15 +33,23 @@ export class ProjectTeamCopy {
   begin(sourceProjectId,input={}){
     return this.db.transaction(()=>{
       if(!uuid(input.requestId)||typeof input.name!=='string'||!input.name.trim()||input.name.trim().length>80)throw new Error(tr('teamCopy.invalidInput'));
-      const name=input.name.trim(),folder=folderName(input.folderName),fingerprint=hash([sourceProjectId,name,folder,input.sourceRevision,input.roleOrder]);
+      const copyFiles=input.copyFiles===true;
+      const name=input.name.trim(),folder=folderName(input.folderName),fingerprint=hash([sourceProjectId,name,folder,input.sourceRevision,input.roleOrder,...(copyFiles?['files']:[])]);
       const previous=this.db.get('projectCopyOperations',input.requestId);
       if(previous){if(previous.fingerprint!==fingerprint)throw new Error(tr('conversations.retryConflict'));return this.get(previous.id);}
       const snapshot=this.preview(sourceProjectId,{roleOrder:input.roleOrder});
       if(snapshot.sourceRevision!==input.sourceRevision)throw new Error(tr('teamCopy.sourceChanged'));
       if(this.db.list('projects').some(p=>p.name===name||p.folderName===folder))throw new Error(tr('teamCopy.destinationExists'));
+      const sourceRoots={};
+      if(copyFiles)for(const nodeId of snapshot.requiredDeviceIds){
+        const root=this.db.get('workspaces',sourceProjectId+':'+nodeId)?.localRoot;
+        if(!isAbsolute(root||''))throw Error(tr('teamCopy.missingSource'));
+        if(this.db.get('workers',nodeId)?.capabilities?.projectFolderBranch!==1)throw Error(tr('teamCopy.upgradeWorker'));
+        sourceRoots[nodeId]=root;
+      }
       const destinationProjectId=randomUUID(),roleIdMap=Object.fromEntries(snapshot.roles.map(r=>[r.id,r.systemSupervisor?`supervisor-${destinationProjectId}`:randomUUID()]));
       this.db.put('projects',{id:destinationProjectId,name,folderName:folder,description:'',root:'',repoUrl:'',repository:null,projectScope:true,setupStatus:'copy_pending',copyOperationId:input.requestId,createdAt:stamp()});
-      this.db.put('projectCopyOperations',{id:input.requestId,sourceProjectId,destinationProjectId,name,folderName:folder,fingerprint,sourceRevision:snapshot.sourceRevision,snapshot,roleIdMap,
+      this.db.put('projectCopyOperations',{id:input.requestId,sourceProjectId,destinationProjectId,name,folderName:folder,fingerprint,copyFiles,sourceRoots,sourceRevision:snapshot.sourceRevision,snapshot,roleIdMap,
         deviceReceipts:Object.fromEntries(snapshot.requiredDeviceIds.map(nodeId=>[nodeId,{nodeId,workspaceRoot:snapshot.deviceRoots[nodeId],status:'pending'}])),status:'pending',createdAt:stamp(),updatedAt:stamp()});
       this.change();return this.get(input.requestId);
     });
@@ -68,9 +76,15 @@ export class ProjectTeamCopy {
         const workspaceRoot=receipt.workspaceRoot||worker.workspaceRoot||worker.allowedRoots?.[0];
         if(!isAbsolute(workspaceRoot||''))throw new Error('workspace_root_unavailable');
         this.receipt(id,nodeId,{status:'preparing',workspaceRoot,error:null});
-        const result=await this.query({nodeId},'project_directory',{projectId:op.destinationProjectId,folder:op.folderName,workspaceRoot,creationOperationId:id});
+        const sourceRoot=op.sourceRoots?.[nodeId];
+        if(op.copyFiles&&(worker.capabilities.projectFolderBranch!==1||this.db.get('workspaces',op.sourceProjectId+':'+nodeId)?.localRoot!==sourceRoot))throw Error(tr('teamCopy.sourceChanged'));
+        const input={projectId:op.destinationProjectId,folder:op.folderName,workspaceRoot,creationOperationId:id};
+        const result=op.copyFiles
+          ? await this.query({nodeId,projectId:op.sourceProjectId},'project_folder_branch',{...input,sourceRoot},300000)
+          : await this.query({nodeId},'project_directory',input);
+        const expected=op.copyFiles?join(workspaceRoot,op.folderName,'files'):join(workspaceRoot,op.folderName);
         const currentWorker=this.db.get('workers',nodeId);
-        if(currentWorker?.capabilities?.projectTeamCopy!==1||result?.projectId!==op.destinationProjectId||result.creationOperationId!==id||result.managed!==true||result.folderName!==op.folderName||!isAbsolute(result.localRoot||'')||resolve(result.localRoot)!==join(workspaceRoot,op.folderName)||!(currentWorker.allowedRoots||[]).some(root=>within(root,result.localRoot)))throw new Error('directory_receipt_mismatch');
+        if(currentWorker?.capabilities?.projectTeamCopy!==1||result?.projectId!==op.destinationProjectId||result.creationOperationId!==id||result.managed!==true||result.folderName!==op.folderName||!isAbsolute(result.localRoot||'')||resolve(result.localRoot)!==expected||(op.copyFiles&&result.copiedFiles!==true)||!(currentWorker.allowedRoots||[]).some(root=>within(root,result.localRoot)))throw new Error('directory_receipt_mismatch');
         this.receipt(id,nodeId,{status:'ready',result,verifiedAt:stamp(),error:null});
       }catch(error){this.receipt(id,nodeId,{status:'blocked',error:String(error.message).slice(0,500)});}
     };
@@ -97,9 +111,9 @@ export class ProjectTeamCopy {
           this.db.put('roles',{...settings,id:op.roleIdMap[sourceId],projectId:project.id,copyOperationId:id,revision:1,configured});
         }
         const supervisor=op.snapshot.roles.find(r=>r.systemSupervisor),supervisorRoleId=op.roleIdMap[supervisor.id];
-        this.db.put('supervisorConfigs',{id:`${project.id}:${supervisor.nodeId}`,projectId:project.id,nodeId:supervisor.nodeId,runtime:supervisor.runtime,model:supervisor.model,effort:supervisor.effort??null,enabled:supervisor.enabled,revision:1,updatedAt:stamp()});
+        this.db.put('supervisorConfigs',{id:`${project.id}:${supervisor.nodeId}`,projectId:project.id,nodeId:supervisor.nodeId,runtime:supervisor.runtime,model:supervisor.model,effort:supervisor.effort??null,enabled:supervisor.enabled,...(supervisor.permissionScope!==undefined?{permissionScope:supervisor.permissionScope}:{}),revision:1,updatedAt:stamp()});
         this.db.put('projects',{...project,supervisorRoleId,supervisorNodeId:supervisor.nodeId,initialRoleOrder:op.snapshot.roleOrder.map(id=>op.roleIdMap[id]),setupStatus:'ready'});
-        this.db.put('roomMessages',{id:`welcome-${project.id}`,projectId:project.id,conversationId:project.id,sender:'system',senderName:'Workbench',text:tr('teamCopy.welcome'),taskIds:[],createdAt:stamp()});
+        this.db.put('roomMessages',{id:`welcome-${project.id}`,projectId:project.id,conversationId:project.id,sender:'system',senderName:'Workbench',text:tr(op.copyFiles?'teamCopy.filesReady':'teamCopy.welcome'),taskIds:[],createdAt:stamp()});
         this.db.put('rooms',{id:project.id,projectId:project.id,conversationId:project.id,revision:1});
         this.save(id,{status:'ready',error:null});
       });

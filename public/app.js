@@ -534,7 +534,7 @@ function getDetailRun(taskId) {
 
 /** Switching projects immediately isolates old data and in-flight details so late responses are not shown in another project. */
 const teamCopyUI=createProjectTeamCopyUI({api,getData:()=>app.data,onCreated:async op=>{closeSettings();selectProject(op.destinationProjectId);render();await refreshState({quiet:true});}});
-createGroupConversationUI({api,getSelection:()=>({projectId:app.selectedProjectId,conversationId:app.selectedConversationId||app.selectedProjectId}),onCopyTeam:selection=>teamCopyUI.open(selection.projectId),onCreated:async chat=>{closeSettings();selectProject(chat.projectId,chat.id);render();await refreshState({quiet:true});}});
+createGroupConversationUI({api,getSelection:()=>({projectId:app.selectedProjectId,conversationId:app.selectedConversationId||app.selectedProjectId}),onCopyTeam:(selection,options)=>teamCopyUI.open(selection.projectId,options),onCreated:async chat=>{closeSettings();selectProject(chat.projectId,chat.id);render();await refreshState({quiet:true});}});
 
 // The last state of the few chats seen most recently: a chat opened again is drawn at once from its own last state (its cards
 // are then reused, not drawn again), and Home is asked only for what changed since.

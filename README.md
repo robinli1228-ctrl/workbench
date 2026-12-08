@@ -217,3 +217,7 @@ Workers now detect silent or unregistered Home connections and reconnect indepen
 Workers report filesystem stalls separately from connectivity. While a filesystem probe is stalled, new work waits; stop and acknowledgement traffic remain available. Service-managed Workers collect bounded diagnostics and may restart only after execution is idle (at most three times per six hours). Set `WORKER_FS_STALL_RESTART=0` to disable automatic recovery, or `1` to explicitly enable it under a custom supervisor. The development launcher disables it. See the filesystem-health section in `docs/ARCHITECTURE.md` for deadlines and recovery conditions.
 
 On macOS, the installed Workbench app shows a Dock count for items needing attention. A red dot on the app icon at the top left (on phones, on the project button) opens **Needs your attention**, where a reminder can be opened or acknowledged. Opening its group chat on the phone or Mac clears the reminder across devices, while approvals still need a decision.
+
+### Group chat folders
+
+When branching a group chat, keep the current project folder or copy its business files into an independent project. In copy mode the preview shows each participating device’s destination. Messages and native sessions start fresh.
