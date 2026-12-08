@@ -315,7 +315,9 @@ async function command(m) {
   }
   // Admission and the starting Run below are synchronous: either a sync owns its lease, or this Run blocks apply.
   // Keep the same command/session pinned while capacity or the actual file-operation lease is occupied.
-  const syncBusy=c.type==='launch'&&!sourceSync.worker.canStart(m.run.projectId);
+  // A sync writing a shared folder (reserved under its owner) holds launches of every project bound to it.
+  const folderProjects=Array.isArray(m.folderProjectIds)?m.folderProjectIds.filter(id=>typeof id==='string'):[];
+  const syncBusy=c.type==='launch'&&[m.run.projectId,...folderProjects].some(id=>!sourceSync.worker.canStart(id));
   if(c.type==='launch'&&!db.get('runs',c.runId)&&(occupiedSlots()>=capacity||syncBusy||fsBlocked()||quitting)) {
     db.put('commands',{id:c.id,signature,runId:c.runId,type:c.type,deferred:true});
     send({type:'launch_deferred',id:c.id,runId:c.runId,...(fsBlocked()?{reason:'fs_stalled'}:syncBusy?{reason:'sync_busy'}:{})});return;
@@ -355,7 +357,7 @@ async function command(m) {
       const discussionEnabled=supportsDiscussion({capabilities:discussionCapabilities(),runtimes},m.run.roleSnapshot?.runtime,m.run.roleSnapshot?.model);
       if((discussionTurn||m.run.discussionProtocol===2)&&(!discussionEnabled||m.run.discussionProtocol!==2))throw new Error(tr('worker.discussionProtocolV2NotEnabled'));
       if (homeDisconnected) throw new Error(tr('worker.homeNotConnected'));
-      if(!sourceSync.worker.canStart(m.run.projectId))throw syncError('sync_busy');
+      if([m.run.projectId,...(Array.isArray(m.folderProjectIds)?m.folderProjectIds:[])].some(id=>typeof id==='string'&&!sourceSync.worker.canStart(id)))throw syncError('sync_busy');
       if (projectTerminalLock(db,m.run.projectId,identity.nodeId)) throw new Error(tr('worker.projectUnderManualTerminalTakeover'));
       turnStates.begin({...m.run,runtime:m.run.roleSnapshot?.runtime});
       if (m.run.nodeId !== identity.nodeId) throw new Error(tr('worker.assignmentDoesNotBelongMachine'));

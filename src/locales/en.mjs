@@ -63,6 +63,8 @@ export default Object.freeze({
   'teamCopy.missingSource':'A participating device has no source folder bound.',
   'teamCopy.upgradeWorker':'Upgrade participating Workers before copying project files.',
   'teamCopy.sharedReady':'The new project uses the original working folder.',
+  'rooms.sharedFolderTakeover':'Waiting: project {project}, which shares this working folder, is under manual terminal takeover on this device',
+  'concurrentWrites.otherProject':'{name} (project {project})',
   'sourceSync.sharedFolder':'This project shares its working folder with project {project}, which owns the folder: turn on file sync there; it covers this project too.',
   'teamCopy.welcome':'Team copied into empty business workspaces. No code, dependencies or history were copied. Review project-specific prompts before starting work.',
   'conversations.invalid': 'Group conversation not found in this project.',

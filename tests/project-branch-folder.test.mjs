@@ -5,7 +5,7 @@
 // Sessions-page notes).
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtemp,mkdir,writeFile,readFile,readdir,symlink,rm,realpath} from 'node:fs/promises';
+import {mkdtemp,mkdir,writeFile,readFile,readdir,symlink,rm,realpath,chmod} from 'node:fs/promises';
 import {existsSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join,relative} from 'node:path';
@@ -15,15 +15,18 @@ import {branchProjectFolder} from '../src/project-folder-branch.mjs';
 import {prepareProjectSpace} from '../src/project-space.mjs';
 import {FolderAccess} from '../src/folder-access.mjs';
 import {ProjectTeamCopy} from '../src/project-team-copy.mjs';
-import {folderProjectIds,folderOwner} from '../src/shared-folder.mjs';
+import {folderProjectIds,folderOwner,ownerBindings} from '../src/shared-folder.mjs';
 import {executionConflict} from '../src/execution-workspace.mjs';
 import {projectTerminalLock} from '../src/terminal-resume.mjs';
-import {concurrentPeers} from '../src/concurrent-writes.mjs';
+import {concurrentPeers,folderWriters} from '../src/concurrent-writes.mjs';
 import {nativeSessionProjectId} from '../src/native-turns-home.mjs';
 import {SourceSync} from '../src/source-sync.mjs';
+import {SourceSyncWorker} from '../src/source-sync-worker.mjs';
 
 const code=async promise=>{try{await promise;return 'ok';}catch(error){return error.message;}};
-async function scratch(t){const base=await realpath(await mkdtemp(join(tmpdir(),'xxxxx-branch-')));t.after(()=>rm(base,{recursive:true,force:true}));return base;}
+// Scratch folders may hold read-only folders (copied with their permissions): made writable before they go.
+async function writable(dir){await chmod(dir,0o755).catch(()=>{});for(const entry of await readdir(dir,{withFileTypes:true}).catch(()=>[]))if(entry.isDirectory())await writable(join(dir,entry.name));}
+async function scratch(t){const base=await realpath(await mkdtemp(join(tmpdir(),'xxxxx-branch-')));t.after(async()=>{await writable(base);await rm(base,{recursive:true,force:true});});return base;}
 async function files(root){const out=[];const walk=async dir=>{for(const entry of await readdir(dir,{withFileTypes:true})){const path=join(dir,entry.name);if(entry.isDirectory())await walk(path);else out.push(relative(root,path)+(entry.isSymbolicLink()?'@':''));}};await walk(root);return out.sort();}
 const request=(roots,folder,extra={})=>({workspaceRoot:roots,folder,projectId:randomUUID(),creationOperationId:randomUUID(),...extra});
 
@@ -33,7 +36,7 @@ test('a copy brings business files and project documents, never Git, dependencie
   await writeFile(join(source,'app','main.js'),'main');await writeFile(join(source,'.env'),'X=1');await writeFile(join(source,'.git','config'),'git');
   await writeFile(join(source,'node_modules','pkg','i.js'),'dep');await writeFile(join(source,'.workbench','docs','plan','设计.md'),'doc');
   await writeFile(join(source,'.workbench','handoffs','h.md'),'h');await writeFile(join(source,'.workbench','tmp','t.log'),'t');await writeFile(join(source,'sub','.workbench','docs','x.md'),'x');
-  await symlink('/etc/hosts',join(source,'link'));
+  await symlink('/etc/hosts',join(source,'link'));await writeFile(join(source,'.wb-bridge-1','request.json'),'{}');
   const r=request(roots,'copy1'),result=await branchProjectFolder([roots],r,source);
   assert.equal(result.localRoot,join(roots,'copy1','files'));assert.equal(result.copiedFiles,true);
   assert.deepEqual(await files(result.localRoot),['.agent-workbench-project.json','.env','.workbench/docs/plan/设计.md','app/main.js'],'only the top-level .workbench/docs comes along');
@@ -59,6 +62,23 @@ test('a large copy answers pending with its progress and is joined when asked ag
   const done=await branchProjectFolder([roots],r,source);
   assert.equal(done.localRoot,join(roots,'big','files'));assert.equal((await files(done.localRoot)).length,2001,'2000 files and the ownership marker');
   assert.deepEqual((await readdir(join(roots,'big'))).filter(name=>name.startsWith('.copy-')),[],'no staging folder left, the stale one included');
+});
+
+test('a failed copy is reported to the next request (not restarted unseen), cleans up read-only folders, and can be retried', {skip:process.getuid?.()===0&&'root reads everything'}, async t => {
+  const base=await scratch(t),source=join(base,'source'),roots=join(base,'roots');await mkdir(roots,{recursive:true});
+  await mkdir(join(source,'ro'),{recursive:true});await writeFile(join(source,'ro','a.txt'),'a');await chmod(join(source,'ro'),0o555);
+  await writeFile(join(source,'zz-secret.txt'),'s');await chmod(join(source,'zz-secret.txt'),0o000);
+  const r=request(roots,'broken');
+  const first=await branchProjectFolder([roots],r,source,{wait:0}).catch(error=>({error:error.message}));
+  // The failure lands between requests; the next one reports it instead of quietly copying again.
+  await new Promise(resolve=>setTimeout(resolve,300));
+  const second=first.error?first:await branchProjectFolder([roots],r,source,{wait:0}).catch(error=>({error:error.message}));
+  assert.match(second.error||'',/EACCES|permission/i,JSON.stringify(second));
+  assert.deepEqual((await readdir(join(roots,'broken'))).filter(name=>name.startsWith('.copy-')),[],'the staging folder went, read-only folders in it included');
+  await chmod(join(source,'zz-secret.txt'),0o644);
+  const third=await branchProjectFolder([roots],r,source);
+  assert.equal(third.localRoot,join(roots,'broken','files'),'fixed, the same operation copies afresh');
+  assert.deepEqual(await files(third.localRoot),['.agent-workbench-project.json','ro/a.txt','zz-secret.txt']);
 });
 
 test('a shared folder outside the managed roots gets its own receipt, derived only from the exact active source grant', async t => {
@@ -102,24 +122,45 @@ test('projects sharing a folder take turns writing it, a takeover holds them all
   assert.equal(executionConflict(run('dst'),[run('src','n2')],group),false,'not across devices');
   assert.equal(executionConflict(run('dst'),[run('other')],group),false,'nor with projects in other folders');
   assert.equal(executionConflict(run('dst'),[run('src','n1',{isolated:true,batchId:'b'})],group),false,'an isolated run works elsewhere');
-  assert.equal(executionConflict(run('dst'),[run('src')],{...group,concurrent:true}),false,'the concurrent-writes switch lets them run together');
   assert.equal(executionConflict(run('dst'),[run('src')]),false,'without a group nothing changes');
+  // The concurrent-writes switch lets them overlap only when both projects allow it.
+  const worker={capabilities:{concurrentWrites:1}},allow=id=>db.put('projects',{...db.get('projects',id),allowConcurrentWrites:true});
+  assert.deepEqual(folderWriters(db,'dst','n1',worker),['src']);
+  allow('dst');assert.deepEqual(folderWriters(db,'dst','n1',worker),['src'],'one side is not enough');
+  allow('src');assert.deepEqual(folderWriters(db,'dst','n1',worker),[]);
+  assert.equal(executionConflict(run('dst'),[run('src')],{folderProjects:folderWriters(db,'dst','n1',worker),concurrent:true}),false);
   db.put('terminalSessions',{id:'term-1',nodeId:'n1',projectId:'src',status:'active'});
   assert.equal(projectTerminalLock(db,'dst','n1')?.id,'term-1','a takeover in the source holds the branch on that device');
   assert.equal(projectTerminalLock(db,'other','n1'),null);assert.equal(projectTerminalLock(db,'src','n2'),null);
   db.activeRuns=nodeId=>nodeId==='n1'?[{id:'r1',projectId:'src',nodeId:'n1',roleId:'a',roleSnapshot:{name:'开发'}}]:[];
-  assert.deepEqual(concurrentPeers(db,'dst','n1'),['开发'],'a run starting in the branch is told who works in the folder');
+  assert.deepEqual(concurrentPeers(db,'dst','n1'),['开发 (project Source)'],'a run starting in the branch is told who works in the folder, and in which project');
+  assert.deepEqual(concurrentPeers(db,'src','n1'),['开发'],'its own project needs no name');
+  // Session ownership sees a shared folder once, as its owner's.
+  assert.deepEqual(ownerBindings(db,'n1').map(b=>b.projectId).sort(),['other','src']);
 });
 
 test('the folder owner alone turns on file sync, and Sessions-page sessions inside it get its project notes', () => {
   const db=sharedDb(),guard=projectId=>SourceSync.prototype.sharedFolderGuard.call({db},projectId);
   assert.throws(()=>guard('dst'),error=>error.code==='shared_folder'&&/Source/.test(error.message));
   assert.doesNotThrow(()=>guard('src'));assert.doesNotThrow(()=>guard('other'));
+  const guardOn=(projectId,nodeIds)=>SourceSync.prototype.sharedFolderGuard.call({db},projectId,nodeIds);
+  assert.throws(()=>guardOn('dst',['n1']));assert.doesNotThrow(()=>guardOn('dst',['n2']),'only the devices being synced count');
   // Once the owner is gone, the branch owns the folder.
   db.remove('projects','src');assert.doesNotThrow(()=>guard('dst'));
   const notes=sharedDb();
   assert.equal(nativeSessionProjectId(notes,{workspace:'/xxxxx/shared/app'},{nodeId:'n1',runtime:'claude',sessionId:'s'}),'src','a tie at the same depth is the shared folder: its owner');
   assert.equal(nativeSessionProjectId(notes,{workspace:'/xxxxx/other'},{nodeId:'n1',runtime:'claude',sessionId:'s'}),'other');
+});
+
+test('a sync applying into a shared folder waits for the runs and takeovers of every project bound to it', async () => {
+  const runs=[{projectId:'dst',status:'running'}],taken=new Set();
+  const worker=new SourceSyncWorker({db:new Store(':memory:'),resolveBinding:async()=>null,blobRoot:'/xxxxx',activeRuns:()=>runs,takeoverState:id=>taken.has(id)});
+  const command=(id,extra={})=>({id,projectId:'src',batchId:'b',repositoryId:'r',nodeId:'n1',action:'apply',scopeKind:'directory',generation:1,...extra});
+  assert.deepEqual(await worker.execute(command('c1',{folderProjectIds:['src','dst']})),{status:'waiting_idle'},'the branch role is still writing the folder');
+  runs.length=0;taken.add('dst');
+  assert.deepEqual(await worker.execute(command('c2',{folderProjectIds:['src','dst']})),{status:'waiting_idle'},'the branch is taken over in a terminal');
+  taken.clear();runs.push({projectId:'dst',status:'running'});
+  assert.notDeepEqual(await worker.execute(command('c3')).catch(error=>({error:error.code})),{status:'waiting_idle'},'an unshared folder ignores other projects, as before');
 });
 
 function teamDb(root){

@@ -103,7 +103,7 @@ export class ProjectTeamCopy {
         }
         const workspaceRoot=receipt.workspaceRoot||worker.workspaceRoot||worker.allowedRoots?.[0];
         if(!isAbsolute(workspaceRoot||''))throw new Error('workspace_root_unavailable');
-        this.receipt(id,nodeId,{status:'preparing',workspaceRoot,error:null});
+        this.receipt(id,nodeId,{status:'preparing',workspaceRoot,error:null,copiedEntries:0,copiedBytes:0});
         const sourceRoot=op.sourceRoots?.[nodeId];
         if(op.copyFiles&&(worker.capabilities.projectFolderBranch!==1||this.db.get('workspaces',op.sourceProjectId+':'+nodeId)?.localRoot!==sourceRoot))throw Error(tr('teamCopy.sourceChanged'));
         const input={projectId:op.destinationProjectId,folder:op.folderName,workspaceRoot,creationOperationId:id};

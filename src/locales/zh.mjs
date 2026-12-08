@@ -63,6 +63,8 @@ export default Object.freeze({
   'teamCopy.missingSource':'参与设备上缺少源项目目录绑定。',
   'teamCopy.upgradeWorker':'请升级参与设备的 Worker 后再复制项目文件。',
   'teamCopy.sharedReady':'新项目已绑定原工作目录。',
+  'rooms.sharedFolderTakeover':'等待中：共用这个工作目录的项目 {project} 正在这台设备上手动接管终端',
+  'concurrentWrites.otherProject':'{name}（项目 {project}）',
   'sourceSync.sharedFolder':'这个项目和项目 {project} 共用工作目录，目录归 {project}：请在 {project} 开启文件同步，这个项目也会一起同步。',
   'teamCopy.welcome':'已将角色复制到空业务目录，没有复制代码、依赖或历史。开始工作前请检查提示词中的项目名称和路径。',
   'conversations.invalid': '此项目中不存在指定的群聊。',

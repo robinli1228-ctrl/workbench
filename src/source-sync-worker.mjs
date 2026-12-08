@@ -134,7 +134,9 @@ export class SourceSyncWorker {
       });return result;
     }
     if(this.paused()&&!this.db.get('sourceSyncReservations',command.projectId))return {status:'blocked',reason:'paused'};
-    if(!observing&&(this.takeoverState(command.projectId)||this.activeRuns().some(r=>(r.projectId==='*'||r.projectId===command.projectId)&&!['succeeded','failed','interrupted'].includes(r.status))))return {status:'waiting_idle'};
+    // Every project bound to the same folder counts (Home names them when the folder is shared).
+    const folder=Array.isArray(command.folderProjectIds)&&command.folderProjectIds.includes(command.projectId)?command.folderProjectIds:[command.projectId];
+    if(!observing&&(folder.some(id=>this.takeoverState(id))||this.activeRuns().some(r=>(r.projectId==='*'||folder.includes(r.projectId))&&!['succeeded','failed','interrupted'].includes(r.status))))return {status:'waiting_idle'};
     const held=this.db.get('sourceSyncReservations',command.projectId);if(held&&held.commandId!==command.id)return {status:'waiting_idle'};
     this.running.add(command.id);if(!observing)this.db.put('sourceSyncReservations',{id:command.projectId,commandId:command.id,repositoryId:command.repositoryId});
     try{
