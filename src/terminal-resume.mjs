@@ -1,3 +1,4 @@
+import {folderProjectIds} from './shared-folder.mjs';
 import { userInfo, homedir } from 'node:os';
 import { readdir, stat, access, realpath, readlink, readFile } from 'node:fs/promises';
 import { constants, readFileSync } from 'node:fs';
@@ -112,8 +113,10 @@ export function terminalOwnershipLookup(db) {
 }
 
 /** Take over the whole project's execution window on this node, avoiding concurrent use of the shared directory and deliveries. */
+/** A takeover of any project bound to the same folder on that device locks them all there (shared-folder.mjs). */
 export function projectTerminalLock(db, projectId, nodeId, ownership) {
-  return db.list('terminalSessions').find(s => s.nodeId === nodeId && terminalOwnsProject(db,s,projectId,ownership)) || null;
+  const projects=folderProjectIds(db,projectId,nodeId);
+  return db.list('terminalSessions').find(s => s.nodeId === nodeId && projects.some(id=>terminalOwnsProject(db,s,id,ownership))) || null;
 }
 
 export function processAlive(pid) {

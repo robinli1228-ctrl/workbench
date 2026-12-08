@@ -63,6 +63,7 @@ export default Object.freeze({
   'teamCopy.missingSource':'参与设备上缺少源项目目录绑定。',
   'teamCopy.upgradeWorker':'请升级参与设备的 Worker 后再复制项目文件。',
   'teamCopy.sharedReady':'新项目已绑定原工作目录。',
+  'sourceSync.sharedFolder':'这个项目和项目 {project} 共用工作目录，目录归 {project}：请在 {project} 开启文件同步，这个项目也会一起同步。',
   'teamCopy.welcome':'已将角色复制到空业务目录，没有复制代码、依赖或历史。开始工作前请检查提示词中的项目名称和路径。',
   'conversations.invalid': '此项目中不存在指定的群聊。',
   'conversations.workerUpgrade': '目标设备的 Worker 需要升级后才能执行并列群聊任务。',

@@ -14,7 +14,7 @@ export function projectCopyView(op){return {id:op.id,sourceProjectId:op.sourcePr
 
 /** A frozen, allow-listed team is distinct from execution history and filesystem provisioning. */
 export class ProjectTeamCopy {
-  constructor({db,query,online,change=()=>{}}){Object.assign(this,{db,query,online,change});this.inflight=new Map();}
+  constructor({db,query,online,change=()=>{},sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms)),copyLimitMs=30*60e3}){Object.assign(this,{db,query,online,change,sleep,copyLimitMs});this.inflight=new Map();}
   preview(sourceProjectId,{roleOrder}={}){
     const project=this.db.get('projects',sourceProjectId),supervisor=this.db.get('roles',project?.supervisorRoleId||'');
     if(!project||project.systemConfig||project.setupStatus==='copy_pending'||!supervisor||supervisor.archivedAt)throw new Error(tr('teamCopy.sourceInvalid'));
@@ -58,6 +58,22 @@ export class ProjectTeamCopy {
       this.change();return this.get(input.requestId);
     });
   }
+  /**
+   * Copying project files runs on the Worker in the background (project-folder-branch.mjs): it is asked again every few
+   * seconds, for at most 30 minutes, and its progress is kept on the device's receipt, instead of one query held open until
+   * the copy ends (a timed-out query would also mark the device's link as stalled).
+   */
+  async copyFolder(id,nodeId,op,input){
+    const until=Date.now()+this.copyLimitMs;
+    for(;;){
+      const result=await this.query({nodeId,projectId:op.sourceProjectId},'project_folder_branch',input,60000);
+      if(!result?.pending)return result;
+      if(result.projectId!==op.destinationProjectId||result.creationOperationId!==id)throw Error('directory_receipt_mismatch');
+      this.receipt(id,nodeId,{status:'preparing',copiedEntries:result.copiedEntries,copiedBytes:result.copiedBytes,error:null});
+      if(Date.now()>until)throw Error('copy_timeout');
+      await this.sleep(3000);
+    }
+  }
   /** Explicit detail may contain prompts; the periodic state projection uses projectCopyView instead. */
   get(id){const op=this.db.get('projectCopyOperations',id);if(!op)throw new Error(tr('teamCopy.notFound'));return {...projectCopyView(op),snapshot:op.snapshot};}
 
@@ -91,9 +107,7 @@ export class ProjectTeamCopy {
         const sourceRoot=op.sourceRoots?.[nodeId];
         if(op.copyFiles&&(worker.capabilities.projectFolderBranch!==1||this.db.get('workspaces',op.sourceProjectId+':'+nodeId)?.localRoot!==sourceRoot))throw Error(tr('teamCopy.sourceChanged'));
         const input={projectId:op.destinationProjectId,folder:op.folderName,workspaceRoot,creationOperationId:id};
-        const result=op.copyFiles
-          ? await this.query({nodeId,projectId:op.sourceProjectId},'project_folder_branch',{...input,sourceRoot},300000)
-          : await this.query({nodeId},'project_directory',input);
+        const result=op.copyFiles?await this.copyFolder(id,nodeId,op,{...input,sourceRoot}):await this.query({nodeId},'project_directory',input);
         const expected=op.copyFiles?join(workspaceRoot,op.folderName,'files'):join(workspaceRoot,op.folderName);
         const currentWorker=this.db.get('workers',nodeId);
         if(currentWorker?.capabilities?.projectTeamCopy!==1||result?.projectId!==op.destinationProjectId||result.creationOperationId!==id||result.managed!==true||result.folderName!==op.folderName||!isAbsolute(result.localRoot||'')||resolve(result.localRoot)!==expected||(op.copyFiles&&result.copiedFiles!==true)||!(currentWorker.allowedRoots||[]).some(root=>within(root,result.localRoot)))throw new Error('directory_receipt_mismatch');

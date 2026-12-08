@@ -15,7 +15,8 @@ export default {
   "Copy project files into a new folder": "复制项目文件到新文件夹",
   "Creates an independent project with the same team and fresh chat history.": "创建独立项目，沿用角色配置，群聊从空白开始。",
   "Choose new folder": "设置新文件夹",
-  "Copies each participating device’s project files into its own new folder. Skips Git metadata, dependencies in node_modules, Workbench state and symbolic links.": "将各参与设备上的项目文件复制到各自的新目录。跳过 Git 元数据、node_modules 依赖、工作台运行目录和符号链接。",
+  "Copies each participating device’s project files and project documents into its own new folder. Skips Git metadata (the copy cannot commit or deliver), dependencies in node_modules, other Workbench state and symbolic links.": "将各参与设备上的项目文件和项目文档复制到各自的新目录。跳过 Git 元数据（副本不能提交或交付）、node_modules 依赖、其他工作台状态和符号链接。",
+  "{count} files copied": "已复制 {count} 个文件",
   "Upgrade Home before copying project files.": "请升级 Home 后再复制项目文件。",
 
   "Connection diagnostics": "连接诊断",

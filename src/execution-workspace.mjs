@@ -153,9 +153,11 @@ export async function prepareExecutionWorkspace(root,run,repositories) {
  * With the project's concurrent-writes switch on, a pair that includes an ordinary chat run (one outside any plan stage) may overlap,
  * exclusive stages included; two plan stages keep their rules.
  */
-export function executionConflict(candidate,active,{concurrent=false}={}) {
+export function executionConflict(candidate,active,{concurrent=false,folderProjects=[]}={}) {
   return active.some(other => {
-    if (other.projectId!==candidate.projectId) return false;
+    // Another project bound to the same folder on the same device writes the same files: an ordinary run of each takes
+    // turns there (runs in their own isolated folders do not touch it).
+    if (other.projectId!==candidate.projectId) return folderProjects.includes(other.projectId)&&other.nodeId===candidate.nodeId&&!concurrent&&!candidate.execution?.isolated&&!other.execution?.isolated;
     if (concurrent && (!candidate.execution || !other.execution)) return false;
     if (candidate.execution?.exclusive || other.execution?.exclusive) return true;
     if (candidate.nodeId!==other.nodeId) return false;

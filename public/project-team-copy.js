@@ -24,7 +24,7 @@ export function createProjectTeamCopyUI({api,getData,onCreated}) {
   function draw(){
     const shared=branch&&mode.value==='shared',copyFiles=branch&&!shared;
     folder.parentElement.hidden=shared;folder.required=!shared;mode.disabled=Boolean(payload)||busy;
-    note.textContent=t(shared?'Both projects edit the same files. Each keeps its own name and chat history.':copyFiles?'Copies each participating device’s project files into its own new folder. Skips Git metadata, dependencies in node_modules, Workbench state and symbolic links.':'New business directories contain only platform bootstrap files; dependencies and native sessions are not copied.');
+    note.textContent=t(shared?'Both projects edit the same files. Each keeps its own name and chat history.':copyFiles?'Copies each participating device’s project files and project documents into its own new folder. Skips Git metadata (the copy cannot commit or deliver), dependencies in node_modules, other Workbench state and symbolic links.':'New business directories contain only platform bootstrap files; dependencies and native sessions are not copied.');
     preview.replaceChildren();if(snapshot){
       for(const warning of snapshot.warnings||[])preview.append(el('p',warning));
       for(const role of snapshot.roles){const details=el('details'),summary=el('summary');summary.textContent=`${role.name} · ${role.runtime||'—'} · ${role.model||'—'} · ${role.nodeId||'—'}${role.enabled===false?` · ${t('Disabled')}`:''}`;
@@ -33,7 +33,7 @@ export function createProjectTeamCopyUI({api,getData,onCreated}) {
     }
     name.disabled=folder.disabled=Boolean(payload)||busy;submit.hidden=Boolean(payload);submit.disabled=busy||!snapshot;
     retry.hidden=!payload||operation?.status==='ready';retry.disabled=busy;
-    if(operation){status.textContent=[operation.status,operation.error,...Object.values(operation.deviceReceipts||{}).map(r=>`${r.nodeId}: ${r.status}${r.error?` · ${r.error}`:''}`)].filter(Boolean).join('\n');}
+    if(operation){status.textContent=[operation.status,operation.error,...Object.values(operation.deviceReceipts||{}).map(r=>`${r.nodeId}: ${r.status}${r.status==='preparing'&&r.copiedEntries?` · ${t('{count} files copied',{count:r.copiedEntries})}`:''}${r.error?` · ${r.error}`:''}`)].filter(Boolean).join('\n');}
     if(operation?.status==='ready'&&dialog.open&&navigated!==operation.id){navigated=operation.id;sessionStorage.removeItem(key());dialog.close();void onCreated(operation);}
   }
   async function submitCopy(){

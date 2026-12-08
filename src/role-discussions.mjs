@@ -4,6 +4,7 @@ import {roleWorkspace} from './project-repositories.mjs';
 import {projectRepositories} from './project-space.mjs';
 import {projectTerminalLock} from './terminal-resume.mjs';
 import {executionConflict} from './execution-workspace.mjs';
+import {folderProjectIds} from './shared-folder.mjs';
 import {concurrentWritesAllowed,concurrentPeers} from './concurrent-writes.mjs';
 import {discussionPolicy,supportsDiscussion,discussionTargetStatus} from './discussion-policy.mjs';
 import {buildTeamContext} from './team-context.mjs';
@@ -113,7 +114,7 @@ export class RoleDiscussions {
     if(conversationIdOf(task)!==task.projectId&&worker?.capabilities?.groupConversations!==1)throw new Error(tr('conversations.workerUpgrade'));
     if(active.some(r=>r.nodeId===nodeId&&r.status==='reconciling')||active.filter(r=>r.nodeId===nodeId).length>=(worker.capacity||1)||active.some(r=>r.roleId===role.id&&conversationIdOf(r)===conversationIdOf(task)))throw new Error(tr('roleDiscussions.waitingForRoleFinishNode'));
     if(projectTerminalLock(this.db,task.projectId,nodeId))throw new Error(tr('roleDiscussions.projectUnderManualTakeover'));
-    if(executionConflict({projectId:task.projectId,nodeId},active,{concurrent:concurrentWritesAllowed(this.db.get('projects',task.projectId),worker)}))throw new Error(tr('roleDiscussions.waitingForExclusiveProjectOperation'));
+    if(executionConflict({projectId:task.projectId,nodeId},active,{concurrent:concurrentWritesAllowed(this.db.get('projects',task.projectId),worker),folderProjects:folderProjectIds(this.db,task.projectId,nodeId)}))throw new Error(tr('roleDiscussions.waitingForExclusiveProjectOperation'));
   }
 
   /** An intent is redeemed only once, after the consuming run reaches a final state, and continues the original Task, role, and native session. */

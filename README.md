@@ -221,3 +221,5 @@ On macOS, the installed Workbench app shows a Dock count for items needing atten
 ### Group chat folders
 
 Name the new project and choose whether to share the source folder or copy its business files. Both choices give the project its own settings and chat history. The separate new-chat action keeps a chat inside the current project.
+
+Projects that share a folder take turns writing it on each device, like roles of one project, and a terminal takeover in either holds both. The project created first owns the folder: file sync is turned on there and covers both, and Sessions-page sessions working inside it get its project notes. A copy brings the project files and the project documents (`.workbench/docs`), without Git history (it cannot commit or deliver), dependencies or links; a large copy runs in the background and shows how many files it has copied.

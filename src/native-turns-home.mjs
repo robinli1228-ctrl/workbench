@@ -1,3 +1,4 @@
+import {folderOwner} from './shared-folder.mjs';
 import { join } from 'node:path';
 import { unlink } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
@@ -19,7 +20,8 @@ import {NativeAgentSwitches} from './native-agent-switch.mjs';
  */
 /**
  * The project a session belongs to, as the Sessions page shows it: its group-chat role session, else the deepest bound
- * project folder holding its working folder on that device. Two candidates at the same depth give none.
+ * project folder holding its working folder on that device. Two candidates at the same depth are one folder shared by
+ * several projects: the folder's owner (the project created first) is taken.
  */
 export function nativeSessionProjectId(db,record,{nodeId,runtime,sessionId}){
   if(!record)return null;
@@ -30,8 +32,9 @@ export function nativeSessionProjectId(db,record,{nodeId,runtime,sessionId}){
   const within=(root,path)=>path===root||path.startsWith(root.endsWith('/')?root:`${root}/`);
   const hits=db.list('workspaces').filter(w=>w.nodeId===nodeId&&typeof w.localRoot==='string'&&w.localRoot&&within(w.localRoot,ws)).sort((a,b)=>b.localRoot.length-a.localRoot.length);
   if(!hits.length)return null;
+  // Bindings of equal depth that both contain the folder are the same folder, shared by several projects: its owner wins.
   const ids=new Set(hits.filter(w=>w.localRoot.length===hits[0].localRoot.length).map(w=>w.projectId));
-  return ids.size===1?[...ids][0]:null;
+  return ids.size===1?[...ids][0]:folderOwner(db,[...ids]);
 }
 
 export function createHomeNativeTurns({db,dataDir,send,online,change,busy=()=>false,sessionRecord,workerQuery,gitCredential=async()=>null,fsFenced=()=>false}) {

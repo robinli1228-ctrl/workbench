@@ -5,6 +5,8 @@ import {randomBytes} from 'node:crypto';
 import {SOURCE_SYNC_CAPTURE_POLICY,SOURCE_SYNC_LIMITS,validateSourceCapture,contentHash,manifestDigest,sortedEntries,compareEntry,entryEqual,linkSourceMoves,syncError,excludedSourcePath} from './source-sync-manifest.mjs';
 
 import {buildSourceBindings,sourceScopeBinding} from './source-sync-scopes.mjs';
+import {folderProjectIds,folderOwner} from './shared-folder.mjs';
+import {tr} from './i18n.mjs';
 
 const stamp=()=>new Date().toISOString(),done=new Set(['completed','partial_conflict','blocked','cancelled','preview_ready','evidence_ready']);
 const getEntry=(entries,path)=>Object.hasOwn(entries,path)?entries[path]:null;
@@ -122,7 +124,14 @@ export class SourceSync {
     return buildSourceBindings(this.db,projectId,repositoryIds,nodeIds,options);
   }
   /** Preview scans without touching project files; activation references this exact reviewed scope. */
-  preview(projectId,input){return this.createBatch(projectId,input,'preview');}
+  preview(projectId,input){this.sharedFolderGuard(projectId);return this.createBatch(projectId,input,'preview');}
+  /** A folder shared by several projects syncs once, from its owner (shared-folder.mjs); the others refuse to turn sync on. */
+  sharedFolderGuard(projectId){
+    for(const binding of this.db.list('workspaces').filter(w=>w.projectId===projectId)){
+      const group=folderProjectIds(this.db,projectId,binding.nodeId),owner=group.length>1?folderOwner(this.db,group):projectId;
+      if(owner&&owner!==projectId)throw syncError('shared_folder',tr('sourceSync.sharedFolder',{project:this.db.get('projects',owner)?.name||owner}));
+    }
+  }
   configure(projectId,input){return this.db.transaction(()=>{
     const old=this.config(projectId);if(input.revision!==old.revision||typeof input.enabled!=='boolean')throw syncError('configuration_changed');
     if(this.db.listSourceSyncBatches({projectId}).some(b=>b.kind!=='preview'))throw syncError('sync_busy');
@@ -137,6 +146,7 @@ export class SourceSync {
     }
     // A scope change must first fence the old generation and its queued repair tasks.
     if(old.enabled)throw syncError('sync_busy');
+    this.sharedFolderGuard(projectId);
     const batch=typeof input.previewBatchId==='string'?this.db.get('sourceSyncBatches',input.previewBatchId):null;
     if(batch?.projectId!==projectId||batch.kind!=='preview'||batch.status!=='preview_ready'||batch.configRevision!==old.revision)throw syncError('preview_required');
     if(batch.scopeKind==='directory'&&this.records('sourceSyncConflicts',projectId).some(c=>!['resolved','cancelled'].includes(c.status)))throw syncError('unresolved_conflicts');
