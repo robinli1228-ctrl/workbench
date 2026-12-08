@@ -17,7 +17,7 @@ import {FolderAccess} from '../src/folder-access.mjs';
 import {ProjectTeamCopy} from '../src/project-team-copy.mjs';
 import {folderProjectIds,folderOwner,ownerBindings} from '../src/shared-folder.mjs';
 import {executionConflict} from '../src/execution-workspace.mjs';
-import {projectTerminalLock} from '../src/terminal-resume.mjs';
+import {projectTerminalLock,nativeTerminalProject} from '../src/terminal-resume.mjs';
 import {concurrentPeers,folderWriters} from '../src/concurrent-writes.mjs';
 import {nativeSessionProjectId} from '../src/native-turns-home.mjs';
 import {SourceSync} from '../src/source-sync.mjs';
@@ -64,7 +64,7 @@ test('a large copy answers pending with its progress and is joined when asked ag
   assert.deepEqual((await readdir(join(roots,'big'))).filter(name=>name.startsWith('.copy-')),[],'no staging folder left, the stale one included');
 });
 
-test('a failed copy is reported to the next request (not restarted unseen), cleans up read-only folders, and can be retried', {skip:process.getuid?.()===0&&'root reads everything'}, async t => {
+test('a failed copy is reported to the next request (not restarted unseen), cleans up read-only folders, and can be retried', {skip:process.platform==='win32'?'chmod cannot make a file unreadable':process.getuid?.()===0&&'root reads everything'}, async t => {
   const base=await scratch(t),source=join(base,'source'),roots=join(base,'roots');await mkdir(roots,{recursive:true});
   await mkdir(join(source,'ro'),{recursive:true});await writeFile(join(source,'ro','a.txt'),'a');await chmod(join(source,'ro'),0o555);
   await writeFile(join(source,'zz-secret.txt'),'s');await chmod(join(source,'zz-secret.txt'),0o000);
@@ -135,8 +135,14 @@ test('projects sharing a folder take turns writing it, a takeover holds them all
   db.activeRuns=nodeId=>nodeId==='n1'?[{id:'r1',projectId:'src',nodeId:'n1',roleId:'a',roleSnapshot:{name:'开发'}}]:[];
   assert.deepEqual(concurrentPeers(db,'dst','n1'),['开发 (project Source)'],'a run starting in the branch is told who works in the folder, and in which project');
   assert.deepEqual(concurrentPeers(db,'src','n1'),['开发'],'its own project needs no name');
-  // Session ownership sees a shared folder once, as its owner's.
-  assert.deepEqual(ownerBindings(db,'n1').map(b=>b.projectId).sort(),['other','src']);
+  // Session ownership sees a shared folder once, as its owner's, naming the group.
+  const bindings=ownerBindings(db,'n1');
+  assert.deepEqual(bindings.map(b=>b.projectId).sort(),['other','src']);assert.deepEqual(bindings.find(b=>b.projectId==='src').sharedWith.sort(),['dst','src']);
+  // A role session of the branch, opened in the shared folder: the folder is listed as the owner's, the session stays the branch's.
+  db.put('roleSessions',{id:'rs-1',projectId:'dst',nodeId:'n1',runtime:'claude',nativeSessionId:'native-1'});
+  assert.equal(nativeTerminalProject(db,{nodeId:'n1',runtime:'claude',sessionId:'native-1',folderProjectIds:['src'],sharedFolderProjectIds:['src','dst']}),'dst');
+  assert.throws(()=>nativeTerminalProject(db,{nodeId:'n1',runtime:'claude',sessionId:'native-1',folderProjectIds:['other']}),/different group chats/,'a folder of an unrelated project still refuses');
+  assert.equal(nativeTerminalProject(db,{nodeId:'n1',runtime:'claude',sessionId:'unowned',folderProjectIds:['src'],sharedFolderProjectIds:['src','dst']}),'src','an unowned session in it is the owner\'s');
 });
 
 test('the folder owner alone turns on file sync, and Sessions-page sessions inside it get its project notes', () => {

@@ -1074,8 +1074,9 @@ async function query(m,emit=send) {
         ?await folderAccess.run({scope:input.folderCandidate.scope,active:true,previewOnly:true,grant:input.folderCandidate},()=>projectRoot(input.workspace))
         :await projectRoot(history?.workspace||input.workspace);
       const projectIds=new Set();
-      for(const binding of input.bindings||[]){const root=await realpath(binding.localRoot).catch(()=>null);if(root&&(inside(root,workspace)||inside(workspace,root)))projectIds.add(binding.projectId);}
-      const owner=nativeTerminalProject(db,{nodeId:identity.nodeId,runtime,sessionId:input.sessionId,folderProjectIds:[...projectIds],managedProjectIds:input.managedProjectIds||[]});
+      const shared=[];
+      for(const binding of input.bindings||[]){const root=await realpath(binding.localRoot).catch(()=>null);if(root&&(inside(root,workspace)||inside(workspace,root))){projectIds.add(binding.projectId);if(Array.isArray(binding.sharedWith))shared.push(...binding.sharedWith);}}
+      const owner=nativeTerminalProject(db,{nodeId:identity.nodeId,runtime,sessionId:input.sessionId,folderProjectIds:[...projectIds],managedProjectIds:input.managedProjectIds||[],sharedFolderProjectIds:shared});
       const projectId=owner||input.projectId;
       const assertIdle=()=>assertNativeSessionIdle(db,{nodeId:identity.nodeId,runtime,sessionId:input.sessionId,workspace,projectId,claimId:input.id});
       assertIdle();

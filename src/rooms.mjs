@@ -15,8 +15,9 @@ import { roleWorkspace } from './project-repositories.mjs';
 import { executionConflict } from './execution-workspace.mjs';
 
 import { concurrentWritesAllowed, folderWriters } from './concurrent-writes.mjs';
+import { folderProjectIds } from './shared-folder.mjs';
 /** A takeover of another project bound to the same folder holds this one too; the reason names that project. */
-const takeoverReason=(db,lock,projectId)=>lock?.projectId&&lock.projectId!==projectId?tr('rooms.sharedFolderTakeover',{project:db.get('projects',lock.projectId)?.name||lock.projectId}):tr('rooms.projectUnderManualTerminalTakeover');
+const takeoverReason=(db,lock,projectId,nodeId)=>lock?.projectId&&lock.projectId!==projectId&&folderProjectIds(db,projectId,nodeId).includes(lock.projectId)?tr('rooms.sharedFolderTakeover',{project:db.get('projects',lock.projectId)?.name||lock.projectId}):tr('rooms.projectUnderManualTerminalTakeover');
 import { resolveRolePermissionScope, withPermissionScope } from './role-permissions.mjs';
 import { steeringWaitReason,supplementPending } from './role-steering.mjs';
 import { ConversationContext } from './conversation-context.mjs';
@@ -549,7 +550,7 @@ export class Rooms {
         : !task.contextPrepared ? tr('rooms.organizingConversation')
         : (task.sourceConflictId||task.sourceConflictPeerId||task.sourceConflictAssignmentRequestId)&&worker?.capabilities?.sourceSyncTools!==1 ? tr('sourceSync.failure',{code:'worker_unsupported',detail:''})
         : sourceInputWaitReason(this.db,task,role.nodeId) ? tr('sourceSync.failure',{code:sourceInputWaitReason(this.db,task,role.nodeId),detail:''})
-        : projectTerminalLock(this.db,task.projectId,role.nodeId,ownership) ? takeoverReason(this.db,projectTerminalLock(this.db,task.projectId,role.nodeId,ownership),task.projectId)
+        : projectTerminalLock(this.db,task.projectId,role.nodeId,ownership) ? takeoverReason(this.db,projectTerminalLock(this.db,task.projectId,role.nodeId,ownership),task.projectId,role.nodeId)
         : !this.db.get('roles', role.id)?.enabled ? tr('rooms.roleDisabled2')
         : !isReady(role.nodeId) ? tr('rooms.waitingForNodeComeOnline')
         : !worker?.capabilities?.roomRoles ? tr('rooms.upgradeWorkerSupportRoles')

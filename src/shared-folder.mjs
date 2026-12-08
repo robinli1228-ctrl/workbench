@@ -25,7 +25,8 @@ export function folderOwner(db, projectIds) {
 
 /**
  * Every project and repository binding on a device, as the Worker uses them to tell which project a session's folder
- * belongs to; a folder shared by several projects is listed once, for its owner, so it does not look ambiguous.
+ * belongs to; a folder shared by several projects is listed once, for its owner, so it does not look ambiguous, naming the
+ * group (`sharedWith`) so a session of another project of the group still matches it.
  */
 export function ownerBindings(db, nodeId) {
   const all = [...db.list('workspaces'), ...db.list('repositoryWorkspaces')].filter(w => w.nodeId === nodeId).map(w => ({ projectId: w.projectId, localRoot: w.localRoot }));
@@ -35,6 +36,6 @@ export function ownerBindings(db, nodeId) {
     const ids = [...new Set(list.map(b => b.projectId))];
     if (ids.length < 2) return list;
     const owner = folderOwner(db, ids);
-    return list.filter(b => b.projectId === owner).slice(0, 1);
+    return list.filter(b => b.projectId === owner).slice(0, 1).map(b => ({ ...b, sharedWith: ids }));
   });
 }

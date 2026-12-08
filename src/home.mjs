@@ -909,9 +909,10 @@ const server = http.createServer(async (req, res) => {
       // A retry can take as long as a copy (up to 30 minutes): it runs in the background like the first attempt; the dialog
       // follows the operation through the state refresh (projectCopies).
       if(copyRetryRoute&&req.method==='POST'){
-        const current=projectTeamCopy.get(copyRetryRoute[1]);
+        projectTeamCopy.get(copyRetryRoute[1]);
         void projectTeamCopy.retry(copyRetryRoute[1]).catch(error=>console.error('Team copy preparation failed:',error.message));
-        return json(res,current.status==='ready'?current:{...current,status:'preparing'});
+        // Read after starting: the attempt has already marked itself preparing and cleared the last error.
+        return json(res,projectTeamCopy.get(copyRetryRoute[1]));
       }
       const copyDetailRoute=pathname.match(/^\/api\/project-copies\/([^/]+)$/);
       if(copyDetailRoute&&req.method==='GET')return db.get('projectCopyOperations',copyDetailRoute[1])?json(res,projectTeamCopy.get(copyDetailRoute[1])):json(res,{error:tr('teamCopy.notFound')},404);

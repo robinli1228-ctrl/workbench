@@ -81,12 +81,13 @@ export function nativeSessionProjectIds(db,identity) {
 }
 
 /** Resolve exact native ownership first; conflicting folders or identities must never fall back to standalone. */
-export function nativeTerminalProject(db,{nodeId,runtime,sessionId,folderProjectIds=[],managedProjectIds=[]}) {
+export function nativeTerminalProject(db,{nodeId,runtime,sessionId,folderProjectIds=[],managedProjectIds=[],sharedFolderProjectIds=[]}) {
   const exact=new Set([...nativeSessionProjectIds(db,{nodeId,runtime,sessionId}),...(sessionId?managedProjectIds:[])]);
   const folders=new Set(folderProjectIds.filter(Boolean));
   if(exact.size>1||folders.size>1)throw Error('Native session ownership is ambiguous; open it from the owning role instead');
   const owner=[...exact][0],folder=[...folders][0];
-  if(owner&&folder&&owner!==folder)throw Error('Native session and folder belong to different group chats');
+  // A folder shared by several projects is named as its owner's; a session of another project of that group is that project's.
+  if(owner&&folder&&owner!==folder&&!sharedFolderProjectIds.includes(owner))throw Error('Native session and folder belong to different group chats');
   return owner||folder||null;
 }
 
