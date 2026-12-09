@@ -1,3 +1,4 @@
+import {indexRuns,historyPage} from './render-budget.js';
 import {parseQuotaResetDate} from './quota-state.js';
 // First: a share link points the saved selection at the shared chat or session before anything below reads it.
 import './share-mode.js';
@@ -517,10 +518,10 @@ function getCurrentTask() {
   return task?{...(app.fullTask?.id===task.id?app.fullTask:{}),...task}:null;
 }
 
+let indexedRunsSource=null,runsByTask=new Map();
 function getTaskRuns(taskId) {
-  return app.data.runs
-    .filter((run) => run.taskId === taskId)
-    .sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0));
+  if(indexedRunsSource!==app.data.runs){indexedRunsSource=app.data.runs;runsByTask=indexRuns(app.data.runs);}
+  return runsByTask.get(taskId)||[];
 }
 
 function getLatestRun(taskId) {
@@ -599,7 +600,7 @@ async function refreshState({ quiet = false, background = false } = {}) {
     const params=new URLSearchParams({view:'workspace'});
     if(requestedProject)params.set('projectId',requestedProject);
     if(requestedConversation)params.set('conversationId',requestedConversation);
-    if(app.stateCache?.projectId===requestedProject&&app.stateCache?.conversationId===requestedConversation)params.set('cursor',app.stateCache.cursor);
+    if(app.stateCache?.cursor&&!app.stateCache.partial&&app.stateCache.projectId===requestedProject&&app.stateCache.conversationId===requestedConversation)params.set('cursor',app.stateCache.cursor);
     let update=await read(`/api/state?${params}`);
     if(generation!==app.stateGeneration||requestedProject!==app.selectedProjectId||requestedConversation!==app.selectedConversationId){app.pendingStateRefresh=true;return;}
     const previousCache=app.stateCache;
@@ -689,7 +690,7 @@ function adoptState() {
 let savedStateCursor = null;
 const saveStateLater = savedLater(() => {
   if (!app.stateCache?.state || !app.lastStateAt || app.stateCache.cursor === savedStateCursor) return;
-  savedStateCursor = app.stateCache.cursor; void bootWrite('state', app.stateCache);
+  const saved=app.stateCache; void bootWrite('state',saved).then(ok=>{if(ok)savedStateCursor=saved.cursor;});
 });
 
 /** Polls with an identical Home cursor still retry live reads and update open independent views. */
@@ -702,6 +703,7 @@ function refreshUnchangedWorkspace() {
 }
 
 function render() {
+  indexedRunsSource=app.data.runs;runsByTask=indexRuns(app.data.runs);
   renderSyncDot();
   if (app.selectedProjectId) sessionStorage.setItem('agent-workbench.project', app.selectedProjectId);
   else sessionStorage.removeItem('agent-workbench.project');
@@ -1222,7 +1224,7 @@ function openRoleTerminal(role) {
 
 function renderSettingsDevices() {
   const list = dom.settingsDeviceList;
-  if (!list) return;
+  if (!list || app.view!=='settings' || app.settingsTab!=='devices') return;
   // Redrawing would take the cursor out of a field being typed into (the CLI limit on a card).
   if (list.contains(document.activeElement) && document.activeElement.matches('input, select, textarea')) return;
   list.replaceChildren();
@@ -1496,11 +1498,12 @@ function renderWorkspace() {
   if (tokenSummary) { tokenSummary.textContent = t(app.token ? 'Set' : 'Not set'); tokenSummary.className = `settings-chip ${app.token ? 'ok' : 'off'}`; }
 }
 
+let historyLimit=50,historyProject=null;
 function renderTasks() {
+  if(app.view!=='settings'||app.settingsTab!=='project'||document.querySelector('#project-panel-history').hidden)return;
+  if(historyProject!==app.selectedProjectId){historyProject=app.selectedProjectId;historyLimit=50;}
+  const {rows:tasks,hasMore}=historyPage(app.data.tasks,app.selectedProjectId,historyLimit,app.selectedTaskId);
   dom.taskList.replaceChildren();
-  const tasks = app.data.tasks
-    .filter((task) => task.projectId === app.selectedProjectId)
-    .sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0));
   if (!tasks.length) {
     dom.taskList.append(create('div', 'task-empty', 'This project has no run records yet; @role in the chat to start'));
     return;
@@ -1528,6 +1531,7 @@ function renderTasks() {
     });
     dom.taskList.append(button);
   }
+  if(hasMore){const more=create('button','secondary',t('Show more'));more.type='button';more.onclick=()=>{historyLimit+=50;renderTasks();};dom.taskList.append(more);}
 }
 
 function renderTaskDetail() {
@@ -2336,7 +2340,7 @@ document.querySelector('#show-token-usage')?.addEventListener('click', () => ope
 document.querySelector('#show-scheduled-jobs')?.addEventListener('click', () => openSettings('timers'));
 document.querySelector('#open-project-timers')?.addEventListener('click', () => { schedulesUI.select(getCurrentProject()?.id || ''); openSettings('timers'); });
 document.querySelector('#close-settings-page')?.addEventListener('click', closeSettings);
-initProjectSettingsTabs(dom.settingsPage);
+initProjectSettingsTabs(dom.settingsPage,renderTasks);
 // Share tab: links for the sub-chat that was open when the settings opened (several sub-chats share one project's settings).
 const projectShareScope=()=>({kind:'group',projectId:app.selectedProjectId||'',conversationId:app.selectedConversationId||app.selectedProjectId||''});
 const projectShareTitle=()=>app.data.conversations?.find(c=>c.id===projectShareScope().conversationId)?.title||getCurrentProject()?.name||'';

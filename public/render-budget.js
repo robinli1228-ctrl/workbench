@@ -1,0 +1,42 @@
+/** Shared indexes and bounded browser-only snapshots; never changes the live state. */
+export function indexRuns(runs) {
+  const result=new Map();
+  for(const run of runs){if(!result.has(run.taskId))result.set(run.taskId,[]);result.get(run.taskId).push(run);}
+  for(const rows of result.values())rows.sort((a,b)=>new Date(b.createdAt||0)-new Date(a.createdAt||0));
+  return result;
+}
+export function historyPage(tasks,projectId,limit=50,selectedId=null){
+  const all=tasks.filter(t=>t.projectId===projectId).sort((a,b)=>new Date(b.createdAt||0)-new Date(a.createdAt||0));
+  const rows=all.slice(0,limit),selected=all.find(t=>t.id===selectedId);
+  if(selected&&!rows.includes(selected))rows.push(selected);
+  return {rows,hasMore:all.length>limit};
+}
+/** Conservative JSON character bound, stopping before traversing an oversized value. No serialization or cloning. */
+function fits(value,budget){
+  let left=budget,nodes=50000;
+  const visit=v=>{
+    if(--nodes<0||left<0)return false;
+    if(typeof v==='string'){left-=v.length*6+2;return left>=0;}
+    if(v===null||typeof v!=='object'){left-=32;return left>=0;}
+    left-=2;
+    if(Array.isArray(v)){for(const item of v){left--;if(!visit(item))return false;}}
+    else for(const key of Object.keys(v)){left-=key.length*6+4;if(!visit(v[key]))return false;}
+    return left>=0;
+  };
+  return visit(value);
+}
+const terminal=status=>['succeeded','failed','interrupted','done','cancelled'].includes(status);
+export function boundedBootValue(key,value,budget=4*1024*1024){
+  if(fits(value,budget))return value;
+  if(key!=='state'||!value?.state)return null;
+  const state=value.state,tasks=state.tasks||[],runs=state.runs||[];
+  const active=new Set(tasks.filter(t=>!terminal(t.status)).map(t=>t.id));
+  for(const run of runs)if(!terminal(run.status))active.add(run.taskId);
+  const recent=tasks.filter(t=>!active.has(t.id)).sort((a,b)=>new Date(b.createdAt||0)-new Date(a.createdAt||0));
+  for(let count=50;;count=Math.floor(count/2)){
+    const keep=new Set([...active,...recent.slice(0,count).map(t=>t.id)]);
+    const candidate={...value,cursor:null,partial:true,state:{...state,tasks:tasks.filter(t=>keep.has(t.id)),runs:runs.filter(r=>keep.has(r.taskId)||!terminal(r.status))}};
+    if(fits(candidate,budget))return candidate;
+    if(!count)return null;
+  }
+}
