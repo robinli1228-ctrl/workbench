@@ -2,7 +2,8 @@
 export function indexRuns(runs) {
   const result=new Map();
   for(const run of runs){if(!result.has(run.taskId))result.set(run.taskId,[]);result.get(run.taskId).push(run);}
-  for(const rows of result.values())rows.sort((a,b)=>new Date(b.createdAt||0)-new Date(a.createdAt||0));
+  const times=new Map(runs.map(r=>[r,new Date(r.createdAt||0).getTime()]));
+  for(const rows of result.values())rows.sort((a,b)=>times.get(b)-times.get(a));
   return result;
 }
 export function historyPage(tasks,projectId,limit=50,selectedId=null){
@@ -41,4 +42,13 @@ export function boundedBootValue(key,value,budget=4*1024*1024){
     if(fits(candidate,budget))return candidate;
     if(!count)return null;
   }
+}
+
+const indexes=new WeakMap();
+/** State updates replace collection arrays. Match Array.find's first-row semantics. */
+export function rowIndex(rows){
+  if(!rows)return new Map();
+  let index=indexes.get(rows);
+  if(!index){index=new Map();for(const row of rows)if(!index.has(row.id))index.set(row.id,row);indexes.set(rows,index);}
+  return index;
 }

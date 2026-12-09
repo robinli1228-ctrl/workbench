@@ -1,4 +1,4 @@
-const CACHE = 'agent-workbench-static-v232-typing-budget';
+const CACHE = 'agent-workbench-static-v233-typing-live-render';
 const STATIC = [
   '/render-budget.js', '/device-transport.js',
   '/native-side-ask.js', '/group-side-ask.js', '/source-sync-audit.js',

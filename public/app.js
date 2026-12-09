@@ -703,7 +703,6 @@ function refreshUnchangedWorkspace() {
 }
 
 function render() {
-  indexedRunsSource=app.data.runs;runsByTask=indexRuns(app.data.runs);
   renderSyncDot();
   if (app.selectedProjectId) sessionStorage.setItem('agent-workbench.project', app.selectedProjectId);
   else sessionStorage.removeItem('agent-workbench.project');
@@ -910,16 +909,17 @@ async function startDesktopChain() {
 }
 
 
+const roleCards=new Map();
 function renderRoles() {
   if (!dom.roleList) return;
   if(roleOrder.active())return;
   roleRefresh.update();
-  const now=Date.now();
+  const now=Date.now(),clockExpired=now>=nextRoleClockChange;
   nextRoleClockChange=Infinity;
   function clockBoundary(timestamp) {
     if(timestamp>now)nextRoleClockChange=Math.min(nextRoleClockChange,timestamp);
   }
-  dom.roleList.replaceChildren();
+  const nextCards=[];
   const project = getCurrentProject();
   const supervisor = project && app.data.supervisorRoles?.find(r => r.id === project.supervisorRoleId && r.projectId === project.id);
   if(project?.initialRoleOrder)roleOrder.seedInitialOrder(project.initialRoleOrder);
@@ -928,6 +928,7 @@ function renderRoles() {
   const roles = project ? [...(supervisor ? [supervisor] : []), ...roleOrder.ordered((app.data.roles || []).filter(r => r.projectId === project.id && !r.archivedAt && r.id !== supervisor?.id))] : [];
   const note = document.querySelector('#role-sidebar-note');
   if (!project) {
+    dom.roleList.replaceChildren();roleCards.clear();
     if (note) {
       note.hidden = false;
       note.textContent = 'Select a project before managing roles. Project folders are bound in Project Settings.';
@@ -940,6 +941,7 @@ function renderRoles() {
     note.textContent = 'Click a card to edit the role. Project folders are bound in Project Settings.';
   }
   if (!roles.length) {
+    dom.roleList.replaceChildren();roleCards.clear();
     dom.roleList.append(create('div', 'worker-empty', 'This project has no roles yet. Click "+" in the title row to add one.'));
     return;
   }
@@ -962,6 +964,12 @@ function renderRoles() {
     const configured = activity.tone !== 'setup';
     const isSupervisor=role.id===project.supervisorRoleId;
     const displayName=isSupervisor?t('Manager@@roleCard'):role.name;
+    const candidates=(app.data.runs||[]).filter(r=>r.roleId===role.id&&!r.switchOperationId).sort((a,b)=>Number(!['succeeded','failed','interrupted'].includes(b.status))-Number(!['succeeded','failed','interrupted'].includes(a.status))||Date.parse(b.createdAt)-Date.parse(a.createdAt));
+    const takeover=(app.data.terminalSessions||[]).find(s=>s.projectId===role.projectId&&s.nodeId===role.nodeId);
+    const context=configured?roleContextRing(role,app.data):null;
+    const signature=JSON.stringify([getLanguage(),project.id,isSupervisor,role,worker,activity,context?.outerHTML,takeover,candidates[0]?.id,cloudNumbers.get(role.nodeId)]);
+    const previous=roleCards.get(role.id);
+    if(!clockExpired&&previous?.signature===signature){nextCards.push(previous.node);continue;}
     const card = create('article', `worker-card role-card is-${activity.tone}${role.enabled ? '' : ' disabled'}${isSupervisor?' is-supervisor':''}`);
     if(!isSupervisor)card.dataset.orderId=role.id;
     card.tabIndex = 0;
@@ -985,7 +993,6 @@ function renderRoles() {
     head.append(title);
     const sceneButton=create('button','chat-icon-btn role-live-scene');sceneButton.type='button';sceneButton.innerHTML=UI_ICON.live;
     sceneButton.title=t('Live execution (read-only)');sceneButton.setAttribute('aria-label',t('Live execution for {name}',{name:displayName}));
-    const candidates=(app.data.runs||[]).filter(r=>r.roleId===role.id&&!r.switchOperationId).sort((a,b)=>Number(!['succeeded','failed','interrupted'].includes(b.status))-Number(!['succeeded','failed','interrupted'].includes(a.status))||Date.parse(b.createdAt)-Date.parse(a.createdAt));
     sceneButton.addEventListener('click',event=>{event.stopPropagation();void liveScene.open(candidates[0]?.id,{projectId:role.projectId,name:displayName,role});});head.append(sceneButton);
     if(activity.lastFailure){
       const failure=activity.lastFailure,dot=create('button','role-failure-dot');dot.type='button';
@@ -1007,14 +1014,13 @@ function renderRoles() {
       ids.append(
         agentIconEl(role.runtime, runtime?.label || role.runtime),
         create('span', 'role-model', role.model || '—'),
-        roleContextRing(role,app.data)
+        context
       );
     } else {
       ids.append(create('span', 'role-setup-hint', role.modelHint || 'No run device bound yet'));
     }
     const activityRow = create('div', 'role-activity-row');
     activityRow.append(create('p', 'role-activity', activity.detail));
-    const takeover=(app.data.terminalSessions||[]).find(s=>s.projectId===role.projectId&&s.nodeId===role.nodeId);
     if(takeover)activityRow.firstChild.textContent=takeover.processState==='unknown'?'Terminal takeover · process state unverified':takeover.processState==='active'?'Terminal CLI running · return after stopping':'Terminal takeover · refresh to check the process';
     if (configured) {
       const quota = roleNameQuota(roleQuota, { stale: Boolean(runtime?.quotaStale || runtime?.quotaStatus !== 'ok') });
@@ -1027,8 +1033,13 @@ function renderRoles() {
     };
     card.addEventListener('click', open);
     card.addEventListener('keydown', (e) => { if (e.target===card && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); open(); } });
-    dom.roleList.append(card);
+    roleCards.set(role.id,{signature,node:card});nextCards.push(card);
   }
+  const keep=new Set(nextCards);
+  for(const node of [...dom.roleList.children])if(!keep.has(node))node.remove();
+  let cursor=dom.roleList.firstElementChild;
+  for(const node of nextCards){if(node===cursor)cursor=cursor.nextElementSibling;else dom.roleList.insertBefore(node,cursor);}
+  const ids=new Set(roles.map(role=>role.id));for(const id of roleCards.keys())if(!ids.has(id))roleCards.delete(id);
   terminalDialog?.refreshState?.();
   supervisorsUI.refresh();
 }

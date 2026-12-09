@@ -24,3 +24,7 @@ test('one million Chinese characters in 80 room messages remain cacheable',()=>{
  const value={messages:Array.from({length:80},(_,i)=>({id:String(i),text:'文'.repeat(12500)}))};
  assert.equal(boundedBootValue('room:p',value),value);
 });
+test('ID lookup reuses immutable arrays and preserves first matching row',async()=>{
+ const {rowIndex}=await import('../public/render-budget.js');const a={id:'x',text:'first'},b={id:'x',text:'second'},rows=[a,b];
+ assert.equal(rowIndex(rows).get('x'),a);assert.equal(rowIndex(rows),rowIndex(rows));assert.equal(rowIndex([b]).get('x'),b);assert.equal(rowIndex().size,0);
+});
