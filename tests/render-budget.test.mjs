@@ -16,7 +16,11 @@ test('large history cache is partial; active tasks and all their runs survive',(
  const result=boundedBootValue('state',value,20000);assert.ok(result);assert.equal(result.cursor,null);assert.equal(result.partial,true);assert.ok(result.state.tasks.some(t=>t.id==='live'));assert.ok(result.state.runs.some(r=>r.id==='old-live'));assert.deepEqual(result.state.roles,value.state.roles);assert.equal(value.cursor,'v1');
 });
 test('oversized required config is dropped and no toJSON is invoked during budget check',()=>{
- let calls=0;const value={settings:{text:'x'.repeat(10000),toJSON(){calls++;return {};}}};assert.equal(boundedBootValue('other',value,100),null);assert.equal(calls,0);
+ let calls=0;const value={settings:{text:'x'.repeat(10000),toJSON(){calls++;return {};}}};assert.equal(boundedBootValue('state',{state:value},100),null);assert.equal(calls,0);
  const state={cursor:'v',state:{tasks:[],runs:[],settings:{text:'x'.repeat(1000)}}};assert.equal(boundedBootValue('state',state,100),null);
 });
 test('small complete cache preserves cursor',()=>{const v={cursor:'x',state:{tasks:[],runs:[]}};assert.equal(boundedBootValue('state',v),v);});
+test('one million Chinese characters in 80 room messages remain cacheable',()=>{
+ const value={messages:Array.from({length:80},(_,i)=>({id:String(i),text:'文'.repeat(12500)}))};
+ assert.equal(boundedBootValue('room:p',value),value);
+});

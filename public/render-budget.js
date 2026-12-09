@@ -27,6 +27,8 @@ function fits(value,budget){
 }
 const terminal=status=>['succeeded','failed','interrupted','done','cancelled'].includes(status);
 export function boundedBootValue(key,value,budget=4*1024*1024){
+  // Room snapshots are already bounded by their caller; preserve their exact size semantics.
+  if(key!=='state')return JSON.stringify(value).length<=budget?value:null;
   if(fits(value,budget))return value;
   if(key!=='state'||!value?.state)return null;
   const state=value.state,tasks=state.tasks||[],runs=state.runs||[];
