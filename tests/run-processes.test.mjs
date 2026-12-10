@@ -23,11 +23,19 @@ test('ps time fields and lines parse on procps and BSD ps; secrets are masked in
     'curl -H "Authorization: Basic dXNlcjpwYXNz" x': 'curl -H "Authorization: Basic *** x',
     'curl -H "Authorization: token ghp_abc123" https://xxxxx': 'curl -H "Authorization: token *** https://xxxxx',
     'curl -H "authorization: Bearer eyJhbGc" x': 'curl -H "authorization: Bearer *** x',
+    'curl -sS -H Authorization: lin_api_SECRET123 https://xxxxx': 'curl -sS -H Authorization: *** https://xxxxx',
+    'curl -H "Cookie: session=abc; csrf=def" https://xxxxx': 'curl -H "Cookie: ***" https://xxxxx',
+    'sshpass -p hunter2 ssh xxxxx': 'sshpass -p *** ssh xxxxx',
+    'docker login -u robot -p hunter2 registry': 'docker login -u robot -p *** registry',
+    'git push https://xxxxx ghp_abcdefghijklmnop1234': 'git push https://xxxxx ***',
     'mysql -h db -uroot -pS3cret app': 'mysql -h db -uroot -p*** app',
     'grep -rn password src/': 'grep -rn password src/',
     'mkdir -p build/out && npm test': 'mkdir -p build/out && npm test',
   };
   for (const [command, expected] of Object.entries(masked)) assert.equal(maskCommand(command), expected, command);
+  const began = performance.now();
+  for (const command of ['a.'.repeat(64_000), 'Ab1-'.repeat(32_000), `x ${'k'.repeat(100_000)}=1`]) assert.ok(maskCommand(command).length <= 200);
+  assert.ok(performance.now() - began < 500, 'a huge command line is masked quickly (only its first kilobyte is looked at)');
 });
 
 test('only the turn\'s commands count: older helpers and leftovers are ignored; a command\'s whole subtree decides busy or idle', async () => {
@@ -60,33 +68,50 @@ test('only the turn\'s commands count: older helpers and leftovers are ignored; 
   assert.deepEqual(await runProcesses(100, { platform: 'win32' }), { supported: false });assert.equal(silentRunDetail({ supported: false }), null, 'the plain alert stays');
 });
 
-test('a CLI started for the turn: its helpers (started with it) are not commands, a command started later is', async () => {
-  const start = 1_000_000_000_000, now = start + 12 * 60_000, sec = s => Math.round((now - start) / 1000) - s;
+test('a CLI started for the turn: what it launches before the first tool call (MCP helpers) is no command', async () => {
+  const start = 1_000_000_000_000, now = start + 12 * 60_000, sec = s => Math.round((now - start) / 1000) - s, iso = s => new Date(start + s * 1000).toISOString();
   const rows = [
     { pid: 100, ppid: 1, elapsed: sec(1), cpu: 5, stat: 'S', command: 'claude -p' },
     { pid: 200, ppid: 100, elapsed: sec(3), cpu: 1, stat: 'S', command: 'node mcp-server.js' },
     { pid: 210, ppid: 100, elapsed: sec(4), cpu: 1, stat: 'S', command: 'npx -y @scope/mcp-tool' }];
-  const options = { startedAt: new Date(start).toISOString(), platform: 'linux', cpu: async () => 1, sleep: async () => {}, now: () => now };
+  const options = { startedAt: iso(0), platform: 'linux', cpu: async () => 1, sleep: async () => {}, now: () => now };
+  const names = async (extra, more = {}) => (await runProcesses(100, { ...options, ...more, list: async () => [...rows, ...extra] })).commands.map(c => c.command);
+  // No tool call seen yet: what started within seconds of the CLI is a helper, a later process is a command.
   const helpers = await runProcesses(100, { ...options, list: async () => rows });
   assert.deepEqual(helpers.commands, []);assert.match(silentRunDetail(helpers), /no command is/);
-  const later = await runProcesses(100, { ...options, list: async () => [...rows, { pid: 300, ppid: 100, elapsed: sec(60), cpu: 1, stat: 'S', command: 'npm test' }] });
-  assert.deepEqual(later.commands.map(c => c.command), ['npm test']);
-  const quick = await runProcesses(100, { ...options, list: async () => [...rows, { pid: 310, ppid: 100, elapsed: sec(5), cpu: 1, stat: 'S', command: "/bin/bash -c eval 'npm test'" }] });
-  assert.deepEqual(quick.commands.map(c => c.command), ['npm test'], 'a first command run through a shell soon after the start still counts');
+  assert.deepEqual(await names([{ pid: 300, ppid: 100, elapsed: sec(60), cpu: 1, stat: 'S', command: 'npm test' }]), ['npm test']);
+  // The first tool call decides: a quick first command counts even when its shell exec'd into it (no wrapper to see) ...
+  const quick = { pid: 310, ppid: 100, elapsed: sec(9), cpu: 1, stat: 'S', command: 'node /usr/bin/npm test' };
+  assert.deepEqual(await names([quick], { firstToolAt: iso(8) }), ['node /usr/bin/npm test']);
+  assert.deepEqual(await names([quick]), [], 'without the tool call it looks like a helper');
+  // ... and a helper the CLI started later, still before the first tool call, does not.
+  assert.deepEqual(await names([{ pid: 320, ppid: 100, elapsed: sec(20), cpu: 1, stat: 'S', command: 'node lazy-mcp.js' }], { firstToolAt: iso(30) }), []);
 });
 
-test('a command is named by what it runs below shell and sandbox wrappers', () => {
-  const wrapper = { pid: 300, ppid: 100, elapsed: 600, command: "/bin/bash -c source /home/xxxxx/.claude/shell-snapshots/snapshot-bash.sh && shopt -u extglob 2>/dev/null || true && eval 'python3 compare.py --samples 50' \< /dev/null && pwd -P >| /tmp/claude-cwd" };
-  const python = { pid: 301, ppid: 300, elapsed: 600, command: 'python3 compare.py --samples 50' };
-  assert.equal(commandName(wrapper, [wrapper, python]), 'python3 compare.py --samples 50', 'Claude: the child under its bash wrapper');
-  assert.equal(commandName(wrapper, [wrapper]), 'python3 compare.py --samples 50', 'no child (a shell builtin): the eval text');
-  const sandbox = { pid: 400, ppid: 100, elapsed: 300, command: 'sandbox-exec -p (version 1) -- /bin/zsh -lc cargo build' };
-  const zsh = { pid: 401, ppid: 400, elapsed: 300, command: '/bin/zsh -lc cargo build' };
-  const cargo = { pid: 402, ppid: 401, elapsed: 299, command: 'cargo build' }, rustc = { pid: 403, ppid: 402, elapsed: 1, command: 'rustc --crate-name a' };
-  assert.equal(commandName(sandbox, [sandbox, zsh, cargo, rustc]), 'cargo build', 'Codex on macOS: through sandbox-exec and the shell');
-  assert.equal(commandName(zsh, [zsh]), 'cargo build', 'the -c text when nothing runs under it');
-  const make = { pid: 500, ppid: 100, elapsed: 60, command: 'make -j4' };
-  assert.equal(commandName(make, [make, { pid: 501, ppid: 500, elapsed: 1, command: 'cc1 a.c' }]), 'make -j4', 'not a wrapper: its own name');
+test('a command is named as the model wrote it, through sandboxes and shell wrappers, or by the process under a shell that hides it', () => {
+  const name = (head, ...rows) => commandName(head, [head, ...rows]);
+  // Claude: the eval text, with variables as written (not filled in) and quoting undone, whatever runs under it.
+  const claude = command => ({ pid: 300, ppid: 100, elapsed: 600, command: `/bin/bash -c source /home/xxxxx/.claude/shell-snapshots/snapshot-bash-1.sh && shopt -u extglob 2>/dev/null || true && eval ${command} \\< /dev/null && pwd -P >| /tmp/claude-1-cwd` });
+  const curl = claude(`'curl -sS -H "Authorization: $LINEAR_KEY" https://xxxxx/graphql'`);
+  assert.equal(name(curl, { pid: 301, ppid: 300, elapsed: 600, command: 'curl -sS -H Authorization: lin_api_SECRET123 https://xxxxx/graphql' }), 'curl -sS -H "Authorization: $LINEAR_KEY" https://xxxxx/graphql');
+  const background = claude(`'npm run dev > /tmp/dev.log 2>&1 & sleep 5 && npx playwright test'`);
+  assert.equal(name(background, { pid: 301, ppid: 300, elapsed: 600, command: 'npm run dev' }, { pid: 302, ppid: 300, elapsed: 595, command: 'npx playwright test' }), 'npm run dev > /tmp/dev.log 2>&1 & sleep 5 && npx playwright test', 'the whole command, not its oldest process');
+  assert.equal(name(claude(`''"'"'./my tool.sh'"'"' --wait'`)), "'./my tool.sh' --wait", 'quotes inside the eval text');
+  // Codex on Linux: bwrap and its seccomp helper, then the bash -lc text; on macOS sandbox-exec, then zsh -lc.
+  const bwrap = { pid: 400, ppid: 100, elapsed: 300, command: 'bwrap --as-pid-1 --new-session --die-with-parent --ro-bind / / --dev /dev --perms 000 --tmpfs /tmp/codex-daemon-1 -- /usr/bin/codex-linux-sandbox --apply-seccomp-then-exec -- bash -lc cd app && cargo build' };
+  const seccomp = { pid: 401, ppid: 400, elapsed: 300, command: '/usr/bin/codex-linux-sandbox --apply-seccomp-then-exec -- bash -lc cd app && cargo build' };
+  assert.equal(name(bwrap, seccomp, { pid: 402, ppid: 401, elapsed: 299, command: 'cargo build' }), 'cd app && cargo build');
+  assert.equal(name({ pid: 410, ppid: 100, elapsed: 300, command: 'bwrap --ro-bind / / --unshare-net' }, { pid: 411, ppid: 410, elapsed: 300, command: 'cargo test' }), 'cargo test', 'a sandbox showing no shell: its child');
+  const sandbox = { pid: 420, ppid: 100, elapsed: 300, command: 'sandbox-exec -p (version 1) -- /bin/zsh -lc cargo build' };
+  assert.equal(name(sandbox), 'cargo build');
+  // Agy: bash -c -- <command>; Grok: the command comes on a descriptor, so the process under the wrapper names it.
+  assert.equal(name({ pid: 500, ppid: 100, elapsed: 60, command: 'bash -c -- python3 compare.py | tee out.log' }), 'python3 compare.py | tee out.log');
+  assert.equal(name({ pid: 510, ppid: 100, elapsed: 60, command: 'bash -l -c make test' }), 'make test');
+  const grok = { pid: 600, ppid: 100, elapsed: 120, command: `bash -c IFS= builtin read -r -d '' __cursor_command <&5; exec 5<&-; snap=$(command cat <&3) && builtin eval -- "$snap" && { builtin eval "\${__CURSOR_SANDBOX_ENV_RESTORE:-}"; builtin eval "$__cursor_command"; }` };
+  assert.equal(name(grok, { pid: 601, ppid: 600, elapsed: 119, command: 'pytest -x tests/' }, { pid: 602, ppid: 600, elapsed: 1, command: 'cat' }), 'pytest -x tests/');
+  // Not a wrapper: its own name, not a short-lived child's.
+  assert.equal(name({ pid: 700, ppid: 100, elapsed: 60, command: 'make -j4' }, { pid: 701, ppid: 700, elapsed: 1, command: 'cc1 a.c' }), 'make -j4');
+  for (const command of ['envsubst < a > b', 'shellcheck run.sh', 'nicegui serve', 'timeout_test.py']) assert.equal(name({ pid: 800, ppid: 100, elapsed: 60, command }), command);
 });
 
 test('a real command under this process is found with its elapsed time and an idle CPU sample', { skip: process.platform === 'win32' && 'no ps' }, async t => {

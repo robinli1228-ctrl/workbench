@@ -270,8 +270,9 @@ function emit(runId, type, payload) {
   if (type === 'question') payload = { ...payload, questionId: payload.id, id: `${runId}:${payload.id}`, runId, kind: 'question', status: 'pending' };
   if (type === 'question_resolved') payload = { ...payload, id: `${runId}:${payload.id}` };
   if(type==='status'&&payload.nativeSession?.id&&r.processIdentity)payload={...payload,processIdentity:{...r.processIdentity,nativeSessionId:payload.nativeSession.id,runtime:payload.nativeSession.runtime}};
-  const next = { ...r, seq, ...(type === 'status' ? payload : {}) };
   const event = { id: randomUUID(), runId, seq, type, payload, createdAt: new Date().toISOString() };
+  // The turn's first tool call: processes started before it are the CLI's helpers, not commands (run-processes.mjs).
+  const next = { ...r, seq, ...(type === 'status' ? payload : {}), ...(type === 'tool' && !r.firstToolAt ? { firstToolAt: event.createdAt } : {}) };
   turnStates.observe(runId,type,payload);
   db.transaction(() => { db.put('runs', next); db.put('outbox', event); });
   flushOutbox();
@@ -750,7 +751,7 @@ async function query(m,emit=send) {
     // A quiet turn's processes for the run monitor's silence alert (run-processes.mjs): read only, nothing is stopped.
     // Only processes started after this turn began (by this Worker's clock) count as its commands.
     if(m.action==='run_processes'){const entry=sessions.get(m.path?.runId),s=entry?.preparing?entry.session:entry,pid=s?.proc?.pid;
-      reply(pid?await runProcesses(pid,{startedAt:db.get('runs',m.path.runId)?.launchedAt||m.path?.startedAt||null}):{supported:process.platform!=='win32',running:false});return;}
+      const run=db.get('runs',m.path.runId);reply(pid?await runProcesses(pid,{startedAt:run?.launchedAt||m.path?.startedAt||null,firstToolAt:run?.firstToolAt||null}):{supported:process.platform!=='win32',running:false});return;}
     if(m.action.startsWith('native_agent_switch_')){send({type:'reply',id:m.id,result:await nativeAgentSwitches.handle(m.action,m.path)});return;}
     if(m.action==='folder_grant_prepare'){
       if(homeDisconnected)throw new Error(tr('worker.homeNotConnected'));

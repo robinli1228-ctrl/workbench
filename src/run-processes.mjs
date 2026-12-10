@@ -2,6 +2,7 @@ import {execFile} from 'node:child_process';
 import {readFile} from 'node:fs/promises';
 import {promisify} from 'node:util';
 import {tr} from './i18n.mjs';
+import {maskSecrets} from './secret-mask.mjs';
 
 const exec=promisify(execFile);
 
@@ -34,36 +35,37 @@ export function parsePs(output){
 /**
  * Command lines go into the alert and the supervisor's check: secrets are masked in the forms they usually take (NAME=value
  * or NAME: value for key/token/secret/password names, --password value style flags, passwords in URLs, -u user:password,
- * Basic/Bearer credentials, mysql -pSECRET), without touching a word like "password" that is only searched for.
+ * any Authorization: credential, Basic/Bearer, cookies, docker login -p), then by the history masking (known token shapes,
+ * mysql -p, sshpass -p, long mixed-case keys), without touching a word like "password" that is only searched for. Only the
+ * first kilobyte is looked at, so a huge command line cannot hold the Worker up.
  */
 export function maskCommand(command){
-  return String(command||'')
-    .replace(/(Authorization:\s*\w+\s+)\S+/gi,'$1***')
+  return maskSecrets(String(command||'').slice(0,1000)
+    .replace(/(Authorization:\s*(?:(?:Bearer|Basic|Token|Bot|Digest|Negotiate)\s+)?)\S+/gi,'$1***')
     .replace(/((?:Bearer|Basic)\s+)(?!\*\*\*)\S+/gi,'$1***')
-    .replace(/\b([\w.-]*(?:key|token|secret|passw(?:or)?d|pwd)[\w.-]*\s*[:=]\s*)(?!\*\*\*)("[^"]*"|'[^']*'|\S+)/gi,'$1***')
-    .replace(/(\s--?[\w-]*(?:key|token|secret|passw(?:or)?d)[\w-]*\s+)(?!-)\S+/gi,'$1***')
+    .replace(/((?:^|[\s"'])(?:Set-)?Cookie:\s*)[^"'\n]+/gi,'$1***')
+    .replace(/\b([\w.-]{0,64}(?:key|token|secret|passw(?:or)?d|pwd)[\w.-]{0,64}\s*[:=]\s*)(?!\*\*\*)("[^"]*"|'[^']*'|\S+)/gi,'$1***')
+    .replace(/(\s--?[\w-]{0,64}(?:key|token|secret|passw(?:or)?d)[\w-]{0,64}\s+)(?!-)\S+/gi,'$1***')
     .replace(/(\/\/[^\s/:@]+:)[^\s/@]+@/g,'$1***@')
     .replace(/(\s-u\s+[^\s:]+:)\S+/g,'$1***')
-    .replace(/(\b(?:mysql|mariadb|mysqldump)\b[^\n]*?\s-p)(?!\s)\S+/g,'$1***')
+    .replace(/(\b(?:docker|podman|nerdctl)\s+login\b[^\n]*?\s-p\s*)(?!\*\*\*)\S+/g,'$1***'))
     .slice(0,RUN_PROCESS_LIMITS.command);
 }
 
-// CLIs run commands through wrappers (Claude: bash -c with a shell snapshot; Codex on macOS: sandbox-exec; env, nohup...).
-const WRAPPER=/^(?:\S*\/)?(?:(?:ba|z|da|k|fi)?sh\s+-\w*c|sandbox-exec\b|env\b|nohup\b|timeout\b|nice\b|stdbuf\b)/;
 async function listProcesses(){const {stdout}=await exec('ps',['-ww','-A','-o','pid=,ppid=,etime=,time=,stat=,command='],{timeout:5000,maxBuffer:16*1024*1024});return parsePs(stdout);}
 // Linux counts CPU in clock ticks (usually 100 a second) in /proc; ps there rounds to whole seconds, too coarse for a sample.
 async function linuxCpu(pid){try{const stat=await readFile(`/proc/${pid}/stat`,'utf8');const fields=stat.slice(stat.lastIndexOf(')')+2).split(' ');return (Number(fields[11])+Number(fields[12]))/100;}catch{return null;}}
 
 /**
  * The turn's commands under `rootPid` (the CLI): only processes started after `startedAt` count, and not those started
- * within `helperWindowMs` of the CLI itself, so helpers (MCP servers) and leftovers of earlier turns of a kept-alive CLI do
- * not stand in for the command. Each top-level command of the turn (newest first) carries its whole subtree's activity in
+ * before the turn's first tool call (`firstToolAt`; with none yet, those started within `helperWindowMs` of the CLI), so
+ * helpers (MCP servers) and leftovers of earlier turns of a kept-alive CLI do not stand in for the command. Each top-level command of the turn (newest first) carries its whole subtree's activity in
  * the sample: CPU used by any of its processes, a process that appeared (its CPU counts whole) or one that ended. It is
  * named by what it runs below shell and sandbox wrappers (`commandName`).
  */
-export async function runProcesses(rootPid,{startedAt=null,helperWindowMs=10000,platform=process.platform,list=listProcesses,cpu=platform==='linux'?linuxCpu:null,sampleMs=RUN_PROCESS_LIMITS.sampleMs,sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms)),now=()=>Date.now()}={}){
+export async function runProcesses(rootPid,{startedAt=null,firstToolAt=null,helperWindowMs=10000,platform=process.platform,list=listProcesses,cpu=platform==='linux'?linuxCpu:null,sampleMs=RUN_PROCESS_LIMITS.sampleMs,sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms)),now=()=>Date.now()}={}){
   if(platform==='win32')return {supported:false};
-  const since=Date.parse(startedAt||'')||null;
+  const since=Date.parse(startedAt||'')||null,firstTool=Date.parse(firstToolAt||'')||null;
   const tree=rows=>{
     const children=new Map();for(const row of rows){if(!children.has(row.ppid))children.set(row.ppid,[]);children.get(row.ppid).push(row);}
     const out=[];const walk=(pid,top)=>{for(const child of children.get(pid)||[]){if(out.length>=200)return;out.push({...child,top:top??child.pid});walk(child.pid,top??child.pid);}};
@@ -75,12 +77,12 @@ export async function runProcesses(rootPid,{startedAt=null,helperWindowMs=10000,
   const before=tree(first),beforeCpu=await sample(before);
   await sleep(sampleMs);
   const second=await list(),at=now(),after=tree(second),afterCpu=await sample(after),rootRow=second.find(row=>row.pid===rootPid);
-  // A process belongs to the turn when it started after the turn did (a few seconds of slack for clocks and rounding), and
-  // not together with a CLI started for this turn (its MCP servers and other helpers start within seconds of it, directly;
-  // a command the model asked for that soon still runs through a shell wrapper and counts).
+  // A process belongs to the turn when it started after the turn did (a few seconds of slack for clocks and rounding) and
+  // not before the model's first tool call (a second of slack: the CLI reports a call as it starts it): what a CLI started
+  // for the turn launches first (MCP servers, other helpers) is not a command. Before any tool call is seen, what started within seconds of the CLI counts as such a helper.
   const cliStart=rootRow?.elapsed!=null?at-rootRow.elapsed*1000:null;
-  const helper=(row,start)=>cliStart!==null&&start!==null&&start-cliStart<helperWindowMs&&!WRAPPER.test(row.command);
-  const ofTurn=row=>{const start=row.elapsed===null?null:at-row.elapsed*1000;return (since===null||start===null||start>=since-5000)&&!helper(row,start);};
+  const helper=start=>firstTool!==null?start<firstTool-1000:cliStart!==null&&start-cliStart<helperWindowMs;
+  const ofTurn=row=>{const start=row.elapsed===null?null:at-row.elapsed*1000;return start===null||((since===null||start>=since-5000)&&!helper(start));};
   const turn=after.filter(ofTurn),beforeIds=new Set(before.map(row=>row.pid)),afterIds=new Set(after.map(row=>row.pid));
   const commands=[...new Set(turn.map(row=>row.top))].map(top=>{
     const head=after.find(row=>row.pid===top),members=after.filter(row=>row.top===top);
@@ -95,16 +97,48 @@ export async function runProcesses(rootPid,{startedAt=null,helperWindowMs=10000,
   return {supported:true,running:true,commands,sampleMs};
 }
 
-/** What a top-level command runs: below wrappers its oldest child (not a short-lived one), else the wrapped command text. */
+// CLIs run a command through a shell (Claude: bash -c "source <snapshot> && eval '<command>'"; Codex: bash -lc <command>;
+// Agy: bash -c -- <command>; Grok: bash -c <script reading the command from a descriptor>), often inside a sandbox or a
+// plain wrapper (sandbox-exec, bwrap, codex-linux-sandbox, env...).
+const SHELL_C=/^(?:\S*\/)?(?:ba|z|da|k|fi)?sh\s+(?:-[\w-]+\s+){0,4}?-[a-z]*c\s+(?:--\s+)?/;
+const PASS=/^(?:\S*\/)?(?:sandbox-exec|bwrap|codex-linux-sandbox|env|nohup|timeout|nice|ionice|stdbuf|setsid)\b/;
+// One shell word from `at` (quotes removed), as Claude quotes the command it evals: 'it'"'"'s' is it's.
+function shellWord(text,at){
+  let out='',i=at;
+  while(i<text.length&&!/\s/.test(text[i])){
+    const c=text[i];
+    if(c==="'"){const end=text.indexOf("'",i+1);if(end<0)return out+text.slice(i+1);out+=text.slice(i+1,end);i=end+1;}
+    else if(c==='"'){i++;while(i<text.length&&text[i]!=='"'){if(text[i]==='\\'&&'"\\$`'.includes(text[i+1]??''))i++;out+=text[i++];}i++;}
+    else if(c==='\\'){out+=text[i+1]??'';i+=2;}
+    else out+=text[i++];
+  }
+  return out;
+}
+/**
+ * The command a shell wrapper runs, as the model wrote it (variables not filled in): a literal eval's text (Claude), else
+ * the -c text; '' when the wrapper only evals a variable (Grok reads the command from a descriptor), so its child names it.
+ */
+function shellScript(command){
+  const shell=command.match(SHELL_C);if(!shell)return '';
+  const script=command.slice(shell[0].length);
+  for(const m of script.matchAll(/(?:^|[\s;&|(])eval\s+(?:--\s+)?(?=['"])/g)){const word=shellWord(script,m.index+m[0].length).trim();if(word&&!word.startsWith('$'))return word;}
+  return /(?:^|[\s;&|(])eval\s+(?:--\s+)?"?\$/.test(script)?'':script.trim();
+}
+/**
+ * What a top-level command runs: through sandboxes and plain wrappers to the shell, then the command the model wrote there
+ * (the whole of it, not one of its processes, and without secrets filled in from variables); below a shell that does not
+ * show it, its oldest child (not a short-lived one); a process that is no wrapper is named by its own command line.
+ */
 export function commandName(head,rows){
   let node=head;
-  for(let depth=0;depth<5&&WRAPPER.test(node.command);depth++){
+  for(let depth=0;depth<6;depth++){
+    if(SHELL_C.test(node.command)){const script=shellScript(node.command);if(script)return script;}
+    else if(!PASS.test(node.command))return node.command;
+    else{const inner=node.command.match(/\s--\s+((?:\S*\/)?(?:ba|z|da|k|fi)?sh\s.*)$/),script=inner?shellScript(inner[1]):'';if(script)return script;}
     const child=rows.filter(row=>row.ppid===node.pid).sort((a,b)=>(b.elapsed??0)-(a.elapsed??0))[0];
     if(!child)break;node=child;
   }
-  if(!WRAPPER.test(node.command))return node.command;
-  const evaluated=node.command.match(/\beval\s+(['"])([\s\S]*?)\1/);if(evaluated)return evaluated[2];
-  const wrapped=node.command.match(/\s-\w*c\s+(.+)$/);return wrapped?wrapped[1]:node.command;
+  return node.command;
 }
 
 /**
