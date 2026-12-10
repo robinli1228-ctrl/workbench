@@ -5,7 +5,7 @@ import {join} from 'node:path';
 
 export const fsFenced=health=>['stalled','restart_pending'].includes(health?.state);
 // Shared admission classification: control/ack/stop paths remain available while disk work is fenced.
-export const fileQuery=action=>!['native_takeover_state','media_rate','cli_capacity','native_turn_stop','terminal_stop','terminal_release','native_takeover_release','native_agent_switch_state','media_stream_cancel','cli_session_stop','queue_verification','folder_grant_cancel'].includes(action);
+export const fileQuery=action=>!['native_takeover_state','media_rate','cli_capacity','native_turn_stop','terminal_stop','terminal_release','native_takeover_release','native_agent_switch_state','media_stream_cancel','cli_session_stop','queue_verification','folder_grant_cancel','run_processes'].includes(action);
 export function restartAllowed({env=process.env,ppid=process.ppid,history=[],now=Date.now()}={}){
  const recent=history.filter(t=>Number.isFinite(t)&&now-t<6*3600000&&t<=now);
  const managed=env.WORKER_FS_STALL_RESTART==='1'||ppid===1&&Boolean(env.INVOCATION_ID||env.XPC_SERVICE_NAME&&env.XPC_SERVICE_NAME!=='0');

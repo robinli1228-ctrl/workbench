@@ -106,7 +106,7 @@ export function createRoleRefresh({api,refreshState,getData,getProject,button,fe
 }
 
 // Keep committed paragraphs separate from the incomplete segment: a CLI snapshot can replace either.
-function streamBuffer() { return { committed:'', lastParagraph:'', pending:'', tool:'' }; }
+function streamBuffer() { return { committed:'', lastParagraph:'', pending:'', tool:'', command:'' }; }
 function appendEvent(buffer,event) {
   const p=event.payload||{}, text=p.text||p.message||'';
   if(event.type==='text')buffer.pending+=text;
@@ -119,10 +119,15 @@ function appendEvent(buffer,event) {
       }
       buffer.pending='';
     }
-  }else if(event.type==='tool')buffer.tool=p.text||p.name||'Working';
+  }else if(event.type==='tool'){
+    buffer.tool=p.text||p.name||'Working';
+    // A running command is named by what it runs (its first line), not only by the tool that runs it ("run_command").
+    const command=p.item&&typeof p.item==='object'&&!['completed','failed'].includes(p.item.status)?classifyStep(p.item).command:null;
+    buffer.command=typeof command==='string'&&command.trim()?command.trim().split('\n')[0].slice(0,120):'';
+  }
 }
 function streamBody(buffer){
-  return (buffer.committed+(buffer.committed&&buffer.pending?'\n\n':'')+buffer.pending).trim() || (buffer.tool?t('{tool}…',{tool:buffer.tool}):'');
+  return (buffer.committed+(buffer.committed&&buffer.pending?'\n\n':'')+buffer.pending).trim() || (buffer.command?t('Running: {command}',{command:buffer.command}):buffer.tool?t('{tool}…',{tool:buffer.tool}):'');
 }
 
 /** Reconstruct text for a saved event window or a newly selected post-answer segment. */
@@ -1300,7 +1305,7 @@ export function createRoomUI({ api, documentPreview, refreshState, openTask, sto
     }
     col.append(bubble);
     const alert=run&&data.runAlerts?.find(a=>a.id===run.id);
-    if(alert)bubble.append(create('p','run-alert',alert.reason));
+    if(alert)bubble.append(create('p','run-alert',alert.detail||alert.reason));
     const approvals = run ? renderApprovalsInline(run) : null;
     if (approvals) col.append(approvals);
     const actions = [],stateActions=[];

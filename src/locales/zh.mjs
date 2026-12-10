@@ -1316,6 +1316,11 @@ mode 为 parallel 或 serial；purpose 为 plan/audit/develop/test/merge/migrati
   // src/run-monitor.mjs
   'runMonitor.deviceOfflineExecutionStateNeeds': '设备离线，执行现场待核对；不会自动重派',
   'runMonitor.noRunEventsForOver': '超过 10 分钟无运行事件，可能仍在工具执行；请检查日志和进程',
+  'runMonitor.commandBusy': '超过 10 分钟无运行事件。命令仍在运行（已 {minutes} 分钟，CPU 在用）：{command}',
+  'runMonitor.commandIdle': '超过 10 分钟无运行事件。命令已运行 {minutes} 分钟，目前没有用 CPU，可能在等待输入或网络响应：{command}',
+  'runMonitor.commandStopped': '超过 10 分钟无运行事件。命令被暂停（可能在等终端输入，已 {minutes} 分钟）：{command}',
+  'runMonitor.noCommand': '超过 10 分钟无运行事件。CLI 在运行，但没有正在执行的命令，可能在等模型回复',
+  'runMonitor.processGone': '超过 10 分钟无运行事件，CLI 进程已不在；这一轮可能已中断',
   // src/run-reports.mjs
   'runReports.reportCanOnlyBeSubmitted': '只能为当前活动执行提交报告',
   'runReports.businessReportNotRecordedDiscussion': '未登记业务报告：当前正在讨论或已发问等待。请按本轮要求 reply/resolve 后结束，等待中的业务回合直接结束；需要用户补充的信息留给原业务续接回合报告。',
@@ -1802,6 +1807,7 @@ wb 表示这个完整前缀；每次调用都使用本轮前缀，不复用历�
 - 收到新消息时先判断：是对你手上任务的补充，就并入继续做；是新的任务，就按新任务处理。
 - 按任务计划做事：每完成一步就标记该步骤完成；下一步自己能做就接着做，计划指定了别人或自己做不了才转交，转交前更新任务说明里的交接内容；整个任务做完再把它标为完成。
 - 转交给你的任务，你就是负责人：自己推进到底，按下面的审核规则安排审核，做完直接回复用户结论。
+- 预计超过几分钟的命令放到后台运行，输出写进日志文件，隔一会儿看一次日志，不要让一条命令长时间没有动静；网络请求要设超时。
 
 工作目录：
 - 项目开启同步后，项目文件夹里的文件会在设备之间自动同步；.git、.worktrees、构建产物等 Git 忽略的文件不同步，范围见 wb help sync。直接在绑定目录里改，不要自己建 worktree；平台安排你在隔离执行目录（.worktrees/run-*）里工作时，就在那里做，不要删它。
@@ -2027,6 +2033,7 @@ wb 表示这个完整前缀；每次调用都使用本轮前缀，不复用历�
   'connection.restored': '设备 {device} 已恢复连接。',
   'connection.restoredStopped': '设备 {device} 已恢复连接。{roles} 因为断线停下了，可以让它继续。',
   'connection.separator': '、',
+  "stallCheck.processFacts": "设备上的进程实况（{time}）：{detail}",
   "stallCheck.task": "【无进展核查】{role} 的这一轮（{runId}）已经超过 10 分钟没有任何输出，最后一次输出在 {last}。它的回答还没有结束。\n这是只读核查，不要修改文件、执行修复或开展新工作。\n先用 wb history read {runId} 看它在做什么、卡在哪里。还在正常工作（例如长时间编译）就不处理；看不出来或需要停下时，不要自己停它，在群里请用户决定。\n这是后台核查，只在最后用 wb note 在群里说一句结论（一句话），不要发别的消息。",
   "stallCheck.taskAwaiting": "【无进展核查】{role} 的这一轮（{runId}）已经超过 10 分钟没有任何输出，最后一次输出在 {last}。它的回答在 {since} 已经结束，但还有后台命令没结束，这一轮因此一直显示执行中：\n{tasks}\n这是只读核查，不要修改文件、执行修复或开展新工作。\n先用 wb history read {runId} 看这些后台命令是做什么的。如果它们已经没用（例如在等永远不会来的输入，或者活已经用别的办法做完了），用 wb run finish {runId} 收尾：保留它的回答、这一轮记为完成，并结束这些后台命令；如果它们还在做有用的事，就不处理；判断不了就在群里请用户决定。\n这是后台核查，只在最后用 wb note 在群里说一句结论（一句话），不要发别的消息。",
   "stallCheck.noTaskDetails": "（没有拿到后台命令的说明）",

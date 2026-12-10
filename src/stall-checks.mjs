@@ -13,7 +13,8 @@ import {conversationIdOf} from './group-conversations.mjs';
 export function dispatchStallChecks(db,rooms){
   let changed=false;
   for(const alert of db.openRunAlerts()){
-    if(alert.kind!=='silent'||alert.checkMessageId)continue;
+    // The check waits for the alert's look at the processes (or its failure), so it carries what is actually running.
+    if(alert.kind!=='silent'||alert.checkMessageId||!alert.probedAt)continue;
     // One check per turn: a long, quiet build the supervisor chose to leave alone is not raised again every ten minutes.
     const run=db.get('runs',alert.id);if(!run||terminal.has(run.status)||!run.roleId||run.stallCheckId)continue;
     const project=db.get('projects',run.projectId),supervisor=project?.supervisorRoleId?db.get('roles',project.supervisorRoleId):null;
@@ -32,5 +33,7 @@ export function dispatchStallChecks(db,rooms){
 export function stallCheckText(db,run){
   const role=db.get('roles',run.roleId)?.name||run.roleSnapshot?.name||run.roleId,waiting=run.awaitingBackground;
   const tasks=(waiting?.tasks||[]).map(task=>`- ${task.description||task.id}${task.type?` (${task.type})`:''}`).join('\n');
-  return tr(waiting?'stallCheck.taskAwaiting':'stallCheck.task',{role,runId:run.id,last:run.updatedAt||run.createdAt||'-',since:waiting?.since||'-',tasks:tasks||tr('stallCheck.noTaskDetails')});
+  const text=tr(waiting?'stallCheck.taskAwaiting':'stallCheck.task',{role,runId:run.id,last:run.updatedAt||run.createdAt||'-',since:waiting?.since||'-',tasks:tasks||tr('stallCheck.noTaskDetails')});
+  const alert=db.get('runAlerts',run.id);
+  return alert?.detail?`${text}\n\n${tr('stallCheck.processFacts',{time:alert.probedAt||'-',detail:alert.detail})}`:text;
 }

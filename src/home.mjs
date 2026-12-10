@@ -44,6 +44,7 @@ import {recentProjectArtifacts,recordedArtifactPath} from './run-artifacts.mjs';
 import {RecentOutputs} from './recent-outputs-cache.mjs';
 import {deviceAccessFor,normalizeDeviceAccess} from './device-access.mjs';
 import {createDeviceOperations} from './device-operations-home.mjs';
+import {silentRunDetail} from './run-processes.mjs';
 import {folderProjectIds,ownerBindings} from './shared-folder.mjs';
 import {ProjectFiles} from './project-files.mjs';
 import {MediaStreams,MEDIA_CACHE_CONTROL,cachedMediaAllowed} from './media-streams.mjs';
@@ -2146,7 +2147,24 @@ const sessionQueueTimer=setInterval(()=>{try{queuePump.tick();void queuePump.rec
 const terminalMonitor=setInterval(()=>{void reconcileTerminals();},15000);terminalMonitor.unref();
 const sourceSyncTimer=setInterval(()=>{void sourceSync.tick().catch(e=>console.error(e.message));},1000);sourceSyncTimer.unref();
 const pushScanner=setInterval(()=>{try{pushNotifications.scan();}catch(e){console.error(tr('push.sendFailedLog'),e.message);}},3000);pushScanner.unref();
-const progressMonitor=setInterval(()=>{const flagged=inspectRunProgress(db,online),checked=dispatchStallChecks(db,rooms);if(flagged||checked)change();},60000);progressMonitor.unref();
+// A quiet turn's silence alert gets one look at its processes on the device (again after ten more quiet minutes), and the
+// supervisor's stall check waits for that look so it carries the facts (run-processes.mjs).
+const probingRuns=new Set();
+async function probeQuietRuns(now=Date.now()){
+  let changed=false;
+  const due=db.openRunAlerts().filter(a=>a.kind==='silent'&&!probingRuns.has(a.id)&&(!a.probedAt||now-Date.parse(a.probedAt)>=10*60*1000));
+  await Promise.all(due.map(async alert=>{
+    const run=db.get('runs',alert.id),worker=run&&db.get('workers',run.nodeId),mark=patch=>{const current=db.get('runAlerts',alert.id);
+      if(current?.status==='open'&&current.createdAt===alert.createdAt){db.put('runAlerts',{...current,probedAt:new Date().toISOString(),...patch});changed=true;}};
+    if(!run||terminal.has(run.status)||!online(run.nodeId)||worker?.capabilities?.runProcesses!==1){if(!alert.probedAt)mark({});return;}
+    probingRuns.add(alert.id);
+    try{mark({detail:silentRunDetail(await workerQuery({nodeId:run.nodeId,projectId:run.projectId},'run_processes',{runId:run.id},15000))||null});}
+    catch{mark({});}
+    finally{probingRuns.delete(alert.id);}
+  }));
+  return changed;
+}
+const progressMonitor=setInterval(()=>{void (async()=>{const flagged=inspectRunProgress(db,online),probed=await probeQuietRuns(),checked=dispatchStallChecks(db,rooms);if(flagged||probed||checked)change();})().catch(error=>console.error('Run monitor:',error.message));},60000);progressMonitor.unref();
 const usageCollector = setInterval(() => { for(const nodeId of sockets.keys())collectUsage(nodeId); }, 6*60*60*1000);
 server.listen(port, host, () => console.log(tr('home.agentWorkbenchHttpData', { host, port, data })));
 for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => { chatScheduling.close();linkRecovery.close();clearInterval(heartbeat); clearInterval(chatScheduler); clearInterval(terminalMonitor); clearInterval(usageCollector); usageRetry.stop(); for (const ws of wss.clients) ws.terminate(); for (const r of viewers) r.end(); server.close(() => { db.close(); process.exit(0); }); });
