@@ -33,12 +33,21 @@ export function boundedBootValue(key,value,budget=4*1024*1024){
   if(fits(value,budget))return value;
   if(key!=='state'||!value?.state)return null;
   const state=value.state,tasks=state.tasks||[],runs=state.runs||[];
-  const active=new Set(tasks.filter(t=>!terminal(t.status)).map(t=>t.id));
+  const active=new Set(tasks.filter(t=>!terminal(t.status)&&!['completed','blocked'].includes(t.status)).map(t=>t.id));
   for(const run of runs)if(!terminal(run.status))active.add(run.taskId);
   const recent=tasks.filter(t=>!active.has(t.id)).sort((a,b)=>new Date(b.createdAt||0)-new Date(a.createdAt||0));
   for(let count=50;;count=Math.floor(count/2)){
     const keep=new Set([...active,...recent.slice(0,count).map(t=>t.id)]);
-    const candidate={...value,cursor:null,partial:true,state:{...state,tasks:tasks.filter(t=>keep.has(t.id)),runs:runs.filter(r=>keep.has(r.taskId)||!terminal(r.status))}};
+    const snapshot={...state,tasks:tasks.filter(t=>keep.has(t.id)),runs:runs.filter(r=>keep.has(r.taskId)||!terminal(r.status))};
+    // Historical requests and reports can outweigh the retained runs. Keep their visible links and outstanding requests.
+    const requestIds=new Set([...snapshot.tasks,...snapshot.runs].map(row=>row.requestId).filter(Boolean));
+    const runIds=new Set(snapshot.runs.map(run=>run.id));
+    if(state.requests)snapshot.requests=state.requests.filter(r=>requestIds.has(r.id)||keep.has(r.taskId)||!terminal(r.status));
+    if(state.runReports)snapshot.runReports=state.runReports.filter(r=>runIds.has(r.runId??r.id)||requestIds.has(r.requestId));
+    if(state.approvals)snapshot.approvals=state.approvals.filter(a=>runIds.has(a.runId)||!['answered','expired','approved','rejected'].includes(a.status));
+    const planIds=new Set([...snapshot.runs,...snapshot.tasks].map(row=>row.planId).filter(Boolean));
+    if(state.executionPlans)snapshot.executionPlans=state.executionPlans.filter(p=>planIds.has(p.id)||runIds.has(p.sourceRunId)||!['completed','completed_with_issues','blocked','succeeded','failed','cancelled'].includes(p.status));
+    const candidate={...value,cursor:null,partial:true,state:snapshot};
     if(fits(candidate,budget))return candidate;
     if(!count)return null;
   }

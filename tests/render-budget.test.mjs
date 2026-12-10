@@ -28,3 +28,21 @@ test('ID lookup reuses immutable arrays and preserves first matching row',async(
  const {rowIndex}=await import('../public/render-budget.js');const a={id:'x',text:'first'},b={id:'x',text:'second'},rows=[a,b];
  assert.equal(rowIndex(rows).get('x'),a);assert.equal(rowIndex(rows),rowIndex(rows));assert.equal(rowIndex([b]).get('x'),b);assert.equal(rowIndex().size,0);
 });
+
+test('real task states and secondary history fit a partial workspace snapshot',()=>{
+ const tasks=[{id:'live',status:'in_progress',requestId:'req'}];
+ const runs=[{id:'live-run',taskId:'live',status:'running'}];
+ const requests=[{id:'req',taskId:'live',status:'running'}],approvals=[],executionPlans=[],runReports=[];
+ for(let i=0;i<100;i++){
+   tasks.push({id:'t'+i,status:i%2?'completed':'blocked',createdAt:new Date(i*1000).toISOString()});
+   requests.push({id:'q'+i,taskId:'t'+i,status:'succeeded',detail:'x'.repeat(800)});
+   approvals.push({id:'a'+i,runId:'r'+i,status:'answered',answer:'x'.repeat(500)});
+   executionPlans.push({id:'p'+i,status:'completed_with_issues',detail:'x'.repeat(300)});
+   runReports.push({id:'r'+i,requestId:'q'+i,detail:'x'.repeat(400)});
+ }
+ const value={cursor:'live',state:{tasks,runs,requests,approvals,executionPlans,runReports}};
+ const saved=boundedBootValue('state',value,20000);
+ assert.equal(saved?.partial,true);assert.equal(saved.cursor,null);
+ assert.ok(saved.state.requests.some(r=>r.id==='req'));assert.ok(saved.state.runs.some(r=>r.id==='live-run'));
+ assert.ok(saved.state.tasks.length<tasks.length);assert.equal(value.state.requests.length,101);
+});
