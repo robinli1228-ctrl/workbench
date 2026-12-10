@@ -691,6 +691,7 @@ function pageFileMap() {
   files['/jump-to-bottom.js']='jump-to-bottom.js';
   files['/last-place.js']='last-place.js';
   files['/boot-cache.js']='boot-cache.js';
+  files['/render-budget.js']='render-budget.js';
   files['/auto-save.js']='auto-save.js';
   files['/notification-settings.js']='notification-settings.js';
   files['/back-navigation.js']='back-navigation.js';

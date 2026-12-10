@@ -1,3 +1,4 @@
+import {boundedBootValue} from './render-budget.js';
 import {share} from './share-mode.js';
 
 /**
@@ -43,15 +44,17 @@ export async function bootRead(key,patience=400){
 export async function bootWrite(key,value){
   if(share||expired())return;
   try{
-    if(JSON.stringify(value).length>MAX_BYTES){await bootForget(key);return;}
+    const bounded=boundedBootValue(key,value,MAX_BYTES);
+    if(!bounded){await bootForget(key);return false;}
     await transaction('readwrite',store=>{
-      store.put({key,savedAt:Date.now(),value});
+      store.put({key,savedAt:Date.now(),value:bounded});
       const count=store.count();
       count.onsuccess=()=>{let extra=count.result-KEEP;if(extra<=0)return;
         const cursor=store.index('savedAt').openKeyCursor();
         cursor.onsuccess=()=>{const c=cursor.result;if(!c||extra<=0)return;store.delete(c.primaryKey);extra--;c.continue();};};
     });
-  }catch{}
+    return true;
+  }catch{return false;}
 }
 export async function bootForget(key){try{await transaction('readwrite',store=>{store.delete(key);});}catch{}}
 /** Access ended (a refused read, an expired login, a guest's session): nothing saved by earlier visits stays in this browser, the native-session history copies included. */

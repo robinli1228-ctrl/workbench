@@ -1,6 +1,6 @@
-const CACHE = 'agent-workbench-static-v233-group-branch-folders';
+const CACHE = 'agent-workbench-static-v234-branch-folders-and-render';
 const STATIC = [
-  '/device-transport.js',
+  '/render-budget.js', '/device-transport.js',
   '/native-side-ask.js', '/group-side-ask.js', '/source-sync-audit.js',
   '/conversation-tasks.js', '/conversation-task-state.js',
   '/remote-access-settings.js',
