@@ -38,7 +38,8 @@ export function parsePs(output){
  */
 export function maskCommand(command){
   return String(command||'')
-    .replace(/((?:Bearer|Basic)\s+)\S+/gi,'$1***')
+    .replace(/(Authorization:\s*\w+\s+)\S+/gi,'$1***')
+    .replace(/((?:Bearer|Basic)\s+)(?!\*\*\*)\S+/gi,'$1***')
     .replace(/\b([\w.-]*(?:key|token|secret|passw(?:or)?d|pwd)[\w.-]*\s*[:=]\s*)(?!\*\*\*)("[^"]*"|'[^']*'|\S+)/gi,'$1***')
     .replace(/(\s--?[\w-]*(?:key|token|secret|passw(?:or)?d)[\w-]*\s+)(?!-)\S+/gi,'$1***')
     .replace(/(\/\/[^\s/:@]+:)[^\s/@]+@/g,'$1***@')
@@ -47,17 +48,20 @@ export function maskCommand(command){
     .slice(0,RUN_PROCESS_LIMITS.command);
 }
 
+// CLIs run commands through wrappers (Claude: bash -c with a shell snapshot; Codex on macOS: sandbox-exec; env, nohup...).
+const WRAPPER=/^(?:\S*\/)?(?:(?:ba|z|da|k|fi)?sh\s+-\w*c|sandbox-exec\b|env\b|nohup\b|timeout\b|nice\b|stdbuf\b)/;
 async function listProcesses(){const {stdout}=await exec('ps',['-ww','-A','-o','pid=,ppid=,etime=,time=,stat=,command='],{timeout:5000,maxBuffer:16*1024*1024});return parsePs(stdout);}
 // Linux counts CPU in clock ticks (usually 100 a second) in /proc; ps there rounds to whole seconds, too coarse for a sample.
 async function linuxCpu(pid){try{const stat=await readFile(`/proc/${pid}/stat`,'utf8');const fields=stat.slice(stat.lastIndexOf(')')+2).split(' ');return (Number(fields[11])+Number(fields[12]))/100;}catch{return null;}}
 
 /**
- * The turn's commands under `rootPid` (the CLI): only processes started after `startedAt` count, so helpers (MCP servers)
- * and leftovers of earlier turns of a kept-alive CLI do not stand in for the command. Each top-level command of the turn
- * (newest first) carries its whole subtree's activity in the sample: CPU used by any of its processes, a process that
- * appeared (its CPU counts whole) or one that ended.
+ * The turn's commands under `rootPid` (the CLI): only processes started after `startedAt` count, and not those started
+ * within `helperWindowMs` of the CLI itself, so helpers (MCP servers) and leftovers of earlier turns of a kept-alive CLI do
+ * not stand in for the command. Each top-level command of the turn (newest first) carries its whole subtree's activity in
+ * the sample: CPU used by any of its processes, a process that appeared (its CPU counts whole) or one that ended. It is
+ * named by what it runs below shell and sandbox wrappers (`commandName`).
  */
-export async function runProcesses(rootPid,{startedAt=null,platform=process.platform,list=listProcesses,cpu=platform==='linux'?linuxCpu:null,sampleMs=RUN_PROCESS_LIMITS.sampleMs,sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms)),now=()=>Date.now()}={}){
+export async function runProcesses(rootPid,{startedAt=null,helperWindowMs=10000,platform=process.platform,list=listProcesses,cpu=platform==='linux'?linuxCpu:null,sampleMs=RUN_PROCESS_LIMITS.sampleMs,sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms)),now=()=>Date.now()}={}){
   if(platform==='win32')return {supported:false};
   const since=Date.parse(startedAt||'')||null;
   const tree=rows=>{
@@ -70,9 +74,13 @@ export async function runProcesses(rootPid,{startedAt=null,platform=process.plat
   const sample=async rows=>new Map(await Promise.all(rows.map(async row=>[row.pid,cpu?await cpu(row.pid):row.cpu])));
   const before=tree(first),beforeCpu=await sample(before);
   await sleep(sampleMs);
-  const at=now(),after=tree(await list()),afterCpu=await sample(after);
-  // A process belongs to the turn when it started after the turn did (a few seconds of slack for clocks and rounding).
-  const ofTurn=row=>since===null||row.elapsed===null||at-row.elapsed*1000>=since-5000;
+  const second=await list(),at=now(),after=tree(second),afterCpu=await sample(after),rootRow=second.find(row=>row.pid===rootPid);
+  // A process belongs to the turn when it started after the turn did (a few seconds of slack for clocks and rounding), and
+  // not together with a CLI started for this turn (its MCP servers and other helpers start within seconds of it, directly;
+  // a command the model asked for that soon still runs through a shell wrapper and counts).
+  const cliStart=rootRow?.elapsed!=null?at-rootRow.elapsed*1000:null;
+  const helper=(row,start)=>cliStart!==null&&start!==null&&start-cliStart<helperWindowMs&&!WRAPPER.test(row.command);
+  const ofTurn=row=>{const start=row.elapsed===null?null:at-row.elapsed*1000;return (since===null||start===null||start>=since-5000)&&!helper(row,start);};
   const turn=after.filter(ofTurn),beforeIds=new Set(before.map(row=>row.pid)),afterIds=new Set(after.map(row=>row.pid));
   const commands=[...new Set(turn.map(row=>row.top))].map(top=>{
     const head=after.find(row=>row.pid===top),members=after.filter(row=>row.top===top);
@@ -82,9 +90,21 @@ export async function runProcesses(rootPid,{startedAt=null,platform=process.plat
       const was=beforeCpu.get(row.pid),is=afterCpu.get(row.pid);
       if(!beforeIds.has(row.pid)){changed=true;cpuDeltaSec+=is??0;}else if(was!=null&&is!=null)cpuDeltaSec+=Math.max(0,is-was);
     }
-    return {pid:head.pid,elapsedSec:head.elapsed,stat:head.stat,command:maskCommand(head.command),processes:members.length,cpuDeltaSec,changed};
+    return {pid:head.pid,elapsedSec:head.elapsed,stat:head.stat,command:maskCommand(commandName(head,after)),processes:members.length,cpuDeltaSec,changed};
   }).filter(Boolean).sort((a,b)=>(a.elapsedSec??Infinity)-(b.elapsedSec??Infinity)).slice(0,RUN_PROCESS_LIMITS.processes);
   return {supported:true,running:true,commands,sampleMs};
+}
+
+/** What a top-level command runs: below wrappers its oldest child (not a short-lived one), else the wrapped command text. */
+export function commandName(head,rows){
+  let node=head;
+  for(let depth=0;depth<5&&WRAPPER.test(node.command);depth++){
+    const child=rows.filter(row=>row.ppid===node.pid).sort((a,b)=>(b.elapsed??0)-(a.elapsed??0))[0];
+    if(!child)break;node=child;
+  }
+  if(!WRAPPER.test(node.command))return node.command;
+  const evaluated=node.command.match(/\beval\s+(['"])([\s\S]*?)\1/);if(evaluated)return evaluated[2];
+  const wrapped=node.command.match(/\s-\w*c\s+(.+)$/);return wrapped?wrapped[1]:node.command;
 }
 
 /**
