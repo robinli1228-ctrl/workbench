@@ -1,3 +1,4 @@
+import {rowIndex} from './render-budget.js';
 import {bootRead,bootWrite,savedLater} from './boot-cache.js';
 import {copyText,pendingAction,bindCopyFeedback,bindPendingAction} from './role-icons.js';
 import {renderRetiredCommandWarning} from './retired-commands.js';
@@ -1494,12 +1495,12 @@ export function createRoomUI({ api, documentPreview, refreshState, openTask, sto
    * a message costs only this string.
    */
   function messageSignature(m,messages){
-    const run=m.runId?data.runs?.find(r=>r.id===m.runId)||null:null,task=run&&data.tasks?.find(item=>item.id===run.taskId)||null;
-    const replyDirection=dialogueReplyDirection(m,messages,data),source=m.replyToId?m.replySource||messages.find(q=>q.id===m.replyToId)||null:null;
+    const run=m.runId?rowIndex(data.runs).get(m.runId)||null:null,task=run&&rowIndex(data.tasks).get(run.taskId)||null;
+    const replyDirection=dialogueReplyDirection(m,messages,data),source=m.replyToId?m.replySource||rowIndex(messages).get(m.replyToId)||null:null;
     let discussion=null;try{discussion=JSON.stringify(discussionDisplay(m,data));}catch{return null;}
     // The owner's current user name is part of how a person's card looks, so renaming redraws the kept cards.
-    return JSON.stringify([getLanguage(),scopeId,projectId,Boolean(openSideAsk),String(data.settings?.ownerName||''),m,run,task,run&&(data.runReports?.find(r=>r.id===run.id)||null),
-      m.sender==='agent'?(data.roles||[]).find(r=>r.id===m.roleId)||null:null,source&&[source.id,source.senderName,source.text,source.attachments],
+    return JSON.stringify([getLanguage(),scopeId,projectId,Boolean(openSideAsk),String(data.settings?.ownerName||''),m,run,task,run&&(rowIndex(data.runReports).get(run.id)||null),
+      m.sender==='agent'?rowIndex(data.roles).get(m.roleId)||null:null,source&&[source.id,source.senderName,source.text,source.attachments],
       replyDirection,discussion,messageRecipients(m,replyDirection).map(r=>[r.id,r.name]),messageCardMeta(m),m.runId?filePathsFor(m.runId):null]);
   }
   // A clicked card may change itself (a busy button, a cleared icon after a failed stop): it is drawn afresh next time.

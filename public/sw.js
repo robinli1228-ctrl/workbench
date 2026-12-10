@@ -1,6 +1,6 @@
-const CACHE = 'agent-workbench-static-v231-release-268';
+const CACHE = 'agent-workbench-static-v233-typing-live-render';
 const STATIC = [
-  '/device-transport.js',
+  '/render-budget.js', '/device-transport.js',
   '/native-side-ask.js', '/group-side-ask.js', '/source-sync-audit.js',
   '/conversation-tasks.js', '/conversation-task-state.js',
   '/remote-access-settings.js',

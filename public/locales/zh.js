@@ -1615,6 +1615,7 @@ export default {
   'Scheduled': '定时',
   'Please select a project': '请选择项目',
   'Please select a valid one-time run time': '请选择有效的单次执行时间',
+  'Show more': '显示更多',
   // settings-page.js
   'Token Usage': 'Token 统计',
   'Scheduled Jobs': '定时任务',

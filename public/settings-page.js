@@ -13,12 +13,13 @@ function selectProjectSettingsTab(root, value) {
 }
 
 /** 项目内分类不走 openSettings，避免切换时触发 prepareSettings 覆盖草稿。 */
-export function initProjectSettingsTabs(root) {
+export function initProjectSettingsTabs(root,onChange=()=>{}) {
   const tabs = [...root.querySelectorAll('[data-project-settings-tab]')];
   tabs.forEach((button, index) => {
     button.addEventListener('click', () => {
       selectProjectSettingsTab(root, button.dataset.projectSettingsTab);
       root.scrollTop = 0;
+      onChange();
     });
     button.addEventListener('keydown', event => {
       const next = event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length - 1
