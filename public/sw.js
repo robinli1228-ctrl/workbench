@@ -1,4 +1,4 @@
-const CACHE = 'agent-workbench-static-v234-branch-folders-and-render';
+const CACHE = 'agent-workbench-static-v236-chat-reading-column';
 const STATIC = [
   '/render-budget.js', '/device-transport.js',
   '/native-side-ask.js', '/group-side-ask.js', '/source-sync-audit.js',
