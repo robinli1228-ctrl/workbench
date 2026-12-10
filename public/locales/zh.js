@@ -4,6 +4,21 @@
  * Brand and product names (Codex, Gitee, GitHub, Windows App, iTerm, ...) are intentionally left as they are inside sentences.
  */
 export default {
+  "Branch into new project": "分支为新项目",
+  "Choose a name and working folder": "设置新项目名称和工作目录",
+  "New chat in this project": "在当前项目中新建群聊",
+  "Both projects edit the same files. Each keeps its own name and chat history.": "两个项目共用同一份文件，各自保留项目名称和聊天记录。",
+  "{name} (branch)": "{name}（分支）",
+
+  "Working folder": "工作目录",
+  "Use the same folder": "沿用原文件夹",
+  "Copy project files into a new folder": "复制项目文件到新文件夹",
+  "Creates an independent project with the same team and fresh chat history.": "创建独立项目，沿用角色配置，群聊从空白开始。",
+  "Choose new folder": "设置新文件夹",
+  "Copies each participating device’s project files and project documents into its own new folder. Skips Git metadata (the copy cannot commit or deliver), dependencies in node_modules, other Workbench state and symbolic links.": "将各参与设备上的项目文件和项目文档复制到各自的新目录。跳过 Git 元数据（副本不能提交或交付）、node_modules 依赖、其他工作台状态和符号链接。",
+  "{count} files copied": "已复制 {count} 个文件",
+  "Upgrade Home before copying project files.": "请升级 Home 后再复制项目文件。",
+
   "Connection diagnostics": "连接诊断",
   'Automatic restart requires a managed service':'自动重启需要受管服务',
   'Automatic restart limit reached':'已达自动重启次数上限',

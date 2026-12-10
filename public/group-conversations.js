@@ -14,7 +14,8 @@ export function createGroupConversationUI({api,getSelection,onCreated,onCopyTeam
   form.append(label,note,error,save);dialog.append(header,form);document.body.append(dialog);
   let source=null,requestId=null,busy=false;
   close.onclick=()=>dialog.close();copy.onclick=()=>{const selection=getSelection();if(selection?.projectId)onCopyTeam?.({...selection});};
-  branch.onclick=()=>open();
+  document.querySelector('#new-project-chat').onclick=()=>open();
+  branch.onclick=()=>{const selection=getSelection();if(selection?.projectId)onCopyTeam?.(selection,{branch:true});};
   form.onsubmit=async event=>{
     event.preventDefault();if(busy||!title.value.trim())return;
     busy=true;save.disabled=true;error.textContent='';requestId||=crypto.randomUUID();
@@ -25,7 +26,7 @@ export function createGroupConversationUI({api,getSelection,onCreated,onCopyTeam
   };
   function open(selection=getSelection()){
     if(!selection?.projectId||busy)return;
-    source={...selection};requestId=null;heading.textContent=t('Branch into new chat');title.value='';error.textContent='';
+    source={...selection};requestId=null;heading.textContent=t('New chat in this project');title.value='';error.textContent='';
     if(!dialog.open)dialog.showModal();
     title.focus();
   }

@@ -56,6 +56,7 @@ import { startAgentBridge, agentProcessEnv, canSendAgentOperation, agentOperatio
 import { QueueSlots,terminalDeliveryFacts } from './session-queue-worker.mjs';
 import { TurnStates } from './session-queue-adapters.mjs';
 import { outboxBatch } from './worker-outbox.mjs';
+import { branchProjectFolder } from './project-folder-branch.mjs';
 import { prepareProjectSpace } from './project-space.mjs';
 import { publishProjectDelivery, fetchExecutionDeliveries } from './project-delivery.mjs';
 import { collectCcusageReport } from './token-usage.mjs';
@@ -314,7 +315,9 @@ async function command(m) {
   }
   // Admission and the starting Run below are synchronous: either a sync owns its lease, or this Run blocks apply.
   // Keep the same command/session pinned while capacity or the actual file-operation lease is occupied.
-  const syncBusy=c.type==='launch'&&!sourceSync.worker.canStart(m.run.projectId);
+  // A sync writing a shared folder (reserved under its owner) holds launches of every project bound to it.
+  const folderProjects=Array.isArray(m.folderProjectIds)?m.folderProjectIds.filter(id=>typeof id==='string'):[];
+  const syncBusy=c.type==='launch'&&[m.run.projectId,...folderProjects].some(id=>!sourceSync.worker.canStart(id));
   if(c.type==='launch'&&!db.get('runs',c.runId)&&(occupiedSlots()>=capacity||syncBusy||fsBlocked()||quitting)) {
     db.put('commands',{id:c.id,signature,runId:c.runId,type:c.type,deferred:true});
     send({type:'launch_deferred',id:c.id,runId:c.runId,...(fsBlocked()?{reason:'fs_stalled'}:syncBusy?{reason:'sync_busy'}:{})});return;
@@ -354,7 +357,7 @@ async function command(m) {
       const discussionEnabled=supportsDiscussion({capabilities:discussionCapabilities(),runtimes},m.run.roleSnapshot?.runtime,m.run.roleSnapshot?.model);
       if((discussionTurn||m.run.discussionProtocol===2)&&(!discussionEnabled||m.run.discussionProtocol!==2))throw new Error(tr('worker.discussionProtocolV2NotEnabled'));
       if (homeDisconnected) throw new Error(tr('worker.homeNotConnected'));
-      if(!sourceSync.worker.canStart(m.run.projectId))throw syncError('sync_busy');
+      if([m.run.projectId,...(Array.isArray(m.folderProjectIds)?m.folderProjectIds:[])].some(id=>typeof id==='string'&&!sourceSync.worker.canStart(id)))throw syncError('sync_busy');
       if (projectTerminalLock(db,m.run.projectId,identity.nodeId)) throw new Error(tr('worker.projectUnderManualTerminalTakeover'));
       turnStates.begin({...m.run,runtime:m.run.roleSnapshot?.runtime});
       if (m.run.nodeId !== identity.nodeId) throw new Error(tr('worker.assignmentDoesNotBelongMachine'));
@@ -737,7 +740,7 @@ async function query(m,emit=send) {
   const modifies=['repository_setup','repository_align','execution_receive','execution_baseline_advance','terminal_prepare','terminal_new','native_terminal_prepare','native_agents_md_write','native_session_branch','native_session_delete'].includes(m.action)&&!(m.action==='native_session_delete'&&m.path?.dryRun===true);
   const guarded=['source_inspect','source_read','read_query','project_file','file','document','artifact_source','collaboration_documents','device_read'].includes(m.action);
   const fileQuery=isFileQuery(m.action);
-  const filePath=typeof m.path==='string'?m.path:m.path?.path||m.path?.input?.path||m.path?.source?.root||m.path?.root||m.path?.workspace;
+  const filePath=typeof m.path==='string'?m.path:m.path?.path||m.path?.input?.path||m.path?.sourceRoot||m.path?.source?.root||m.path?.root||m.path?.workspace;
   // A command (wb device run) may take minutes by design; it is not a slow file request.
   const queryDone=fileQuery&&m.action!=='device_run'?traceFileWait(m.id,m.action,filePath):null;
   const reply=result=>send(guarded?budgetReadReply({id:m.id,result}).message:{type:'reply',id:m.id,result});
@@ -1071,8 +1074,9 @@ async function query(m,emit=send) {
         ?await folderAccess.run({scope:input.folderCandidate.scope,active:true,previewOnly:true,grant:input.folderCandidate},()=>projectRoot(input.workspace))
         :await projectRoot(history?.workspace||input.workspace);
       const projectIds=new Set();
-      for(const binding of input.bindings||[]){const root=await realpath(binding.localRoot).catch(()=>null);if(root&&(inside(root,workspace)||inside(workspace,root)))projectIds.add(binding.projectId);}
-      const owner=nativeTerminalProject(db,{nodeId:identity.nodeId,runtime,sessionId:input.sessionId,folderProjectIds:[...projectIds],managedProjectIds:input.managedProjectIds||[]});
+      const shared=[];
+      for(const binding of input.bindings||[]){const root=await realpath(binding.localRoot).catch(()=>null);if(root&&(inside(root,workspace)||inside(workspace,root))){projectIds.add(binding.projectId);if(Array.isArray(binding.sharedWith))shared.push(...binding.sharedWith);}}
+      const owner=nativeTerminalProject(db,{nodeId:identity.nodeId,runtime,sessionId:input.sessionId,folderProjectIds:[...projectIds],managedProjectIds:input.managedProjectIds||[],sharedFolderProjectIds:shared});
       const projectId=owner||input.projectId;
       const assertIdle=()=>assertNativeSessionIdle(db,{nodeId:identity.nodeId,runtime,sessionId:input.sessionId,workspace,projectId,claimId:input.id});
       assertIdle();
@@ -1209,6 +1213,18 @@ async function query(m,emit=send) {
     }
     if (m.action === 'supervisor_directory') {
       send({ type: 'reply', id: m.id, result: await prepareSupervisorDirectory(roots, m.path?.projectId) }); return;
+    }
+    if(m.action==='project_folder_share'){
+      if(homeDisconnected||!m.projectId||m.projectId===m.path.projectId)throw Error('Invalid source project');
+      const {sourceRoot,projectId,creationOperationId}=m.path;
+      const result=await folderAccess.shareBoundFolder('project:'+m.projectId,'project:'+projectId,sourceRoot,creationOperationId);
+      reply({...result,projectId,creationOperationId});return;
+    }
+    if (m.action === 'project_folder_branch') {
+      if(homeDisconnected)throw new Error(tr('worker.homeNotConnected'));
+      const source=await projectRoot(m.path.sourceRoot);
+      send({type:'reply',id:m.id,result:await branchProjectFolder(roots,m.path,source)});
+      return;
     }
     if (m.action === 'project_directory') {
       if (homeDisconnected) throw new Error(tr('worker.homeNotConnected'));
@@ -1359,7 +1375,7 @@ function connect() {
     send({ type: 'register', nativeTurns: nativeTurns?.activeIds?.() || [], node: { id: identity.nodeId, name: process.env.NODE_NAME || hostname(), platform: systemPlatform,link:linkView(),organizerBusy:organizerRunning,
       nodeKind: resolveNodeKind(process.env.NODE_KIND, systemPlatform),softwareVersion,
       remoteDesktopUrl: normalizeRemoteDesktopUrl(process.env.REMOTE_DESKTOP_URL),
-      workspaceRoot:defaultRoot,warmSessions:warmSessions.snapshot(), capabilities: { repositoryAlign:1,timerConditions:process.platform==='win32'?0:1,nativeSearch:1,deviceRead:4,concurrentWrites:1,recordedArtifacts:1,nativeToolDetails:1,reviewDeliveries:1,localFolderSelection:folderAccess.local?1:0,permissionScopes:workerPermissionScopes(systemPlatform),permissionContract:PERMISSION_CONTRACT_VERSION,nativeDefaultFolder:1,nativeProjectFolder:1,nativeAgentsMd:1,groupConversations:1,projectTeamCopy:1,nativeSessions:2,nativeSessionOwnership:1,nativeHistoryPages:1,dataRetention:1,nativeSideAsk:1,groupSideAsk:1,groupSideAskPrevious:1,nativePageInstructions:1,nativeSupplement:1,groupSupplement:1,roleCompaction:1,nativeAgentSwitch:1,nativeTakeover:1,nativeTakeoverRefresh:1,nativePageOpen:1,nativeFiles:1,nativeControls:1,nativeTurns:3,cliRecovery:1,minimalInstructions:1,terminalFresh:1,terminalControl:['darwin','linux'].includes(systemPlatform)?1:0,terminalAutoReturn:1,cliCapacity:1,roleSwitch:1,sourceSync:1,syncLaunchDeferral:1,sourceSyncBatching:1,sourceSyncDirectory:1,sourceSyncMetadataMode:1,sourceSyncOutputs:1,sourceSyncTools:1,sourceSyncChanges:1,projectFiles:1,openProjectFolder:systemPlatform==='darwin'&&resolveNodeKind(process.env.NODE_KIND,systemPlatform)==='local'?1:0,peerStatus:1,...discussionCapabilities(),summaryBatches:1,memoryOrganizer:1,stableInstructions:1,warmSessions:1,gitVersions:1,attachmentTransfer:1,mediaStream:1,mediaPace:1,workspaceGit:1,nativeSessionTitle:1,nativeBranch:1,managedResume:1,sessionTools:1,timerTools:1,terminalResume:1,collaborationTools:2,sessionQueue:2,executionScheduling:1,attachments:1, projectSpace:1, workspaceBindings: true, roomRoles: true, projectBrowser: true, directoryCreate:1, runtimeDiscovery: true, tokenUsage:1, coordinationVersion: 1, projectSetup: 1 }, allowedRoots: roots, runtimes, capacity } });
+      workspaceRoot:defaultRoot,warmSessions:warmSessions.snapshot(), capabilities: { repositoryAlign:1,timerConditions:process.platform==='win32'?0:1,nativeSearch:1,deviceRead:4,concurrentWrites:1,recordedArtifacts:1,nativeToolDetails:1,reviewDeliveries:1,localFolderSelection:folderAccess.local?1:0,permissionScopes:workerPermissionScopes(systemPlatform),permissionContract:PERMISSION_CONTRACT_VERSION,nativeDefaultFolder:1,nativeProjectFolder:1,nativeAgentsMd:1,groupConversations:1,projectFolderShare:1,projectFolderBranch:1,projectTeamCopy:1,nativeSessions:2,nativeSessionOwnership:1,nativeHistoryPages:1,dataRetention:1,nativeSideAsk:1,groupSideAsk:1,groupSideAskPrevious:1,nativePageInstructions:1,nativeSupplement:1,groupSupplement:1,roleCompaction:1,nativeAgentSwitch:1,nativeTakeover:1,nativeTakeoverRefresh:1,nativePageOpen:1,nativeFiles:1,nativeControls:1,nativeTurns:3,cliRecovery:1,minimalInstructions:1,terminalFresh:1,terminalControl:['darwin','linux'].includes(systemPlatform)?1:0,terminalAutoReturn:1,cliCapacity:1,roleSwitch:1,sourceSync:1,syncLaunchDeferral:1,sourceSyncBatching:1,sourceSyncDirectory:1,sourceSyncMetadataMode:1,sourceSyncOutputs:1,sourceSyncTools:1,sourceSyncChanges:1,projectFiles:1,openProjectFolder:systemPlatform==='darwin'&&resolveNodeKind(process.env.NODE_KIND,systemPlatform)==='local'?1:0,peerStatus:1,...discussionCapabilities(),summaryBatches:1,memoryOrganizer:1,stableInstructions:1,warmSessions:1,gitVersions:1,attachmentTransfer:1,mediaStream:1,mediaPace:1,workspaceGit:1,nativeSessionTitle:1,nativeBranch:1,managedResume:1,sessionTools:1,timerTools:1,terminalResume:1,collaborationTools:2,sessionQueue:2,executionScheduling:1,attachments:1, projectSpace:1, workspaceBindings: true, roomRoles: true, projectBrowser: true, directoryCreate:1, runtimeDiscovery: true, tokenUsage:1, coordinationVersion: 1, projectSetup: 1 }, allowedRoots: roots, runtimes, capacity } });
   });
   socket.on('message', async bytes => {
     if(socket!==ws)return;link.inbound();

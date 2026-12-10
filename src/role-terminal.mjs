@@ -1,3 +1,4 @@
+import {folderProjectIds} from './shared-folder.mjs';
 import {roleWorkspace} from './project-repositories.mjs';
 import {activeRoleSwitch} from './role-switch-policy.mjs';
 import {projectTerminalLock} from './terminal-resume.mjs';
@@ -17,7 +18,9 @@ export function newTerminalBinding(db,projectId,roleId,online) {
   if(projectTerminalLock(db,projectId,role.nodeId))throw new Error(tr('home.projectOnDeviceAlreadyUnder'));
   const active=db.activeRuns(role.nodeId);
   if(active.some(r=>r.status==='reconciling'))throw new Error(tr('rooms.nodeHasRunsAwaitingReconciliation'));
-  if(active.some(r=>r.projectId===projectId))throw new Error(tr('home.projectStillExecutingOnDevice'));
+  // A role of another project bound to the same folder writes the same files: it holds the takeover too.
+  const folder=folderProjectIds(db,projectId,role.nodeId);
+  if(active.some(r=>folder.includes(r.projectId)))throw new Error(tr('home.projectStillExecutingOnDevice'));
   if(active.length+reservedTerminalSlots(db,role.nodeId)+(worker.organizerBusy||0)>=(worker.capacity||1))throw new Error(tr('capacity.full'));
   const workspace=roleWorkspace(db,projectId,role.nodeId)?.localRoot;
   if(!workspace)throw new Error(tr('roleTerminal.workspaceMissing'));

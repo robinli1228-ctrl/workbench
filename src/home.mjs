@@ -44,6 +44,7 @@ import {recentProjectArtifacts,recordedArtifactPath} from './run-artifacts.mjs';
 import {RecentOutputs} from './recent-outputs-cache.mjs';
 import {deviceAccessFor,normalizeDeviceAccess} from './device-access.mjs';
 import {createDeviceOperations} from './device-operations-home.mjs';
+import {folderProjectIds,ownerBindings} from './shared-folder.mjs';
 import {ProjectFiles} from './project-files.mjs';
 import {MediaStreams,MEDIA_CACHE_CONTROL,cachedMediaAllowed} from './media-streams.mjs';
 import {MediaCache} from './media-cache.mjs';
@@ -388,7 +389,9 @@ async function dispatch(nodeId) {
     if (!run) continue;
     // Historical launch receipts cannot execute again; reject them before native ownership reads or other admission work.
     if (c.type === 'launch' && (terminal.has(run.status) || run.status === 'stopping')) continue;
-    if(sourceSync.blocksDispatch(run.projectId,nodeId,c.type))continue;
+    // A sync writing a shared folder holds every project bound to it (shared-folder.mjs).
+    const folder=folderProjectIds(db,run.projectId,nodeId);
+    if(folder.some(id=>sourceSync.blocksDispatch(id,nodeId,c.type)))continue;
     if (['launch','delivery_publish'].includes(c.type) && projectTerminalLock(db,run.projectId,nodeId)) continue;
     const reviewIssue=reviewDeliveryIssue(db.get('workers',nodeId),db.get('deliveries',c.deliveryId||run.deliveryId||''));
     if(c.type==='delivery_publish'&&reviewIssue){
@@ -466,7 +469,7 @@ async function dispatch(nodeId) {
     }
     if(['launch','delivery_publish'].includes(c.type)){
       const currentRequest=run.requestId?db.get('coordinationRequests',run.requestId):db.list('coordinationRequests').find(r=>r.currentRunId===run.id);
-      if(currentRequest?.status==='cancelled'||sourceSync.blocksDispatch(run.projectId,nodeId,c.type)||projectTerminalLock(db,run.projectId,nodeId))continue;
+      if(currentRequest?.status==='cancelled'||folder.some(id=>sourceSync.blocksDispatch(id,nodeId,c.type))||projectTerminalLock(db,run.projectId,nodeId))continue;
     }
     const sentAt=new Date().toISOString(),platformPrompt=c.launchInput?.platformPrompt??(run.switchOperationId?'Maintenance only: read existing state; do not perform business actions.':minimal?settings.platformPrompt:legacyExecutionPrompt(settings.platformPrompt));
     // A launch keeps the language it was first sent in, so a re-send after a language change repeats the identical prompt.
@@ -475,7 +478,7 @@ async function dispatch(nodeId) {
       ...(c.type==='launch'?{launchInput:{task,platformPrompt,language}}:{})};
     db.put('commands',recorded);
     const {launchInput,...wireCommand}=recorded;
-    send(sockets.get(nodeId), { type: 'command', command: wireCommand, run, task, request,
+    send(sockets.get(nodeId), { type: 'command', command: wireCommand, run, task, request,...(folder.length>1?{folderProjectIds:folder}:{}),
       gitCredentials,folderAccess:folderAccessFor(db,nodeId,`project:${run.projectId}`),
       delivery: (c.deliveryId || run.deliveryId) ? db.get('deliveries', c.deliveryId || run.deliveryId) : null,
       project: { ...project, root: run.projectRoot ?? project.root }, platformPrompt, language, questions: true });
@@ -505,7 +508,7 @@ function snapshot(scope=null) {
   }
   // Keep fixed supervisors separate from editable work roles and hide the platform assistant.
   const supervisorIds=new Map(db.list('projects').filter(p=>!p.systemConfig&&p.supervisorRoleId).map(p=>[p.id,p.supervisorRoleId]));
-  return { [WORKSPACE_SUMMARY]:page?progress:null,version: tr('home.040ProjectWorkspace'), language: getLanguage(), capabilities: {nativeCatalogCache:1,roleSteering:2,groupSupplement:1,groupConversations:1,projectTeamCopy:1,queueOrder:1,queuePause:1}, homePlatform: process.platform, queuedWaits: queuedWaits(db), projects: db.list('projects').filter(p => !p.systemConfig), projectCopies:db.list('projectCopyOperations').map(projectCopyView), conversations:db.list('projects').filter(p=>!p.systemConfig).flatMap(p=>new GroupConversations(db).list(p.id)),  roles: db.list('roles').filter(r => !r.systemSupervisor), rooms: db.list('rooms'), workspaces: db.list('workspaces'), tasks, runs:page?[...runs,...page.otherActiveRuns]:runs,
+  return { [WORKSPACE_SUMMARY]:page?progress:null,version: tr('home.040ProjectWorkspace'), language: getLanguage(), capabilities: {nativeCatalogCache:1,roleSteering:2,groupSupplement:1,groupConversations:1,projectFolderShare:1,projectFolderBranch:1,projectTeamCopy:1,queueOrder:1,queuePause:1}, homePlatform: process.platform, queuedWaits: queuedWaits(db), projects: db.list('projects').filter(p => !p.systemConfig), projectCopies:db.list('projectCopyOperations').map(projectCopyView), conversations:db.list('projects').filter(p=>!p.systemConfig).flatMap(p=>new GroupConversations(db).list(p.id)),  roles: db.list('roles').filter(r => !r.systemSupervisor), rooms: db.list('rooms'), workspaces: db.list('workspaces'), tasks, runs:page?[...runs,...page.otherActiveRuns]:runs,
     supervisorRoles:db.list('roles').filter(r=>supervisorIds.get(r.projectId)===r.id&&r.systemSupervisor&&!r.platformAssistant&&!r.archivedAt).map(({instructions,...r})=>({...r,responsibility:roleResponsibility(r)})),
     discussionThreads:db.list('discussionThreads'),discussionDeliveries:db.list('discussionDeliveries'),
     roleSwitches:db.list('roleSwitches').map(roleSwitchView),
@@ -904,7 +907,14 @@ const server = http.createServer(async (req, res) => {
         return json(res,result,201);
       }
       const copyRetryRoute=pathname.match(/^\/api\/project-copies\/([^/]+)\/retry$/);
-      if(copyRetryRoute&&req.method==='POST')return json(res,await projectTeamCopy.retry(copyRetryRoute[1]));
+      // A retry can take as long as a copy (up to 30 minutes): it runs in the background like the first attempt; the dialog
+      // follows the operation through the state refresh (projectCopies).
+      if(copyRetryRoute&&req.method==='POST'){
+        projectTeamCopy.get(copyRetryRoute[1]);
+        void projectTeamCopy.retry(copyRetryRoute[1]).catch(error=>console.error('Team copy preparation failed:',error.message));
+        // Read after starting: the attempt has already marked itself preparing and cleared the last error.
+        return json(res,projectTeamCopy.get(copyRetryRoute[1]));
+      }
       const copyDetailRoute=pathname.match(/^\/api\/project-copies\/([^/]+)$/);
       if(copyDetailRoute&&req.method==='GET')return db.get('projectCopyOperations',copyDetailRoute[1])?json(res,projectTeamCopy.get(copyDetailRoute[1])):json(res,{error:tr('teamCopy.notFound')},404);
       if(conversationsRoute&&req.method==='GET')return json(res,new GroupConversations(db).list(conversationsRoute[1]));
@@ -1033,7 +1043,7 @@ const server = http.createServer(async (req, res) => {
         if(!worker||!online(nodeId))return refuse('Device is offline; reconnect it first');
         if(worker.capabilities?.nativeBranch!==1)return refuse('Upgrade this Worker to branch or delete sessions');
         const turns=nativeTurns.turns,busy=Boolean(sessionId&&(turns.active(nodeId,runtime,sessionId)||turns.waiting(nodeId,runtime,sessionId).length));
-        const bindings=[...db.list('workspaces'),...db.list('repositoryWorkspaces')].filter(w=>w.nodeId===nodeId).map(w=>({projectId:w.projectId,localRoot:w.localRoot}));
+        const bindings=ownerBindings(db,nodeId);
         if(nativeBranch[2]==='delete'){
           if(!entry)return refuse('Only sessions created in Workbench can delete their folder');
           if(sessionId&&turns.process(nodeId,runtime,sessionId))return refuse('End the page takeover first');
@@ -1204,7 +1214,7 @@ const server = http.createServer(async (req, res) => {
         if(prior){if(prior.nativeFingerprint!==fingerprint||prior.status!=='prepared')throw Object.assign(Error('Terminal request is already used or changed'),{folderPreparationReleased:db.get('folderPreparations',`${nodeId}:${b.operationId}`)?.status==='cancelled'});return json(res,terminalLaunchView(prior));}
         const device=db.list('devices').find(d=>d.nodeId===nodeId);
         if(worker.nodeKind==='cloud'&&!device)throw Error('Register SSH access for this server first');
-        const bindings=[...db.list('workspaces'),...db.list('repositoryWorkspaces')].filter(w=>w.nodeId===nodeId).map(w=>({projectId:w.projectId,localRoot:w.localRoot}));
+        const bindings=ownerBindings(db,nodeId);
         return await withFolderPreparation(fresh&&worker.capabilities?.localFolderSelection===1&&b.workspace?{nodeId,scope:`native:${catalogEntryId}`,path:b.workspace,operationId:b.operationId}:null,async folderCandidate=>{
         const gitCredential=b.sessionId?await nativeTurns.gitCredentialFor(nodeId,b.runtime,b.sessionId):null;
         const input={runtime:b.runtime,sessionId:b.sessionId||null,record:historyRecord,freshSessionId,entryId:catalogEntryId,title:fresh?b.title.trim():null,workspace:folderCandidate?.root||b.workspace,folderCandidate,allowAll:b.allowAll,bindings,managedProjectIds:nativeSessionProjectIds(db,{nodeId,runtime:b.runtime,sessionId:b.sessionId}),...(gitCredential?{gitCredential}:{})};
@@ -1813,7 +1823,8 @@ const server = http.createServer(async (req, res) => {
           if(existing.runId===r.id && existing.status==='prepared')return json(res,terminalLaunchView(existing));
           throw new Error(tr('home.projectOnDeviceAlreadyUnder'));
         }
-        if(!terminal.has(r.status) || db.activeRuns().some(other=>other.projectId===r.projectId&&other.nodeId===r.nodeId&&!terminal.has(other.status)))throw new Error(tr('home.projectStillExecutingOnDevice'));
+        const folder=folderProjectIds(db,r.projectId,r.nodeId);
+        if(!terminal.has(r.status) || db.activeRuns().some(other=>folder.includes(other.projectId)&&other.nodeId===r.nodeId&&!terminal.has(other.status)))throw new Error(tr('home.projectStillExecutingOnDevice'));
         const worker=db.get('workers',r.nodeId);
         if(worker?.capabilities?.terminalResume!==1)throw new Error(tr('home.upgradeWorkerOnDeviceFirst'));
         const device=db.list('devices').find(d=>d.nodeId===r.nodeId);

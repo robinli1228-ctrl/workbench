@@ -1,3 +1,4 @@
+import {folderProjectIds} from './shared-folder.mjs';
 import { userInfo, homedir } from 'node:os';
 import { readdir, stat, access, realpath, readlink, readFile } from 'node:fs/promises';
 import { constants, readFileSync } from 'node:fs';
@@ -80,12 +81,13 @@ export function nativeSessionProjectIds(db,identity) {
 }
 
 /** Resolve exact native ownership first; conflicting folders or identities must never fall back to standalone. */
-export function nativeTerminalProject(db,{nodeId,runtime,sessionId,folderProjectIds=[],managedProjectIds=[]}) {
+export function nativeTerminalProject(db,{nodeId,runtime,sessionId,folderProjectIds=[],managedProjectIds=[],sharedFolderProjectIds=[]}) {
   const exact=new Set([...nativeSessionProjectIds(db,{nodeId,runtime,sessionId}),...(sessionId?managedProjectIds:[])]);
   const folders=new Set(folderProjectIds.filter(Boolean));
   if(exact.size>1||folders.size>1)throw Error('Native session ownership is ambiguous; open it from the owning role instead');
   const owner=[...exact][0],folder=[...folders][0];
-  if(owner&&folder&&owner!==folder)throw Error('Native session and folder belong to different group chats');
+  // A folder shared by several projects is named as its owner's; a session of another project of that group is that project's.
+  if(owner&&folder&&owner!==folder&&!sharedFolderProjectIds.includes(owner))throw Error('Native session and folder belong to different group chats');
   return owner||folder||null;
 }
 
@@ -112,8 +114,10 @@ export function terminalOwnershipLookup(db) {
 }
 
 /** Take over the whole project's execution window on this node, avoiding concurrent use of the shared directory and deliveries. */
+/** A takeover of any project bound to the same folder on that device locks them all there (shared-folder.mjs). */
 export function projectTerminalLock(db, projectId, nodeId, ownership) {
-  return db.list('terminalSessions').find(s => s.nodeId === nodeId && terminalOwnsProject(db,s,projectId,ownership)) || null;
+  const projects=folderProjectIds(db,projectId,nodeId);
+  return db.list('terminalSessions').find(s => s.nodeId === nodeId && projects.some(id=>terminalOwnsProject(db,s,id,ownership))) || null;
 }
 
 export function processAlive(pid) {

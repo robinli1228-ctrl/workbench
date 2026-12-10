@@ -118,8 +118,9 @@ export function createWorkerNativeTurns({db,send,data,homeHttp,token,projectRoot
       const workspace=await projectRoot(savedWorkspace),projects=[];
       if(workspace!==savedWorkspace)throw Error('Successor working directory changed');
       const inside=(a,b)=>{const r=relative(a,b);return !r||r!=='..'&&!r.startsWith('../')&&!isAbsolute(r);};
-      for(const binding of m.bindings||[]){const root=await realpath(binding.localRoot).catch(()=>null);if(root&&(inside(root,workspace)||inside(workspace,root)))projects.push(binding.projectId);}
-      const owner=nativeTerminalProject(db,{nodeId,runtime,sessionId,folderProjectIds:projects,managedProjectIds:m.managedProjectIds||[]});
+      const shared=[];
+      for(const binding of m.bindings||[]){const root=await realpath(binding.localRoot).catch(()=>null);if(root&&(inside(root,workspace)||inside(workspace,root))){projects.push(binding.projectId);if(Array.isArray(binding.sharedWith))shared.push(...binding.sharedWith);}}
+      const owner=nativeTerminalProject(db,{nodeId,runtime,sessionId,folderProjectIds:projects,managedProjectIds:m.managedProjectIds||[],sharedFolderProjectIds:shared});
       const s=db.get('terminalSessions',m.leaseId);if(!held(s)||s.status==='stopping')throw Error('Takeover was released during preparation');
       db.put('terminalSessions',{...s,workspace,projectId:owner||s.projectId});leases.validate(m);report(db.get('terminalSessions',s.id));
       await trim();return {workspace};

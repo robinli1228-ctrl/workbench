@@ -221,3 +221,9 @@ On macOS, the installed Workbench app shows a Dock count for items needing atten
 Browser rendering skips hidden execution-history and device-settings lists. History shows 50 recent tasks at a time plus the selected older task; opening the tab draws current data. Run lookups share a per-state task index. Browser boot copies use a conservative size budget before serialization: oversized history is trimmed while active tasks and their runs remain intact. Partial copies never supply an incremental cursor; Home supplies a fresh complete snapshot after the initial cached view. Oversized required state is not cached.
 
 Role sidebar cards retain their DOM nodes when their display dependencies are unchanged; due clock boundaries still force a redraw and refresh the next deadline. Message-card signatures use ID indexes cached by immutable state-array identity, while existing keyed ordering, scroll restoration and composer handling remain in place. Run indexes are built lazily when the runs array changes, with timestamps parsed once per index.
+
+### Group chat folders
+
+Name the new project and choose whether to share the source folder or copy its business files. Both choices give the project its own settings and chat history. The separate new-chat action keeps a chat inside the current project.
+
+Projects that share a folder take turns writing it on each device, like roles of one project, and a terminal takeover in either holds both. The project created first owns the folder: file sync is turned on there and covers both, and Sessions-page sessions working inside it get its project notes. A copy brings the project files and the project documents (`.workbench/docs`), without Git history (it cannot commit or deliver), dependencies or links; a large copy runs in the background and shows how many files it has copied.

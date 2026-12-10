@@ -5,6 +5,8 @@ import {randomBytes} from 'node:crypto';
 import {SOURCE_SYNC_CAPTURE_POLICY,SOURCE_SYNC_LIMITS,validateSourceCapture,contentHash,manifestDigest,sortedEntries,compareEntry,entryEqual,linkSourceMoves,syncError,excludedSourcePath} from './source-sync-manifest.mjs';
 
 import {buildSourceBindings,sourceScopeBinding} from './source-sync-scopes.mjs';
+import {folderProjectIds,folderOwner} from './shared-folder.mjs';
+import {tr} from './i18n.mjs';
 
 const stamp=()=>new Date().toISOString(),done=new Set(['completed','partial_conflict','blocked','cancelled','preview_ready','evidence_ready']);
 const getEntry=(entries,path)=>Object.hasOwn(entries,path)?entries[path]:null;
@@ -122,7 +124,17 @@ export class SourceSync {
     return buildSourceBindings(this.db,projectId,repositoryIds,nodeIds,options);
   }
   /** Preview scans without touching project files; activation references this exact reviewed scope. */
-  preview(projectId,input){return this.createBatch(projectId,input,'preview');}
+  preview(projectId,input){this.sharedFolderGuard(projectId,input?.nodeIds);return this.createBatch(projectId,input,'preview');}
+  /**
+   * A folder shared by several projects syncs once, from its owner (shared-folder.mjs); the others refuse to turn sync on
+   * for the devices where they share it (all their devices when none are named).
+   */
+  sharedFolderGuard(projectId,nodeIds){
+    for(const binding of this.db.list('workspaces').filter(w=>w.projectId===projectId&&(!Array.isArray(nodeIds)||nodeIds.includes(w.nodeId)))){
+      const group=folderProjectIds(this.db,projectId,binding.nodeId),owner=group.length>1?folderOwner(this.db,group):projectId;
+      if(owner&&owner!==projectId)throw syncError('shared_folder',tr('sourceSync.sharedFolder',{project:this.db.get('projects',owner)?.name||owner}));
+    }
+  }
   configure(projectId,input){return this.db.transaction(()=>{
     const old=this.config(projectId);if(input.revision!==old.revision||typeof input.enabled!=='boolean')throw syncError('configuration_changed');
     if(this.db.listSourceSyncBatches({projectId}).some(b=>b.kind!=='preview'))throw syncError('sync_busy');
@@ -139,6 +151,7 @@ export class SourceSync {
     if(old.enabled)throw syncError('sync_busy');
     const batch=typeof input.previewBatchId==='string'?this.db.get('sourceSyncBatches',input.previewBatchId):null;
     if(batch?.projectId!==projectId||batch.kind!=='preview'||batch.status!=='preview_ready'||batch.configRevision!==old.revision)throw syncError('preview_required');
+    this.sharedFolderGuard(projectId,batch.nodeIds);
     if(batch.scopeKind==='directory'&&this.records('sourceSyncConflicts',projectId).some(c=>!['resolved','cancelled'].includes(c.status)))throw syncError('unresolved_conflicts');
     const bindings=this.bindings(projectId,batch.repositoryIds,batch.nodeIds,batch);
     if(identity(bindings)!==identity(batch.bindings))throw syncError('binding_changed');
@@ -185,7 +198,10 @@ export class SourceSync {
   });}
   command(batch,binding,action,extra={}){
     const id=identity(batch.id,binding.repositoryId,binding.nodeId,action,...(binding.endpointId?[binding.endpointId]:[]),...(action==='cleanup'&&extra.retirementOf?[extra.retirementOf]:[]),...(extra.part===undefined?[]:['part',extra.part])),prior=this.db.get('sourceSyncCommands',id);if(prior)return prior;
-    return this.db.put('sourceSyncCommands',{id,projectId:batch.projectId,batchId:batch.id,repositoryId:binding.repositoryId,nodeId:binding.nodeId,
+    // A folder shared with other projects: the Worker waits for and fences their runs and takeovers too. Unshared folders keep
+    // the command exactly as before (its fingerprint is checked on replay).
+    const folder=folderProjectIds(this.db,batch.projectId,binding.nodeId);
+    return this.db.put('sourceSyncCommands',{id,projectId:batch.projectId,batchId:batch.id,repositoryId:binding.repositoryId,nodeId:binding.nodeId,...(folder.length>1?{folderProjectIds:folder}:{}),
       generation:batch.generation,...(batch.boundedTransfers?{boundedTransfers:true}:{}),...(batch.detection==='metadata'&&batch.kind!=='preview'?{rootIdentity:this.db.get('sourceSyncMetadataScopes',`${batch.projectId}:${binding.repositoryId}:${batch.generation}:${binding.nodeId}`)?.rootIdentity}:{}),action,preview:batch.kind==='preview',root:binding.root,repoUrl:binding.repoUrl,...(binding.scopeKind==='directory'?{scopeKind:'directory',scopePolicy:binding.scopePolicy,...(batch.detection?{detection:batch.detection}:{})}:{}),...(binding.sourceRunId?{sourceRunId:binding.sourceRunId}:{}),...(binding.endpointId?{endpointId:binding.endpointId,captureRole:binding.captureRole}:{}),secret:randomBytes(32).toString('hex'),status:'queued',...extra});
   }
   /** Chunk identity and order are persisted so reconnects replay the same work and never skip an earlier part. */

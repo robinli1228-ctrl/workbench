@@ -13,7 +13,11 @@ import { listRoleTemplates } from './role-templates.mjs';
 import { isRoleConfigured, isSupervisorName, isBroadcastName } from './default-roles.mjs';
 import { roleWorkspace } from './project-repositories.mjs';
 import { executionConflict } from './execution-workspace.mjs';
-import { concurrentWritesAllowed } from './concurrent-writes.mjs';
+
+import { concurrentWritesAllowed, folderWriters } from './concurrent-writes.mjs';
+import { folderProjectIds } from './shared-folder.mjs';
+/** A takeover of another project bound to the same folder holds this one too; the reason names that project. */
+const takeoverReason=(db,lock,projectId,nodeId)=>lock?.projectId&&lock.projectId!==projectId&&folderProjectIds(db,projectId,nodeId).includes(lock.projectId)?tr('rooms.sharedFolderTakeover',{project:db.get('projects',lock.projectId)?.name||lock.projectId}):tr('rooms.projectUnderManualTerminalTakeover');
 import { resolveRolePermissionScope, withPermissionScope } from './role-permissions.mjs';
 import { steeringWaitReason,supplementPending } from './role-steering.mjs';
 import { ConversationContext } from './conversation-context.mjs';
@@ -546,7 +550,7 @@ export class Rooms {
         : !task.contextPrepared ? tr('rooms.organizingConversation')
         : (task.sourceConflictId||task.sourceConflictPeerId||task.sourceConflictAssignmentRequestId)&&worker?.capabilities?.sourceSyncTools!==1 ? tr('sourceSync.failure',{code:'worker_unsupported',detail:''})
         : sourceInputWaitReason(this.db,task,role.nodeId) ? tr('sourceSync.failure',{code:sourceInputWaitReason(this.db,task,role.nodeId),detail:''})
-        : projectTerminalLock(this.db,task.projectId,role.nodeId,ownership) ? tr('rooms.projectUnderManualTerminalTakeover')
+        : projectTerminalLock(this.db,task.projectId,role.nodeId,ownership) ? takeoverReason(this.db,projectTerminalLock(this.db,task.projectId,role.nodeId,ownership),task.projectId,role.nodeId)
         : !this.db.get('roles', role.id)?.enabled ? tr('rooms.roleDisabled2')
         : !isReady(role.nodeId) ? tr('rooms.waitingForNodeComeOnline')
         : !worker?.capabilities?.roomRoles ? tr('rooms.upgradeWorkerSupportRoles')
@@ -560,7 +564,7 @@ export class Rooms {
         // One role keeps one session per group chat: turns in the same chat run in order, other chats' sessions run alongside
         // (device capacity and the project work window below still apply).
         : active.some(r => r.roleId === role.id && conversationIdOf(r) === conversationIdOf(task)) ? tr('rooms.waitingForRoleFinishIts')
-        : executionConflict({...task,nodeId:role.nodeId},active,{concurrent:concurrentWritesAllowed(this.db.get('projects',task.projectId),worker)}) ? (task.execution?.exclusive ? tr('rooms.waitingForExclusiveOperationWindow') : tr('rooms.waitingForProjectWorkspaceExclusive'))
+        : executionConflict({...task,nodeId:role.nodeId},active,{concurrent:concurrentWritesAllowed(this.db.get('projects',task.projectId),worker),folderProjects:folderWriters(this.db,task.projectId,role.nodeId,worker)}) ? (task.execution?.exclusive ? tr('rooms.waitingForExclusiveOperationWindow') : tr('rooms.waitingForProjectWorkspaceExclusive'))
         : this.fsFenced?.(role.nodeId) ? tr('worker.fsStalled')
         : active.some(r => r.nodeId === role.nodeId && r.status === 'reconciling') ? tr('rooms.nodeHasRunsAwaitingReconciliation')
         : active.filter(r => r.nodeId === role.nodeId).length+reservedTerminalSlots(this.db,role.nodeId)+(worker.capabilities.cliCapacity!==1&&worker.capabilities.summaryBatches===1?0:worker.organizerBusy||0) >= (worker.capacity || 1) ? tr('rooms.waitingForNodeBecomeIdle')

@@ -535,7 +535,7 @@ function getDetailRun(taskId) {
 
 /** Switching projects immediately isolates old data and in-flight details so late responses are not shown in another project. */
 const teamCopyUI=createProjectTeamCopyUI({api,getData:()=>app.data,onCreated:async op=>{closeSettings();selectProject(op.destinationProjectId);render();await refreshState({quiet:true});}});
-createGroupConversationUI({api,getSelection:()=>({projectId:app.selectedProjectId,conversationId:app.selectedConversationId||app.selectedProjectId}),onCopyTeam:selection=>teamCopyUI.open(selection.projectId),onCreated:async chat=>{closeSettings();selectProject(chat.projectId,chat.id);render();await refreshState({quiet:true});}});
+createGroupConversationUI({api,getSelection:()=>({projectId:app.selectedProjectId,conversationId:app.selectedConversationId||app.selectedProjectId}),onCopyTeam:(selection,options)=>teamCopyUI.open(selection.projectId,options),onCreated:async chat=>{closeSettings();selectProject(chat.projectId,chat.id);render();await refreshState({quiet:true});}});
 
 // The last state of the few chats seen most recently: a chat opened again is drawn at once from its own last state (its cards
 // are then reused, not drawn again), and Home is asked only for what changed since.
@@ -1498,7 +1498,8 @@ function renderWorkspace() {
   dom.workspaceTitle.translate = settingsOpen || !project;
   dom.workspaceTitle.textContent = settingsOpen ? settingsView(app.settingsTab).title : (app.data.conversations?.find(c=>c.id===app.selectedConversationId)?.title||project?.name||'Select a project');
   document.querySelector('#project-group-actions').hidden=!project;
-  document.querySelector('#branch-group-chat').disabled=app.data.capabilities?.groupConversations!==1;
+  document.querySelector('#branch-group-chat').disabled=app.data.capabilities?.projectFolderShare!==1;
+  document.querySelector('#new-project-chat').disabled=app.data.capabilities?.groupConversations!==1;
   document.querySelector('#copy-project-team').disabled=app.data.capabilities?.projectTeamCopy!==1;
   document.querySelector('#show-project-settings').disabled = !project;
   const repoBar = document.querySelector('#project-repository'); repoBar.replaceChildren(); repoBar.hidden = settingsOpen || !project?.repository;
