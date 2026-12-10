@@ -97,6 +97,8 @@ test('a command is named as the model wrote it, through sandboxes and shell wrap
   const background = claude(`'npm run dev > /tmp/dev.log 2>&1 & sleep 5 && npx playwright test'`);
   assert.equal(name(background, { pid: 301, ppid: 300, elapsed: 600, command: 'npm run dev' }, { pid: 302, ppid: 300, elapsed: 595, command: 'npx playwright test' }), 'npm run dev > /tmp/dev.log 2>&1 & sleep 5 && npx playwright test', 'the whole command, not its oldest process');
   assert.equal(name(claude(`''"'"'./my tool.sh'"'"' --wait'`)), "'./my tool.sh' --wait", 'quotes inside the eval text');
+  for (const command of ['$HOME/.local/bin/tool --run', '$(npm bin)/jest --ci', '${PROJECT_ROOT}/scripts/build.sh']) assert.equal(name(claude(`'${command}'`)), command, 'a command starting with a variable');
+  assert.equal(name({ pid: 310, ppid: 100, elapsed: 60, command: 'bash -lc eval "$(ssh-agent -s)" && ssh-add && git fetch' }), 'eval "$(ssh-agent -s)" && ssh-add && git fetch', 'Codex: an eval inside the -c text is part of it');
   // Codex on Linux: bwrap and its seccomp helper, then the bash -lc text; on macOS sandbox-exec, then zsh -lc.
   const bwrap = { pid: 400, ppid: 100, elapsed: 300, command: 'bwrap --as-pid-1 --new-session --die-with-parent --ro-bind / / --dev /dev --perms 000 --tmpfs /tmp/codex-daemon-1 -- /usr/bin/codex-linux-sandbox --apply-seccomp-then-exec -- bash -lc cd app && cargo build' };
   const seccomp = { pid: 401, ppid: 400, elapsed: 300, command: '/usr/bin/codex-linux-sandbox --apply-seccomp-then-exec -- bash -lc cd app && cargo build' };

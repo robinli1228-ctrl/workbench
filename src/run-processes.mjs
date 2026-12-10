@@ -115,14 +115,15 @@ function shellWord(text,at){
   return out;
 }
 /**
- * The command a shell wrapper runs, as the model wrote it (variables not filled in): a literal eval's text (Claude), else
- * the -c text; '' when the wrapper only evals a variable (Grok reads the command from a descriptor), so its child names it.
+ * The command a shell wrapper runs, as the model wrote it (variables not filled in): the single-quoted text Claude evals,
+ * else the -c text; '' when the wrapper evals a variable holding the command (Grok reads it from a descriptor into one), so
+ * its child names it.
  */
 function shellScript(command){
   const shell=command.match(SHELL_C);if(!shell)return '';
-  const script=command.slice(shell[0].length);
-  for(const m of script.matchAll(/(?:^|[\s;&|(])eval\s+(?:--\s+)?(?=['"])/g)){const word=shellWord(script,m.index+m[0].length).trim();if(word&&!word.startsWith('$'))return word;}
-  return /(?:^|[\s;&|(])eval\s+(?:--\s+)?"?\$/.test(script)?'':script.trim();
+  const script=command.slice(shell[0].length),literal=script.match(/(?:^|[\s;&|(])eval\s+(?:--\s+)?(?=')/);
+  const word=literal?shellWord(script,literal.index+literal[0].length).trim():'';if(word)return word;
+  return /(?:^|[\s;&|(])eval\s+(?:--\s+)?"\$\{?\w+(?::-)?\}?"/.test(script)?'':script.trim();
 }
 /**
  * What a top-level command runs: through sandboxes and plain wrappers to the shell, then the command the model wrote there
