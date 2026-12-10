@@ -107,6 +107,8 @@ export function createRoleRefresh({api,refreshState,getData,getProject,button,fe
 
 // Keep committed paragraphs separate from the incomplete segment: a CLI snapshot can replace either.
 function streamBuffer() { return { committed:'', lastParagraph:'', pending:'', tool:'', command:'' }; }
+// Item states that mean a tool ended (the same set the queue adapters use, plus interrupted).
+const TOOL_ENDED=new Set(['completed','failed','declined','cancelled','canceled','error','success','interrupted']);
 function appendEvent(buffer,event) {
   const p=event.payload||{}, text=p.text||p.message||'';
   if(event.type==='text')buffer.pending+=text;
@@ -122,7 +124,7 @@ function appendEvent(buffer,event) {
   }else if(event.type==='tool'){
     buffer.tool=p.text||p.name||'Working';
     // A running command is named by what it runs (its first line), not only by the tool that runs it ("run_command").
-    const command=p.item&&typeof p.item==='object'&&!['completed','failed'].includes(p.item.status)?classifyStep(p.item).command:null;
+    const command=p.item&&typeof p.item==='object'&&!TOOL_ENDED.has(String(p.item.status||'').toLowerCase())?classifyStep(p.item).command:null;
     buffer.command=typeof command==='string'&&command.trim()?command.trim().split('\n')[0].slice(0,120):'';
   }
 }

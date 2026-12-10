@@ -328,7 +328,7 @@ async function command(m) {
     const deferred=db.get('runs',c.runId);
     if (deferred&&!deferred.cliRecoveryWait) { send({ type: 'command_ack', id: c.id }); return; }
     // Reconnect and terminal resume retain this run's frozen policy, never the role's mutable current settings.
-    db.put('runs', { ...deferred,id: c.runId, projectId: m.run.projectId, nodeId:identity.nodeId,execution:m.run.execution||null,concurrentWrites:m.run.concurrentWrites===true,...(m.run.diagnosis===true?{diagnosis:true}:{}),roleId: m.run.roleId,roleSessionId:m.run.roleSessionId, status: 'starting', seq: deferred?.seq||0,cliRecoveryWait:false,error:null,
+    db.put('runs', { ...deferred,id: c.runId, launchedAt:new Date().toISOString(), projectId: m.run.projectId, nodeId:identity.nodeId,execution:m.run.execution||null,concurrentWrites:m.run.concurrentWrites===true,...(m.run.diagnosis===true?{diagnosis:true}:{}),roleId: m.run.roleId,roleSessionId:m.run.roleSessionId, status: 'starting', seq: deferred?.seq||0,cliRecoveryWait:false,error:null,
       ...(m.run.permissionScope!==undefined?{permissionScope:m.run.permissionScope,permissionContract:m.run.permissionContract}:{}),
       collaborationBatchId:m.run.collaborationBatchId||null,collaborationBatch:m.run.collaborationBatch||null,
       collaborationCycleId:m.run.collaborationCycleId||null,propagationBudget:m.run.propagationBudget||null,
@@ -748,8 +748,9 @@ async function query(m,emit=send) {
   try {
     if(m.action==='native_takeover_state'){reply(nativeTurns.refresh(m.path));return;}
     // A quiet turn's processes for the run monitor's silence alert (run-processes.mjs): read only, nothing is stopped.
+    // Only processes started after this turn began (by this Worker's clock) count as its commands.
     if(m.action==='run_processes'){const entry=sessions.get(m.path?.runId),s=entry?.preparing?entry.session:entry,pid=s?.proc?.pid;
-      reply(pid?await runProcesses(pid):{supported:process.platform!=='win32',running:false});return;}
+      reply(pid?await runProcesses(pid,{startedAt:db.get('runs',m.path.runId)?.launchedAt||m.path?.startedAt||null}):{supported:process.platform!=='win32',running:false});return;}
     if(m.action.startsWith('native_agent_switch_')){send({type:'reply',id:m.id,result:await nativeAgentSwitches.handle(m.action,m.path)});return;}
     if(m.action==='folder_grant_prepare'){
       if(homeDisconnected)throw new Error(tr('worker.homeNotConnected'));

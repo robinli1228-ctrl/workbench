@@ -2156,10 +2156,11 @@ async function probeQuietRuns(now=Date.now()){
   await Promise.all(due.map(async alert=>{
     const run=db.get('runs',alert.id),worker=run&&db.get('workers',run.nodeId),mark=patch=>{const current=db.get('runAlerts',alert.id);
       if(current?.status==='open'&&current.createdAt===alert.createdAt){db.put('runAlerts',{...current,probedAt:new Date().toISOString(),...patch});changed=true;}};
-    if(!run||terminal.has(run.status)||!online(run.nodeId)||worker?.capabilities?.runProcesses!==1){if(!alert.probedAt)mark({});return;}
+    if(!run||terminal.has(run.status)||run.status==='waiting_user'||!online(run.nodeId)||worker?.capabilities?.runProcesses!==1){if(!alert.probedAt)mark({});return;}
     probingRuns.add(alert.id);
-    try{mark({detail:silentRunDetail(await workerQuery({nodeId:run.nodeId,projectId:run.projectId},'run_processes',{runId:run.id},15000))||null});}
-    catch{mark({});}
+    try{mark({detail:silentRunDetail(await workerQuery({nodeId:run.nodeId,projectId:run.projectId},'run_processes',{runId:run.id,startedAt:run.startedAt||run.createdAt||null},15000))||null});}
+    // A failed look leaves the plain alert rather than an older conclusion with a new time.
+    catch{mark({detail:null});}
     finally{probingRuns.delete(alert.id);}
   }));
   return changed;

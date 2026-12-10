@@ -63,3 +63,11 @@ test('a diagnosis run keeps the project workspace lock because its CLI may still
   assert.equal(executionConflict({ projectId: 'p', nodeId: 'w1', diagnosis: true }, busy), true);
   assert.equal(executionConflict({ projectId: 'p', nodeId: 'w1' }, [{ projectId: 'p', nodeId: 'w1', diagnosis: true }]), true);
 });
+
+test('a turn now waiting for the person is not silent: its earlier silence alert is resolved', () => {
+  const { db } = setup();
+  db.put('runs', { id: 'r6', projectId: 'p', roleId: 'c', nodeId: 'w1', status: 'running', updatedAt: old, createdAt: old, lastSeq: 0 });
+  inspectRunProgress(db, () => true);assert.equal(db.get('runAlerts', 'r6').status, 'open');
+  db.put('runs', { ...db.get('runs', 'r6'), status: 'waiting_user' });
+  inspectRunProgress(db, () => true);assert.equal(db.get('runAlerts', 'r6').status, 'resolved');
+});
