@@ -111,7 +111,7 @@ export function workerKind(worker) {
 }
 
 export function workerDisplayName(worker) {
-  const kind = workerKind(worker) === 'cloud' ? t('Cloud server') : t('This machine');
+  const kind = workerKind(worker) === 'cloud' ? t('Server') : t('This machine');
   return `${kind} · ${worker?.name || worker?.id || t('Unnamed device')}`;
 }
 

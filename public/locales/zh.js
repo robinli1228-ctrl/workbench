@@ -1298,7 +1298,6 @@ export default {
   'Leaf': '树叶',
   'Target': '靶心',
   'Planet': '行星',
-  'Cloud server': '云端服务器',
   'This machine': '本机',
   'Unnamed device': '未命名设备',
   'Setup needed': '待配置',
