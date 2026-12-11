@@ -4,7 +4,7 @@ import {createHash} from 'node:crypto';
 import {RoleCalls,callTerminal} from './role-calls.mjs';
 import {isRoleConfigured} from './default-roles.mjs';
 import {executionProgress} from '../public/execution-progress.js';
-import {conversationIdOf,resolveConversationId} from './group-conversations.mjs';
+import {conversationIdOf,resolveConversationId,conversationRole} from './group-conversations.mjs';
 
 /** Resolve provenance from trusted stored links, never from model-supplied sender fields. */
 export function followupFor(db,record) {
@@ -171,7 +171,7 @@ export class ProactiveFollowup {
       task={...task,proactiveFollowup:context,prompt:this.reminder(state)};
     }
     if((task.roleId||task.roleSnapshot?.id)===context.roleId){
-      const role=this.db.get('roles',context.roleId);
+      const role=conversationRole(this.db,conversationIdOf(task),this.db.get('roles',context.roleId));
       if(role){
         const bound=task.executionBinding?.role;
         if(bound&&['id','projectId','nodeId','runtime'].some(key=>bound[key]!==role[key])){this.db.put('tasks',{...task,waitingReason:tr('followup.bindingChanged')});return null;}

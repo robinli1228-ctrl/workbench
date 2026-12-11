@@ -3,6 +3,7 @@ import { sameNativeSession } from './run-input.mjs';
 import { supportsDiscussion, discussionTargetStatus } from './discussion-policy.mjs';
 import { tr } from './i18n.mjs';
 import { roleResponsibility } from './role-definition.mjs';
+import {conversationIdOf,conversationRole} from './group-conversations.mjs';
 
 const activeTask = new Set(['ready','in_progress','waiting_discussion']);
 
@@ -15,7 +16,7 @@ export function buildTeamContext(db, run, { online, inherit = true, forExecution
   const members = roles.map(current=>{
     // The role itself runs per the configuration of the assigned task, while other members are discovered from the current directory; the query tool still returns the live configuration.
     const frozen=forExecution&&current.id===run.roleId&&run.roleSnapshot?.id===current.id?run.roleSnapshot:null;
-    const role=frozen?{...current,...frozen,enabled:current.enabled,archivedAt:current.archivedAt}:current;
+    const role=frozen?{...current,...frozen,enabled:current.enabled,archivedAt:current.archivedAt}:conversationRole(db,conversationIdOf(run),current);
     const responsibility=roleResponsibility(role);
     const enabled=Boolean(role.enabled&&!role.archivedAt);
     const configured=role.configured!==false&&Boolean(role.nodeId&&role.runtime&&role.model);

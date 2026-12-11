@@ -10,7 +10,7 @@ import {createHash} from 'node:crypto';
 import {currentContinuation,waitDependencies,continuationFeedback,waitQueueKey} from './coordination-wait.mjs';
 import {SessionQueue} from './session-queue.mjs';
 import {reviewView} from './collaboration-sessions.mjs';
-import {conversationIdOf,resolveConversationId,assertConversationRecord} from './group-conversations.mjs';
+import {conversationIdOf,resolveConversationId,assertConversationRecord,conversationRole} from './group-conversations.mjs';
 import {registerResultReceipt,registerCallOutcome} from './result-receipts.mjs';
 import {noteTaskReturn} from './task-return.mjs';
 
@@ -128,7 +128,7 @@ export class RoleCalls {
         if(compatible&&!prior.sourceRunId){if(this.db.get('runs',sourceRunId)?.projectId!==input.projectId)throw new Error(tr('roleCalls.sourceMessageDoesNotBelong'));return this.db.put('coordinationRequests',{...prior,sourceRunId});}
         return prior;
       }
-      const role = this.db.get('roles', input.targetRoleId);
+      const role = conversationRole(this.db, conversationId, this.db.get('roles', input.targetRoleId));
       if (role?.projectId !== input.projectId) throw new Error(tr('roleCalls.targetRoleDoesNotBelong'));
       if (role.archivedAt || !role.enabled || !isRoleConfigured(role)) throw new Error(tr('roleCalls.targetRoleNotConfiguredDisabled'));
       if (!roleWorkspace(this.db, input.projectId, role.nodeId, role.repositoryId)) throw new Error(tr('roleCalls.targetRoleHasNoRepository'));
@@ -164,6 +164,11 @@ export class RoleCalls {
         ancestor = ancestor.parentRequestId ? this.db.get('coordinationRequests', ancestor.parentRequestId) : null;
       }
       const continued = normalized.continuationOf ? this.db.get('coordinationRequests', normalized.continuationOf) : null;
+      const continuedRole = continued?.executionBinding?.role || continued?.targetSnapshot;
+      // Same-CLI continuations keep their original role definition and take the chat model for their next turn.
+      const targetSnapshot = continuedRole?.id === role.id && continuedRole.nodeId === role.nodeId && continuedRole.runtime === role.runtime
+        ? {...continuedRole,model:role.model,effort:role.effort}
+        : continued?.targetSnapshot || {...role,revision:role.revision || 1};
       // A transfer keeps the publication, session and scheduled-job context of the request that handed it over.
       const sourceRequest = continued || this.db.get('coordinationRequests', normalized.parentRequestId || normalized.transferredFrom || '');
       const sourceTask=this.db.get('tasks',sourceRequest?.taskId||'');
@@ -189,7 +194,7 @@ export class RoleCalls {
         consultRound:continued ? (continued.consultRound||0)+(['timeout','blocked'].includes(input.wakeReason)?0:1) : 0,
         scheduledJobId:input.scheduledJobId||continued?.scheduledJobId||this.db.get('coordinationRequests',normalized.parentRequestId||normalized.transferredFrom||'')?.scheduledJobId||null,
         attachments: input.attachments || continued?.attachments || [], execution:input.execution || continued?.execution || null,
-        rootRequestId, targetSnapshot: continued?.targetSnapshot || { ...role, revision: role.revision || 1 },
+        rootRequestId, targetSnapshot,
         status: input.kind === 'handoff' ? 'waiting_delivery' : 'queued', currentRunId: null,
         createdAt: now, updatedAt: now });
     });
@@ -238,7 +243,7 @@ export class RoleCalls {
       const previous = r.continuationOf ? this.db.get('coordinationRequests', r.continuationOf) : null;
       const sourceInputs=r.sourceSyncBatchId?freezeSourceInputs(this.db,r.sourceSyncBatchId,role.nodeId,r.projectId):r.sourceInputs||previous?.sourceInputs||[];
       const task = this.db.createTask({ projectId: r.projectId, title: r.summary.slice(0, 80), prompt: r.summary,
-        model: role.model, mode: role.mode });
+        model: r.executionBinding?.role?.model || role.model, mode: role.mode });
       // Continuations retain the isolated source conversation; older requests can recover its key from their materialized task.
       const sourceSessionKey=r.sourceSessionKey||previous?.sourceSessionKey||this.db.get('tasks',previous?.taskId||'')?.sourceSessionKey||task.id;
       this.db.put('tasks', { ...task, conversationId:conversationIdOf(r), origin: 'chat', sourceMessageId: r.sourceMessageId,

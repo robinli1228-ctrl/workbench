@@ -10,7 +10,7 @@ The user wants to start fresh without rebuilding a team, and to reuse a team on 
 
 | Action | Project and files | Roles and prompts | Conversation state |
 | --- | --- | --- | --- |
-| Branch into a new chat | Same project ID, repository bindings and physical directories; no file copy or Git branch | References the same project roles and settings | New group conversation and fresh native sessions; no inherited messages, summaries or tasks |
+| Branch into a new chat | Same project ID, repository bindings and physical directories; no file copy or Git branch | Uses the same project roles with chat-specific model and reasoning effort | New group conversation and fresh native sessions; no inherited messages, summaries or tasks |
 | Copy team into a new project | New project ID, group chat and empty directories on its participating devices | Independent copies of current non-archived roles, including the supervisor | New histories, native sessions and queues; no inherited execution or approvals |
 
 Both actions preserve the original project, chat, files, native session records and reports. Creation must not stop, resume, duplicate or redirect an existing task. No model or native CLI is launched merely by creating either object.
@@ -19,10 +19,10 @@ Both actions preserve the original project, chat, files, native session records 
 
 Add two explicit actions to a group chat's menu: **Branch into new chat** and **Copy team into new project**. They are not actions on an arbitrary standalone vendor session in the Sessions tab.
 
-- Branch: ask for the new chat title and show a read-only explanation of the shared project directories and shared role configuration. Present no option to import history in this first version.
+- Branch: ask for the new chat title and show a read-only explanation of the shared project directories and project roles and chat-specific models. Present no option to import history in this first version.
 - Copy: ask for the new project name and new folder name; preview the copied team, device assignments and the new target directories. Explain that code, documents and dependencies are not copied.
 - New parallel chats appear as separate entries under Group chats. Preserve the original entry and its selection/order. Each row has its own title and conversation identity, with the project name available to distinguish similarly named chats.
-- Project settings and role edits remain project-wide. The UI explicitly says that an edit affects all chats of this project. Copied-project roles have new IDs and do not remain linked to the source definitions.
+- Project role definitions remain project-wide. Model and effort selected on the group role card apply to that chat. The UI explicitly says that an edit affects all chats of this project. Copied-project roles have new IDs and do not remain linked to the source definitions.
 - Running highlights apply to the actual conversation, not all sibling chats. The Sessions list groups the latest native session by project + conversation + role, retaining older sessions in each group's history.
 
 ## 3. Identity and legacy compatibility

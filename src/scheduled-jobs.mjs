@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { progressFindings } from './timer-monitor.mjs';
-import {conversationIdOf,resolveConversationId,assertConversationRecord,conversationView} from './group-conversations.mjs';
+import {conversationIdOf,resolveConversationId,assertConversationRecord,conversationView,conversationRole} from './group-conversations.mjs';
 import { tr } from './i18n.mjs';
 import { CONDITION_LIMITS, CONDITION_UNTIL, conditionOutcome, fullDeviceRole } from './timer-check.mjs';
 
@@ -256,7 +256,7 @@ export class ScheduledJobs {
           let next = null, message = error instanceof Error ? error.message : String(error);
           try { next = nextRun(job.schedule, now); }
           catch (scheduleError) { message = tr('scheduledJobs.subsequentScheduleInvalid', { message, p2: scheduleError instanceof Error ? scheduleError.message : String(scheduleError) }); }
-          const role = this.db.get('roles', job.roleId);
+          const role = conversationRole(this.db, conversationIdOf(job), this.db.get('roles', job.roleId));
           this.db.put('scheduledJobs', { ...job, nextRunAt: next?.toISOString() || null, lastRunAt: iso(now), updatedAt: iso(now) });
           this.db.put('scheduledOccurrences', {
             id: occurrenceId, projectId: job.projectId, conversationId:conversationIdOf(job), jobId: job.id, jobRevision: job.revision, jobName: job.name,
@@ -293,7 +293,7 @@ export class ScheduledJobs {
 
   #dispatch(job, key, extra) {
     const now = this.#now();
-    const role = this.#role(job.projectId, job.roleId);
+    const role = conversationRole(this.db, conversationIdOf(job), this.#role(job.projectId, job.roleId));
     const { text, ...occurrenceExtra } = extra;
     const id = extra.id || `${job.id}:${key}`;
     const numericKey = key.startsWith('manual-') ? key.replace('manual-', 'm') : String(Date.parse(key));
@@ -393,7 +393,7 @@ export class ScheduledJobs {
     try { this.#dispatch(job, at, { id, dueAt: at, kind, command, text }); }
     catch (error) {
       this.db.put('scheduledOccurrences', { id, projectId: job.projectId, conversationId: conversationIdOf(job), jobId: job.id, jobRevision: job.revision, jobName: job.name,
-        dueAt: at, kind, command, roleId: job.roleId, roleSnapshot: this.db.get('roles', job.roleId) || null, messageId: `timer-${job.id}-${Date.parse(at)}`,
+        dueAt: at, kind, command, roleId: job.roleId, roleSnapshot: conversationRole(this.db, conversationIdOf(job), this.db.get('roles', job.roleId)) || null, messageId: `timer-${job.id}-${Date.parse(at)}`,
         status: 'failed', error: String(error instanceof Error ? error.message : error).slice(0, 2000), createdAt: at });
     }
     this.db.remove('scheduledJobs', job.id);

@@ -18,8 +18,8 @@ export function createProjectTeamCopyUI({api,getData,onCreated}) {
   mode.onchange=()=>draw();
   submit.id='team-copy-submit';submit.type='submit';submit.className='primary';retry.id='team-copy-retry';retry.type='button';retry.hidden=true;status.setAttribute('role','status');
   form.append(preview,status,submit,retry);const note=el('p');dialog.append(header,note,form);document.body.append(dialog);
-  let branch=false,sourceId=null,snapshot=null,operation=null,payload=null,busy=false,generation=0,navigated=null;
-  const key=()=>`agent-workbench.project-copy.${sourceId}${branch?'.branch':''}`;
+  let branch=false,sourceId=null,sourceConversationId=null,snapshot=null,operation=null,payload=null,busy=false,generation=0,navigated=null;
+  const key=()=>`agent-workbench.project-copy.${sourceConversationId||sourceId}${branch?'.branch':''}`;
   function remember(){sessionStorage.setItem(key(),JSON.stringify({payload,operationId:operation?.id||payload?.requestId}));}
   function draw(){
     const shared=branch&&mode.value==='shared',copyFiles=branch&&!shared;
@@ -39,7 +39,7 @@ export function createProjectTeamCopyUI({api,getData,onCreated}) {
   async function submitCopy(){
     if(busy)return;busy=true;status.textContent='';
     try{
-      if(!payload){payload={requestId:crypto.randomUUID(),...(branch?(mode.value==='shared'?{shareFolder:true}:{copyFiles:true}):{}),name:name.value,folderName:folder.value,sourceRevision:snapshot.sourceRevision,roleOrder:snapshot.roleOrder};remember();}
+      if(!payload){payload={requestId:crypto.randomUUID(),...(sourceConversationId?{sourceConversationId}:{}),...(branch?(mode.value==='shared'?{shareFolder:true}:{copyFiles:true}):{}),name:name.value,folderName:folder.value,sourceRevision:snapshot.sourceRevision,roleOrder:snapshot.roleOrder};remember();}
       draw();operation=await api(`/api/projects/${encodeURIComponent(sourceId)}/team-copies`,{method:'POST',json:payload});snapshot=operation.snapshot||snapshot;remember();
     }catch(e){
       status.textContent=e.message;
@@ -50,7 +50,7 @@ export function createProjectTeamCopyUI({api,getData,onCreated}) {
   form.onsubmit=event=>{event.preventDefault();void submitCopy();};folder.oninput=()=>draw();
   retry.onclick=async()=>{if(!operation)return void submitCopy();if(busy)return;busy=true;draw();try{operation=await api(`/api/project-copies/${encodeURIComponent(operation.id)}/retry`,{method:'POST',json:{}});snapshot=operation.snapshot||snapshot;remember();}catch(e){status.textContent=e.message;}finally{busy=false;draw();}};
   return {async open(projectId,options={}){
-    if(busy)return;const version=++generation;branch=options.branch===true;sourceId=projectId;mode.value='shared';modeLabel.hidden=!branch;heading.textContent=t(branch?'Branch into new project':'Copy team into new project');
+    if(busy)return;const version=++generation;branch=options.branch===true;sourceId=projectId;sourceConversationId=options.sourceConversationId||null;mode.value='shared';modeLabel.hidden=!branch;heading.textContent=t(branch?'Branch into new project':'Copy team into new project');
     snapshot=null;operation=null;payload=null;status.textContent=t('Loading…');name.value=options.title||'';folder.value='';draw();if(!dialog.open)dialog.showModal();
     try{
       if(branch&&getData().capabilities?.projectFolderShare!==1)throw Error(t('Upgrade Home before copying project files.'));
@@ -59,7 +59,7 @@ export function createProjectTeamCopyUI({api,getData,onCreated}) {
       if(saved?.operationId){payload=saved.payload;name.value=payload?.name||'';folder.value=payload?.folderName||'';mode.value=payload?.copyFiles?'copy':'shared';try{operation=await api(`/api/project-copies/${encodeURIComponent(saved.operationId)}`);}
         catch(e){if(e.status!==404)throw e;sessionStorage.removeItem(key());payload=null;}
         if(version!==generation)return;if(operation)snapshot=operation.snapshot;}
-      if(!operation){const roles=(getData().roles||[]).filter(r=>r.projectId===projectId&&!r.archivedAt&&!r.systemSupervisor),roleOrder=orderedItems(roles,readListOrder(`roles:${projectId}`)).map(r=>r.id);snapshot=await api(`/api/projects/${encodeURIComponent(projectId)}/team-copy/preview?roleOrder=${encodeURIComponent(JSON.stringify(roleOrder))}`);if(version!==generation)return;}
+      if(!operation){const roles=(getData().roles||[]).filter(r=>r.projectId===projectId&&!r.archivedAt&&!r.systemSupervisor),roleOrder=orderedItems(roles,readListOrder(`roles:${projectId}`)).map(r=>r.id);snapshot=await api(`/api/projects/${encodeURIComponent(projectId)}/team-copy/preview?${sourceConversationId?'sourceConversationId='+encodeURIComponent(sourceConversationId)+'&':''}roleOrder=${encodeURIComponent(JSON.stringify(roleOrder))}`);if(version!==generation)return;}
       if(branch&&snapshot&&!payload&&!name.value)name.value=t('{name} (branch)',{name:snapshot.sourceName});
       if(branch&&!payload&&!folder.value)folder.value='branch-'+crypto.randomUUID().slice(0,8);
       status.textContent='';draw();

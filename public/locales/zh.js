@@ -4,6 +4,20 @@
  * Brand and product names (Codex, Gitee, GitHub, Windows App, iTerm, ...) are intentionally left as they are inside sentences.
  */
 export default {
+  "Chat model": "群聊模型",
+  "Chat model · {name}": "群聊模型 · {name}",
+  "This chat uses {model} · {effort}": "本群聊使用 {model} · {effort}",
+  "Project default · {model} · {effort}": "项目默认 · {model} · {effort}",
+  "Click a role card to change its model for this chat.": "点击角色卡片可切换该角色在本群聊中使用的模型。",
+  "Applies to this chat’s next turns.": "从本群聊后续执行轮次起生效。",
+  "Save for this chat": "保存到本群聊",
+  "Use project default": "恢复项目默认",
+  "Project role settings": "项目角色设置",
+  "Project role settings · {name}": "项目角色设置 · {name}",
+  "Project default runtime settings": "项目默认运行配置",
+  "Loading chat settings…": "正在加载群聊设置…",
+  "No models available from this role’s Agent.": "该角色的 Agent 当前没有可用模型。",
+  "This role’s device or Agent changed. Reopen its chat model settings.": "该角色的设备或 Agent 已变更，请重新打开群聊模型设置。",
   "Branch into new project": "分支为新项目",
   "Choose a name and working folder": "设置新项目名称和工作目录",
   "New chat in this project": "在当前项目中新建群聊",
