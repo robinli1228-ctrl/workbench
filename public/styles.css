@@ -4792,3 +4792,12 @@ dialog:is(.message-queue-dialog, .native-ask-dialog, #wb-tray-dialog)::backdrop 
     height: auto;
   }
 }
+
+/* Group chat on a wide screen (option C, 2026-12-10): the conversation is one centered reading column of at most 1180px
+   instead of cards pinned to both edges, and a role's reply (tables, code, lists) gets more width than a person's short
+   message. Narrower panes keep the percentages; phones keep their own layout. */
+@media (min-width: 1001px) {
+  #chat-feed > * { max-width: 1180px; margin-left: auto; margin-right: auto; }
+  #chat-feed .chat-row:is(:not(.human), .is-reminder) > .chat-col { max-width: min(80%, 880px); }
+  #chat-feed .chat-row.human:not(.is-reminder) > .chat-col { max-width: min(60%, 600px); }
+}
