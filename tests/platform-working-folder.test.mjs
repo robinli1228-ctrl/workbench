@@ -265,6 +265,11 @@ const ASK_DIRECT_EDITS = {
   en: [["Ask with the question tool (AskUserQuestion / request_user_input) if your CLI has one.\n", "Ask with the question tool (AskUserQuestion / request_user_input) if your CLI has one.\nAsk directly on assigned work too; do not pass the question back to the assigner.\n"]]
 };
 
+const LONG_COMMAND_EDITS = {
+  zh: [["- 转交给你的任务，你就是负责人：自己推进到底，按下面的审核规则安排审核，做完直接回复用户结论。\n", "- 转交给你的任务，你就是负责人：自己推进到底，按下面的审核规则安排审核，做完直接回复用户结论。\n- 预计超过几分钟的命令放到后台运行，输出写进日志文件，隔一会儿看一次日志，不要让一条命令长时间没有动静；网络请求要设超时。\n"]],
+  en: [["- A task transferred to you is yours: drive it to the end, arrange reviews under the rule below, and reply to the user with the conclusion.\n", "- A task transferred to you is yours: drive it to the end, arrange reviews under the rule below, and reply to the user with the conclusion.\n- Run a command expected to take more than a few minutes in the background with its output in a log file, and check the log now and then instead of leaving one command silent for long; give network calls a timeout.\n"]]
+};
+
 const DEVICE_RUN_EDITS = {
   zh: [["- 要看另一台项目设备上的文件或日志（例如用户本机运行的服务日志），或改那台设备上的文件，自己用 wb device ls / read / write（用法见 wb help），不要请别人摘抄或转发。\n", "- 要看另一台项目设备上的文件或日志（例如用户本机运行的服务日志），或改那台设备上的文件，自己用 wb device ls / read / write（用法见 wb help），不要请别人摘抄或转发。wb device ls 显示 run=yes 的设备，需要执行命令时自己用 wb device run。\n"]],
   en: [["- To see or change files or logs on another project device, use wb device ls / read / write yourself (see wb help); do not ask others to copy them.\n", "- To see or change files or logs on another project device, use wb device ls / read / write yourself (see wb help); do not ask others to copy them. Where wb device ls shows run=yes, run commands there yourself with wb device run.\n"]]
@@ -289,7 +294,10 @@ for (const [lang, heading, next, help] of [['zh', '工作目录：', '找人协�
   test(`${lang}: working-folder rules, upgrade from the previous default, and wb help sync`, () => runWithLanguage(lang, () => {
     const current = defaultPlatformPrompt();
     const undo = edits => (text => edits.reduce((rebuilt, [old, now]) => { assert.ok(rebuilt.includes(now), now.slice(0, 40)); return rebuilt.replace(now, old); }, text));
-    const beforeDeviceRun = undo(DEVICE_RUN_EDITS[lang])(current);
+    const beforeLongCommand = undo(LONG_COMMAND_EDITS[lang])(current);
+    assert.equal(createHash('sha256').update(beforeLongCommand.trim()).digest('hex'), { zh: 'f000e25d7e7ce41e8bd190405701d9d28f2b7c20211db8aa528ad9829c76802d', en: 'a73d8fa367c420a36283a85e1e06e45c51dafe37bd49bbb9e89d9ffbb1aea9bb' }[lang]);
+    assert.equal(normalizePlatformSettings({ platformPrompt: beforeLongCommand }).platformPrompt, current, 'a saved copy of that default follows the new one');
+    const beforeDeviceRun = undo(DEVICE_RUN_EDITS[lang])(beforeLongCommand);
     assert.equal(createHash('sha256').update(beforeDeviceRun.trim()).digest('hex'), { zh: '9719f6c9aba2d0f7fc1783047f7acfee83f09eadde68732731372b88e8059b15', en: 'c618938c2548b1ccb7ba1806547c551ad52dcda0d8ba3def2da6598847135f4b' }[lang]);
     assert.equal(normalizePlatformSettings({ platformPrompt: beforeDeviceRun }).platformPrompt, current, 'a saved copy of that default follows the new one');
     const beforeSteer = undo(STEER_EDITS[lang])(beforeDeviceRun);

@@ -7,7 +7,8 @@ export function inspectRunProgress(db,online,now=Date.now()) {
   for(const run of db.activeRuns()) {
     let reason=null,kind=null;
     if(!online(run.nodeId)){const worker=db.get('workers',run.nodeId);reason=worker?.lastDisconnectType==='link'?tr(worker.lastInboundAt?'runMonitor.linkLostAt':'runMonitor.linkLost',{time:worker.lastInboundAt?new Date(worker.lastInboundAt).toLocaleString():''}):tr('runMonitor.deviceOfflineExecutionStateNeeds');kind='offline';}
-    else if(run.status==='waiting_user')continue;
+    // A turn waiting for the person is not silent: an alert raised before it asked is resolved.
+    else if(run.status==='waiting_user'){}
     else if(run.status!=='queued'&&now-Date.parse(run.updatedAt||run.createdAt)>10*60*1000){reason=tr('runMonitor.noRunEventsForOver');kind='silent';}
     const old=db.get('runAlerts',run.id);
     if(reason && (old?.reason!==reason || old.status!=='open')) {

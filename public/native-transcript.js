@@ -96,7 +96,7 @@ export function classifyStep(item,runStatus){
  const args=parseArgs(item.input??item.arguments??item.parameters);
  const name=String(item.name||item.tool||item.title||item.command&&'command'||item.type||'').toLowerCase();
  const path=args.file_path||args.path||args.filePath||args.filename||args.target_file||args.file||args.notebook_path||null;
- const command=Array.isArray(args.command)?args.command.join(' '):args.command||args.cmd||(Array.isArray(item.command)?item.command.join(' '):typeof item.command==='string'?item.command:null);
+ const command=Array.isArray(args.command)?args.command.join(' '):args.command||args.cmd||args.CommandLine||args.commandLine||(Array.isArray(item.command)?item.command.join(' '):typeof item.command==='string'?item.command:null);
  const output=stripAnsi(text(item.aggregatedOutput??item.output??item.results??item.result??''));
  const failed=item.status==='failed'||item.is_error===true||(item.exitCode!=null&&item.exitCode!==0),running=item.status==='inProgress'&&!['succeeded','failed','interrupted'].includes(runStatus);
  const base={id:item.id,name:item.name||item.tool||item.title||item.type||'tool',args,path,command,output,failed,running,error:item.error?text(item.error):'',exitCode:item.exitCode,item};

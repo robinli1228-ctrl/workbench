@@ -1316,6 +1316,11 @@ Attachments: {p1} (the body does not include the attachments' full text)`,
   // src/run-monitor.mjs
   'runMonitor.deviceOfflineExecutionStateNeeds': 'Device is offline; the execution state needs to be verified. It will not be re-dispatched automatically',
   'runMonitor.noRunEventsForOver': 'No run events for over 10 minutes; a tool may still be executing. Check the logs and processes',
+  'runMonitor.commandBusy': 'No run events for over 10 minutes. The command is still running ({minutes} min, using CPU): {command}',
+  'runMonitor.commandIdle': 'No run events for over 10 minutes. The command has run {minutes} min and is not using CPU now; it may be waiting for input or a network answer: {command}',
+  'runMonitor.commandStopped': 'No run events for over 10 minutes. The command is stopped (it may be waiting for terminal input; {minutes} min): {command}',
+  'runMonitor.noCommand': 'No run events for over 10 minutes. The CLI is running but no command is; it may be waiting for the model',
+  'runMonitor.processGone': 'No run events for over 10 minutes, and the CLI process is gone; this turn may have been interrupted',
   // src/run-reports.mjs
   'runReports.reportCanOnlyBeSubmitted': 'A report can only be submitted for a currently active run',
   'runReports.businessReportNotRecordedDiscussion': 'Business report not recorded: a discussion is in progress or a question is awaiting an answer. Finish after reply/resolve as this turn requires; a waiting business turn simply ends; information needed from the user is left to the original business continuation turn to report.',
@@ -1802,6 +1807,7 @@ Drive the work:
 - On a new message, decide: fold an addition into your task; handle a new task as new.
 - Follow the task plan: mark each step done as you finish it; carry on with the next step if you can do it, and hand over only when the plan names someone else or you cannot, updating the handover in the description first; mark the task done once the work is finished.
 - A task transferred to you is yours: drive it to the end, arrange reviews under the rule below, and reply to the user with the conclusion.
+- Run a command expected to take more than a few minutes in the background with its output in a log file, and check the log now and then instead of leaving one command silent for long; give network calls a timeout.
 
 Working folder:
 - With sync on, project folder files sync between devices; .git, .worktrees, build outputs and other Git-ignored files do not (wb help sync). Work in the bound folder directly and do not create worktrees of your own; if the platform puts you in a run folder (.worktrees/run-*), work there and keep it.
@@ -2027,6 +2033,7 @@ You personally do only the simplest things: answer a question directly, check on
   'connection.restored': 'Device {device} is connected again.',
   'connection.restoredStopped': 'Device {device} is connected again. {roles} stopped because of the outage and can be asked to continue.',
   'connection.separator': ', ',
+  "stallCheck.processFacts": "Processes on its device at {time}: {detail}",
   "stallCheck.task": "[Stall check] {role}'s turn ({runId}) has had no output for over 10 minutes; its last output was at {last}. Its reply has not finished.\nThis is a read-only investigation: do not change files, perform repairs or start new work.\nFirst read it with wb history read {runId} to see what it is doing and where it is stuck. If it is still working normally (for example a long build), leave it; if you cannot tell or it needs stopping, do not stop it yourself: ask the user in the chat.\nThis is a background check: at the end say one line of conclusion in the chat with wb note, and post nothing else.",
   "stallCheck.taskAwaiting": "[Stall check] {role}'s turn ({runId}) has had no output for over 10 minutes; its last output was at {last}. Its reply finished at {since}, but background commands are still open, so the turn still shows as running:\n{tasks}\nThis is a read-only investigation: do not change files, perform repairs or start new work.\nFirst read it with wb history read {runId} to see what these commands are for. If they are no longer useful (for example waiting for input that will never come, or the work was done another way), end the turn with wb run finish {runId}: its reply is kept, the turn counts as done and those commands are ended. If they still do useful work, leave it; if you cannot tell, ask the user in the chat.\nThis is a background check: at the end say one line of conclusion in the chat with wb note, and post nothing else.",
   "stallCheck.noTaskDetails": "(no description of the background commands)",

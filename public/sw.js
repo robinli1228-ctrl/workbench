@@ -1,4 +1,4 @@
-const CACHE = 'agent-workbench-static-v236-chat-reading-column';
+const CACHE = 'agent-workbench-static-v237-run-processes';
 const STATIC = [
   '/render-budget.js', '/device-transport.js',
   '/native-side-ask.js', '/group-side-ask.js', '/source-sync-audit.js',

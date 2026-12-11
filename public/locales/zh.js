@@ -1372,6 +1372,7 @@ export default {
   '{label}: {message}': '{label}：{message}',
   'Refresh incomplete: {message}': '刷新未完成：{message}',
   '{tool}…': '正在{tool}…',
+  'Running: {command}': '正在执行：{command}',
   'Historical note; task not resumed': '历史补充，不恢复任务',
   'Question resolved': '问题已解决',
   'Question cancelled': '问题已取消',
