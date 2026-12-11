@@ -1,6 +1,6 @@
 import { tr } from './i18n.mjs';
 import {registerCallOutcome,BLOCKED_NOTICE_MS} from './result-receipts.mjs';
-import {conversationIdOf,resolveConversationId,assertConversationRecord} from './group-conversations.mjs';
+import {conversationIdOf,resolveConversationId,assertConversationRecord,conversationRole,pinConversationRole} from './group-conversations.mjs';
 import {assertBindingEditAllowed, applyToQueuedWork, activeRoleSwitch,roleSwitchWaitReason,effectiveExecutionRole} from './role-switch-policy.mjs';
 import {sourceInputWaitReason} from './source-sync-input.mjs';
 import { normalizeResponsibility } from './role-definition.mjs';
@@ -108,7 +108,7 @@ export class Rooms {
   postSystemTask(projectId,{id,roleId,text,source,sourceInputs=[],execution=null,conversationId}) {
     conversationId=resolveConversationId(this.db,projectId,conversationId);
     return this.db.transaction(()=>{
-      const role=this.db.get('roles',roleId);
+      const role=conversationRole(this.db,conversationId,this.db.get('roles',roleId));
       if(role?.projectId!==projectId||role.archivedAt||!role.enabled||!isRoleConfigured(role))throw new Error(tr('rooms.roleDisabled2'));
       if(!['repair','peer','assignment','proactive_followup','call_outcome','task_return','task_start','stall_check'].includes(source?.kind))throw new Error(tr('rooms.projectNotFound'));
       const fingerprint=JSON.stringify({projectId,roleId,text,source,sourceInputs,execution,...(conversationId!==projectId?{conversationId}:{})}),prior=this.db.get('roomMessages',id);
@@ -139,7 +139,7 @@ export class Rooms {
     if(!project?.supervisorRoleId)return null;
     const last=this.db.get('roomMessages',this.db.latestConversationMessageId(projectId,conversationId,{visibleOnly:true,finalReply:true})||'');
     if(!last?.runId||last.id!==`result-${last.runId}`||Date.now()-Date.parse(last.createdAt)>IMPLICIT_REPLY_MS)return null;
-    const run=this.db.get('runs',last.runId),role=this.db.get('roles',run?.roleId||'');
+    const run=this.db.get('runs',last.runId),role=conversationRole(this.db,conversationId,this.db.get('roles',run?.roleId||''));
     if(!run||!role||role.id===project.supervisorRoleId||role.projectId!==projectId||!role.enabled||role.archivedAt||!isRoleConfigured(role))return null;
     return roleWorkspace(this.db,projectId,role.nodeId,role.repositoryId)&&!cliUnavailable(this.db.get('workers',role.nodeId),role.runtime,role.model)?last.id:null;
   }
@@ -154,6 +154,33 @@ export class Rooms {
     const old = input.id && this.db.get('roles', input.id);
     assertBindingEditAllowed(this.db, old, input);
     return this.db.transaction(() => applyToQueuedWork(this.db, old, this.db.put('roles', this.validateRole(projectId, input))));
+  }
+
+  /** Update a single chat and its pending deliveries atomically, without touching a running turn. */
+  setConversationRoleModel(projectId,conversationId,roleId,input) {
+    return this.db.transaction(()=>{
+      resolveConversationId(this.db,projectId,conversationId);
+      const role=this.db.get('roles',roleId);
+      if(!role||role.projectId!==projectId||role.archivedAt||role.platformAssistant)throw new Error(tr('rooms.roleDoesNotBelongProject'));
+      if(activeRoleSwitch(this.db,roleId))throw new Error(tr('roleTerminal.switchBusy'));
+      const before=conversationRole(this.db,conversationId,role);
+      if(input.inherit===true){
+        this.db.remove('conversationRoleModels',JSON.stringify([conversationId,roleId]));
+      }else{
+        if(typeof input.model!=='string'||!input.model.trim())throw new Error(tr('runtimeProbe.modelNotInDeviceS'));
+        const worker=this.db.get('workers',role.nodeId), model=input.model.trim();
+        const issue=runtimeIssue(worker,role.runtime,model);
+        if(issue)throw new Error(issue);
+        const runtime=worker.runtimes.find(r=>r.type===role.runtime&&r.supported);
+        const efforts=runtime.models.find(m=>m.id===model)?.efforts??runtime.efforts??[];
+        const effort=input.effort??null;
+        if(effort!==null&&!efforts.includes(effort))throw new Error(tr('rooms.invalidReasoningEffort'));
+        pinConversationRole(this.db,conversationId,{...role,model,effort});
+      }
+      const effective=conversationRole(this.db,conversationId,role);
+      applyToQueuedWork(this.db,before,effective,conversationId);
+      return effective;
+    });
   }
 
   /** Validate a draft without temporarily saving it as the live execution binding. */
@@ -267,7 +294,7 @@ export class Rooms {
         const knownRoles=this.db.listProject('roles',projectId),selected=new Map();
         for(const name of names){
           // The fixed Supervisor may have been created under a different display-name language, so @Supervisor / @\u603b\u7ba1 resolve through the project record.
-          const role = fixedRole || (!mentioned.length && project.supervisorRoleId ? supervisorRole : knownRoles.find(r => r.name === name) || (isSupervisorName(name) ? supervisorRole : null));
+          const role = conversationRole(this.db, conversationId, fixedRole || (!mentioned.length && project.supervisorRoleId ? supervisorRole : knownRoles.find(r => r.name === name) || (isSupervisorName(name) ? supervisorRole : null)));
           if (!role || role.projectId !== projectId) throw new Error(tr('rooms.roleDoesNotExist', { name }));
           if (!isRoleConfigured(role)) throw new Error(tr('rooms.roleHasNoDeviceCli', { name }));
           if (!role.enabled) throw new Error(tr('rooms.roleDisabled', { name }));

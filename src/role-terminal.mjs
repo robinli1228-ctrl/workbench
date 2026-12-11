@@ -1,3 +1,4 @@
+import {conversationRole} from './group-conversations.mjs';
 import {folderProjectIds} from './shared-folder.mjs';
 import {roleWorkspace} from './project-repositories.mjs';
 import {activeRoleSwitch} from './role-switch-policy.mjs';
@@ -7,8 +8,8 @@ import {runtimeIssue} from './runtime-probe.mjs';
 import {tr} from './i18n.mjs';
 
 /** A fresh manual terminal uses the current role binding, never a fabricated historical Run. */
-export function newTerminalBinding(db,projectId,roleId,online) {
-  const role=db.get('roles',roleId),worker=db.get('workers',role?.nodeId);
+export function newTerminalBinding(db,projectId,roleId,online,conversationId=projectId) {
+  const role=conversationRole(db,conversationId,db.get('roles',roleId)),worker=db.get('workers',role?.nodeId);
   if(!db.get('projects',projectId)||role?.projectId!==projectId)throw new Error(tr('home.roleDoesNotBelongProject'));
   if(role.enabled!==true||role.archivedAt||role.platformAssistant||!role.runtime||!role.model)throw new Error(tr('roleTerminal.unconfigured'));
   if(activeRoleSwitch(db,role.id))throw new Error(tr('roleTerminal.switchBusy'));

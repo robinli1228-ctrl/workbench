@@ -8,7 +8,7 @@ import {concurrentWritesAllowed,concurrentPeers,folderWriters} from './concurren
 import {discussionPolicy,supportsDiscussion,discussionTargetStatus} from './discussion-policy.mjs';
 import {buildTeamContext} from './team-context.mjs';
 import {runProgress} from './run-progress.mjs';
-import {conversationIdOf,groupConversationIdOfSession,assertConversationRecord} from './group-conversations.mjs';
+import {conversationIdOf,groupConversationIdOfSession,assertConversationRecord,conversationRole} from './group-conversations.mjs';
 import { tr, isMessage } from './i18n.mjs';
 import {roleSwitchWaitReason} from './role-switch-policy.mjs';
 import {waitDependencies} from './coordination-wait.mjs';
@@ -60,7 +60,7 @@ export class RoleDiscussions {
       this.assertCurrent(thread,task,message.kind==='question'?message.id:message.replyTo);
       const source=message.sourceRunId?this.db.get('runs',message.sourceRunId):null;
       if(source&&(!terminal.has(source.status)||source.controlLost||source.discussionCleanup?.turnEnded!==true||source.discussionCleanup?.toolsClosed!==true))throw new Error(tr('roleDiscussions.waitingForSourceTurnEnd'));
-      const role=this.db.get('roles',delivery.recipientRoleId),session=this.db.get('roleSessions',delivery.recipientSessionId);
+      const role=conversationRole(this.db,conversationIdOf(thread),this.db.get('roles',delivery.recipientRoleId)),session=this.db.get('roleSessions',delivery.recipientSessionId);
       this.assertStart(role,nodeId,task);
       if(!session||session.status==='archived'||session.projectId!==thread.projectId||groupConversationIdOfSession(session)!==conversationIdOf(thread)||session.roleId!==role.id||session.nodeId!==nodeId||session.runtime!==role.runtime)throw new Error(tr('roleDiscussions.recipientSessionBindingHasChanged'));
       const binding=roleWorkspace(this.db,thread.projectId,nodeId,null);
@@ -126,13 +126,18 @@ export class RoleDiscussions {
       if(intent.status!=='queued'||!task||task.status==='cancelled'||task.discussionWait||thread?.status!=='resolved'||intent.directionRevision!==(task.directionRevision||1))throw new Error(tr('roleDiscussions.resumeIntentNoLongerValid'));
       if(!terminal.has(after?.status)||after.stopRequested||after.controlLost||after.discussionCleanup?.turnEnded!==true||after.discussionCleanup?.toolsClosed!==true)throw new Error(tr('roleDiscussions.waitingForConsumingTurnEnd'));
       if(after.status!=='succeeded'&&!resumeConfirmed(this.db,intent,after))throw new Error(tr('roleDiscussions.answerConsumingTurnEndedAbnormally'));
-      const role=this.db.get('roles',task.roleId);this.assertStart(role,nodeId,task);
-      if(['nodeId','runtime','model'].some(k=>role[k]!==task.roleSnapshot?.[k]))throw new Error(tr('roleDiscussions.originalTaskRoleConfigurationHas'));
+      const role=conversationRole(this.db,conversationIdOf(task),this.db.get('roles',task.roleId));this.assertStart(role,nodeId,task);
+      const original=task.executionBinding?.role||task.roleSnapshot;
+      if(['nodeId','runtime'].some(k=>role[k]!==original?.[k]))throw new Error(tr('roleDiscussions.originalTaskRoleConfigurationHas'));
       const session=this.db.get('roleSessions',thread.ownerSessionId);
       if(!session||session.status==='archived'||session.roleId!==task.roleId||session.nodeId!==nodeId)throw new Error(tr('roleDiscussions.originalBusinessSessionNoLonger'));
       if(this.db.activeRuns().some(r=>r.businessTaskId===task.id))throw new Error(tr('roleDiscussions.waitingForDiscussionTurnEnd'));
       // This validated intent continues accepted work, not a new propagation. Retain its private publication boundary even after clearing the charging flag.
+      const executionBinding=role.model!==original.model||(role.effort??null)!==(original.effort??null)
+        ? {...task.executionBinding,role:{...original,model:role.model,effort:role.effort}}
+        : task.executionBinding;
       this.db.put('tasks',{...task,status:'ready',waitingReason:null,discussionResumeBlocked:null,
+        ...(executionBinding?{executionBinding}:{}),
         automaticPropagation:false,explicitPublish:Boolean(task.explicitPublish||task.automaticPropagation||task.collaborationBatchId),
         ...(task.collaborationBatchId?{continuationBatchId:task.collaborationBatchId,collaborationBatchId:null,collaborationBatch:null}:{}),
         discussionResolution:{threadId:thread.id,questionId:thread.currentQuestionId,conclusion:thread.conclusion,basis:thread.resolutionBasis}});
@@ -140,7 +145,7 @@ export class RoleDiscussions {
         const request=this.db.get('coordinationRequests',task.requestId);
         if(!request||['cancelled','failed','succeeded'].includes(request.status))throw new Error(tr('roleDiscussions.originalBusinessCallHasEnded'));
         if(request.status==='waiting_call'&&(waitDependencies(this.db,request).some(r=>!['succeeded','failed','cancelled'].includes(r.status))||this.db.list('executionPlans').some(p=>p.parentRequestId===request.id&&['running','cancelled'].includes(p.status))))throw new Error(tr('roleDiscussions.stillWaitingForOriginalBusiness'));
-        this.db.put('coordinationRequests',{...request,status:'queued'});
+        this.db.put('coordinationRequests',{...request,status:'queued',...(executionBinding?{executionBinding}:{})});
       }
       const run=this.db.startTask(task.id,{commandId,nodeId});
       this.db.put('discussionIntents',{...intent,status:'started',runId:run.id,updatedAt:now()});return run;
@@ -272,7 +277,7 @@ export class RoleDiscussions {
   candidates() {
     const result=[];
     for(const delivery of this.db.list('discussionDeliveries').filter(d=>d.status==='queued')) {
-      const task=this.db.get('tasks',delivery.taskId),role=this.db.get('roles',delivery.recipientRoleId),message=this.db.get('discussionMessages',delivery.messageId);
+      const task=this.db.get('tasks',delivery.taskId),role=conversationRole(this.db,conversationIdOf(delivery)||conversationIdOf(task),this.db.get('roles',delivery.recipientRoleId)),message=this.db.get('discussionMessages',delivery.messageId);
       if(!task||!role||!message)continue;
       if(message.sourceRunId&&!terminal.has(this.db.get('runs',message.sourceRunId)?.status))continue;
       result.push({id:`discussion:${delivery.id}`,businessTaskId:task.id,projectId:task.projectId,conversationId:conversationIdOf(task),roleId:role.id,roleSnapshot:role,contextPrepared:true,discussionDeliveryId:delivery.id,createdAt:delivery.createdAt});
@@ -280,7 +285,10 @@ export class RoleDiscussions {
     for(const intent of this.db.list('discussionIntents').filter(i=>i.status==='queued')) {
       const task=this.db.get('tasks',intent.taskId);
       if(!task||!terminal.has(this.db.get('runs',intent.afterRunId)?.status))continue;
-      result.push({...task,id:`discussion:${intent.id}`,businessTaskId:task.id,contextPrepared:true,discussionIntentId:intent.id,createdAt:intent.createdAt});
+      const role=conversationRole(this.db,conversationIdOf(task),this.db.get('roles',task.roleId));
+      const original=task.executionBinding?.role||task.roleSnapshot;
+      const snapshot=role?.nodeId===original?.nodeId&&role?.runtime===original?.runtime&&role?{...original,model:role.model,effort:role.effort}:original;
+      result.push({...task,id:`discussion:${intent.id}`,businessTaskId:task.id,roleSnapshot:snapshot,executionBinding:null,contextPrepared:true,discussionIntentId:intent.id,createdAt:intent.createdAt});
     }
     return result;
   }
@@ -389,6 +397,7 @@ export class RoleDiscussions {
 
   session(role,conversationId=role?.projectId) {
     if(!role||!role.enabled||role.archivedAt)throw new Error(tr('roleDiscussions.targetRoleDisabled'));
+    role=conversationRole(this.db,conversationId,role);
     const binding=roleWorkspace(this.db,role.projectId,role.nodeId,null);
     if(!binding)throw new Error(tr('roleDiscussions.targetRoleWorkspaceHasNot'));
     return new RoleSessions(this.db).getOrCreate({projectId:role.projectId,conversationId,groupConversationId:conversationId,roleId:role.id,nodeId:role.nodeId,runtime:role.runtime,model:role.model,workspaceRoot:binding.localRoot}).id;
@@ -420,7 +429,7 @@ export class RoleDiscussions {
       if(ctx.run.execution?.exclusive)throw new Error('exclusive_operation_active');
       // A report and a wait cannot both be the conclusion of this turn; reject before creating a message or session or deducting budget.
       if(this.db.get('runReports',ctx.run.id))throw new Error(tr('roleDiscussions.businessReportWasAlreadySubmitted'));
-      const role=this.db.get('roles',input.toRoleId);
+      const role=conversationRole(this.db,conversationIdOf(ctx.task),this.db.get('roles',input.toRoleId));
       if(!role||role.projectId!==ctx.run.projectId||!role.enabled||role.archivedAt||role.id===ctx.run.roleId)throw new Error(tr('roleDiscussions.invalidTargetRole'));
       if(role.nodeId!==ctx.run.nodeId||!supportsDiscussion(this.db.get('workers',role.nodeId),role.runtime))throw new Error(tr('roleDiscussions.atStageOnlyRolesOn'));
       this.assertReady(role);

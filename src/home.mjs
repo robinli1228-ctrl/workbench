@@ -510,6 +510,7 @@ function snapshot(scope=null) {
   // Keep fixed supervisors separate from editable work roles and hide the platform assistant.
   const supervisorIds=new Map(db.list('projects').filter(p=>!p.systemConfig&&p.supervisorRoleId).map(p=>[p.id,p.supervisorRoleId]));
   return { [WORKSPACE_SUMMARY]:page?progress:null,version: tr('home.040ProjectWorkspace'), language: getLanguage(), capabilities: {nativeCatalogCache:1,roleSteering:2,groupSupplement:1,groupConversations:1,projectFolderShare:1,projectFolderBranch:1,projectTeamCopy:1,queueOrder:1,queuePause:1}, homePlatform: process.platform, queuedWaits: queuedWaits(db), projects: db.list('projects').filter(p => !p.systemConfig), projectCopies:db.list('projectCopyOperations').map(projectCopyView), conversations:db.list('projects').filter(p=>!p.systemConfig).flatMap(p=>new GroupConversations(db).list(p.id)),  roles: db.list('roles').filter(r => !r.systemSupervisor), rooms: db.list('rooms'), workspaces: db.list('workspaces'), tasks, runs:page?[...runs,...page.otherActiveRuns]:runs,
+    conversationRoleModels:page?db.listProject('conversationRoleModels',scope.projectId):db.list('conversationRoleModels'),
     supervisorRoles:db.list('roles').filter(r=>supervisorIds.get(r.projectId)===r.id&&r.systemSupervisor&&!r.platformAssistant&&!r.archivedAt).map(({instructions,...r})=>({...r,responsibility:roleResponsibility(r)})),
     discussionThreads:db.list('discussionThreads'),discussionDeliveries:db.list('discussionDeliveries'),
     roleSwitches:db.list('roleSwitches').map(roleSwitchView),
@@ -898,9 +899,22 @@ const server = http.createServer(async (req, res) => {
         for(const runId of stops){const run=db.requestStop(runId,`task-closed:${runId}`);dispatch(run.nodeId);}
         change();return json(res,result,req.method==='POST'?201:200);
       }
+      const chatModelRoute=pathname.match(/^\/api\/projects\/([^/]+)\/conversations\/([^/]+)\/roles\/([^/]+)\/model$/);
+      if(chatModelRoute&&req.method==='PUT'){
+        const [,projectId,conversationId,roleId]=chatModelRoute;
+        const input=await body(req),role=db.get('roles',roleId);
+        resolveConversationId(db,projectId,conversationId);
+        if(role?.projectId!==projectId)throw new Error(tr('rooms.roleDoesNotBelongProject'));
+        if(input.inherit!==true&&!runtimeReportFresh(db.get('workers',role.nodeId),role.runtime)){
+          await workerQuery({nodeId:role.nodeId},'runtimes',null,25000);
+          if(db.get('roles',roleId)?.revision!==role.revision)throw new Error(tr('rooms.roleConfigurationHasChangedReopen'));
+        }
+        const effective=rooms.setConversationRoleModel(projectId,conversationId,roleId,input);
+        change();scheduleChat();return json(res,effective);
+      }
       const conversationsRoute=pathname.match(/^\/api\/projects\/([^/]+)\/conversations$/);
       const copyPreviewRoute=pathname.match(/^\/api\/projects\/([^/]+)\/team-copy\/preview$/);
-      if(copyPreviewRoute&&req.method==='GET')return json(res,projectTeamCopy.preview(copyPreviewRoute[1],{roleOrder:url.searchParams.has('roleOrder')?JSON.parse(url.searchParams.get('roleOrder')):undefined}));
+      if(copyPreviewRoute&&req.method==='GET')return json(res,projectTeamCopy.preview(copyPreviewRoute[1],{sourceConversationId:url.searchParams.get('sourceConversationId')??undefined,roleOrder:url.searchParams.has('roleOrder')?JSON.parse(url.searchParams.get('roleOrder')):undefined}));
       const teamCopyRoute=pathname.match(/^\/api\/projects\/([^/]+)\/team-copies$/);
       if(teamCopyRoute&&req.method==='POST'){
         const result=projectTeamCopy.begin(teamCopyRoute[1],await body(req));
@@ -1785,7 +1799,7 @@ const server = http.createServer(async (req, res) => {
           if(repeated.status==='prepared')return json(res,terminalLaunchView(repeated));
           throw new Error(tr('roleTerminal.pending'));
         }
-        const {role,worker,workspace}=newTerminalBinding(db,projectId,roleId,id=>online(id)&&sockets.get(id).workerReady),device=db.list('devices').find(d=>d.nodeId===role.nodeId);
+        const {role,worker,workspace}=newTerminalBinding(db,projectId,roleId,id=>online(id)&&sockets.get(id).workerReady,conversationId),device=db.list('devices').find(d=>d.nodeId===role.nodeId);
         if(worker.nodeKind==='cloud'&&!device)throw new Error(tr('home.cloudDeviceMissingSshRegistration'));
         // A scoped role needs a Worker that applies the scope to terminals too; an older Worker would silently use legacy flags.
         if(role.permissionScope&&worker.capabilities?.permissionContract!==1)throw new Error(tr('rolePermissions.worker_unsupported',{scope:role.permissionScope}));

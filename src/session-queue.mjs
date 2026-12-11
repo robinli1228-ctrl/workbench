@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { tr } from './i18n.mjs';
 import { collaborationSessionsEnabled, sessionOf, reviewView } from './collaboration-sessions.mjs';
-import {conversationIdOf,assertConversationRecord} from './group-conversations.mjs';
+import {conversationIdOf,assertConversationRecord,conversationRole} from './group-conversations.mjs';
 
 /**
  * Home-side external queue (design V3 sections 4-6). Messages wait here; a CLI only receives a sealed batch
@@ -13,7 +13,7 @@ export const DEFAULT_QUEUE_CONFIG = Object.freeze({ quietSeconds: 10, maxSeconds
 const CYCLE = 'sessionCycles', ALERT = 'sessionQueueAlerts', RECEIPT = 'sessionReceipts', COLLECTOR = 'sessionCollectors', BATCH = 'sessionBatches', ROTATION = 'sessionRotations';
 const iso = ms => new Date(ms).toISOString();
 const ms = value => Date.parse(value);
-const workerBinding = (db, roleId) => {const r=db.get('roles',roleId);return JSON.stringify({nodeId:r?.nodeId,runtime:r?.runtime,model:r?.model,revision:r?.revision,runtimes:db.get('workers',r?.nodeId||'')?.runtimes});};
+const workerBinding = (db, r) => JSON.stringify({nodeId:r?.nodeId,runtime:r?.runtime,model:r?.model,effort:r?.effort,revision:r?.revision,runtimes:db.get('workers',r?.nodeId||'')?.runtimes});
 const receiptRequests=(db,receipt)=>(receipt.requestIds||[receipt.requestId]).map(id=>db.get('coordinationRequests',id||'')).filter(r=>r?.projectId===receipt.projectId&&r.targetRoleId===receipt.roleId);
 
 /** Project-level merge parameters; an invalid combination is rejected and the stored value stays unchanged. */
@@ -122,7 +122,7 @@ export class SessionQueue {
       && this.db.get('collaborationSessions', c.sessionId)?.state === 'open')
       .filter(c => {
         const session = this.db.get('collaborationSessions', c.sessionId);
-        if(c.startBlocked && c.blockedBinding===workerBinding(this.db,roleId))return false;
+        if(c.startBlocked && c.blockedBinding===workerBinding(this.db,conversationRole(this.db,conversationIdOf(session),this.db.get('roles',roleId))))return false;
         if(c.startBlocked)this.db.put(COLLECTOR,{...c,startBlocked:false,blockedBinding:null});
         let reason = this.readableReceipts(projectId, roleId, c.sessionId).length ? null : 'review_isolation';
         if (!reason && session.broadcast === true) {
@@ -308,7 +308,11 @@ export class SessionQueue {
       if (queueRejected) {
         if (!['reserved', 'pending_verification'].includes(b.status)) return b;
         const next=this.#releaseBatch(b,'worker_rejected');
-        if(!queueRetryable){const key=`${b.sessionId}:${b.roleId}`,c=this.db.get(COLLECTOR,key);this.db.put(COLLECTOR,{...c,startBlocked:true,blockedBinding:workerBinding(this.db,b.roleId),waitingReason:'startup_failed'});}
+        if(!queueRetryable){
+          const key=`${b.sessionId}:${b.roleId}`,c=this.db.get(COLLECTOR,key);
+          const role=run.roleSnapshot||conversationRole(this.db,conversationIdOf(b),this.db.get('roles',b.roleId));
+          this.db.put(COLLECTOR,{...c,startBlocked:true,blockedBinding:workerBinding(this.db,role),waitingReason:'startup_failed'});
+        }
         return next;
       }
       if (b.status !== 'processing') return b;
@@ -480,7 +484,7 @@ export function raiseAlert(db, { projectId, sessionId, kind, detail = {}, matter
   if (ledger?.active) return null;                                             // still over the line: no repeat
   const open = db.listProject('tasks', projectId).find(t => conversationIdOf(t)===conversationId && !t.currentRunId && ['ready', 'queued'].includes(t.status)
     && (t.sessionQueueAlert?.sessionId === sessionId || (t.proactiveInitial && !t.sessionQueueAlert)));   // same matter, or a pending silence follow-up
-  const project = db.get('projects', projectId), supervisor = db.get('roles', project?.supervisorRoleId || '');
+  const project = db.get('projects', projectId), supervisor = conversationRole(db, conversationId, db.get('roles', project?.supervisorRoleId || ''));
   db.put(ALERT, { id: key, projectId, sessionId, kind, detail, active: true, at: iso(at), count: (ledger?.count || 0) + 1, taskId: open?.id || null });
   if (!supervisor || supervisor.enabled === false || supervisor.archivedAt) return null;
   const line = tr(`sessionQueue.alert.${kind}`, { sessionId, ...Object.fromEntries(Object.entries(detail).map(([k, v]) => [k, String(v)])) });
@@ -601,7 +605,7 @@ export class QueuePump {
     return this.db.transaction(() => {
       const batch = this.queue.seal(p.projectId, p.roleId, { workerId: nodeId, reservation: m.reservation, roleSessionId: p.key });
       if (!batch) { this.send(nodeId, { type: 'queue_cancel', key: p.key, reservationId: m.reservation?.id }); return null; }
-      const role = this.db.get('roles', p.roleId), view = reviewView(this.db, { projectId: p.projectId, roleId: p.roleId });
+      const role = conversationRole(this.db, conversationIdOf(batch), this.db.get('roles', p.roleId)), view = reviewView(this.db, { projectId: p.projectId, roleId: p.roleId });
       const messages = batch.messageIds.map(id => view.get('roomMessages', id)).filter(Boolean);
       const task = this.db.createTask({ projectId: p.projectId, title: `batch ${batch.id.slice(0, 8)}`, prompt: this.render(batch, messages), model: role.model, mode: role.mode });
       this.db.put('tasks', { ...task, conversationId:conversationIdOf(batch), origin: 'chat', roleId: role.id, roleSnapshot: role, sourceMessageId: batch.messageIds.at(-1) || null,

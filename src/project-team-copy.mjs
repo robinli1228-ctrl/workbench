@@ -1,4 +1,5 @@
 import {createHash,randomUUID} from 'node:crypto';
+import {conversationRole,resolveConversationId} from './group-conversations.mjs';
 import {folderName,within} from './project-space.mjs';
 import {join,isAbsolute,resolve} from 'node:path';
 import {runtimeIssue} from './runtime-probe.mjs';
@@ -15,7 +16,7 @@ export function projectCopyView(op){return {id:op.id,sourceProjectId:op.sourcePr
 /** A frozen, allow-listed team is distinct from execution history and filesystem provisioning. */
 export class ProjectTeamCopy {
   constructor({db,query,online,change=()=>{},sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms)),copyLimitMs=30*60e3}){Object.assign(this,{db,query,online,change,sleep,copyLimitMs});this.inflight=new Map();}
-  preview(sourceProjectId,{roleOrder}={}){
+  preview(sourceProjectId,{roleOrder,sourceConversationId}={}){
     const project=this.db.get('projects',sourceProjectId),supervisor=this.db.get('roles',project?.supervisorRoleId||'');
     if(!project||project.systemConfig||project.setupStatus==='copy_pending'||!supervisor||supervisor.archivedAt)throw new Error(tr('teamCopy.sourceInvalid'));
     const supervisorConfig=this.db.get('supervisorConfigs',`${project.id}:${project.supervisorNodeId||supervisor.nodeId}`);
@@ -24,8 +25,9 @@ export class ProjectTeamCopy {
     const order=roleOrder===undefined?working.map(r=>r.id):roleOrder;
     if(!Array.isArray(order)||order.length!==working.length||new Set(order).size!==order.length||order.some(id=>!working.some(r=>r.id===id)))throw new Error(tr('teamCopy.invalidOrder'));
     const selected=[{...supervisor,...Object.fromEntries(['nodeId','runtime','model','effort','enabled','permissionScope'].filter(k=>supervisorConfig[k]!==undefined||k!=='permissionScope').map(k=>[k,supervisorConfig[k]]))},...order.map(id=>working.find(r=>r.id===id))];
-    const roles=selected.map(r=>({id:r.id,revision:r.revision||1,...Object.fromEntries(fields.filter(k=>Object.hasOwn(r,k)).map(k=>[k,r[k]])),systemSupervisor:r.id===supervisor.id}));
-    const snapshot={sourceProjectId,sourceName:project.name,supervisorRevision:supervisorConfig.revision||1,roles,roleOrder:[...order],requiredDeviceIds:[...new Set(roles.filter(r=>r.systemSupervisor||r.enabled).map(r=>r.nodeId))]};
+    const chatId=resolveConversationId(this.db,sourceProjectId,sourceConversationId);
+    const roles=selected.map(r=>conversationRole(this.db,chatId,r)).map(r=>({id:r.id,revision:r.revision||1,...Object.fromEntries(fields.filter(k=>Object.hasOwn(r,k)).map(k=>[k,r[k]])),systemSupervisor:r.id===supervisor.id}));
+    const snapshot={sourceProjectId,...(sourceConversationId?{sourceConversationId}:{}),sourceName:project.name,supervisorRevision:supervisorConfig.revision||1,roles,roleOrder:[...order],requiredDeviceIds:[...new Set(roles.filter(r=>r.systemSupervisor||r.enabled).map(r=>r.nodeId))]};
     if(snapshot.requiredDeviceIds.some(id=>typeof id!=='string'||!id))throw new Error(tr('teamCopy.sourceInvalid'));
     snapshot.deviceRoots=Object.fromEntries(snapshot.requiredDeviceIds.map(id=>[id,this.db.get('workers',id)?.workspaceRoot||this.db.get('workers',id)?.allowedRoots?.[0]||null]));
     const sourceRoots=Object.fromEntries(snapshot.requiredDeviceIds.map(id=>[id,this.db.get('workspaces',sourceProjectId+':'+id)?.localRoot||null]));
@@ -41,7 +43,7 @@ export class ProjectTeamCopy {
       const fingerprint=hash([sourceProjectId,name,folder,input.sourceRevision,input.roleOrder,...(copyFiles?['files']:shareFolder?['shared']:[])]);
       const previous=this.db.get('projectCopyOperations',input.requestId);
       if(previous){if(previous.fingerprint!==fingerprint)throw new Error(tr('conversations.retryConflict'));return this.get(previous.id);}
-      const snapshot=this.preview(sourceProjectId,{roleOrder:input.roleOrder});
+      const snapshot=this.preview(sourceProjectId,{roleOrder:input.roleOrder,sourceConversationId:input.sourceConversationId});
       if(snapshot.sourceRevision!==input.sourceRevision)throw new Error(tr('teamCopy.sourceChanged'));
       if(this.db.list('projects').some(p=>p.name===name||p.folderName===folder))throw new Error(tr('teamCopy.destinationExists'));
       const sourceRoots={};

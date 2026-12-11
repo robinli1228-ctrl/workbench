@@ -15,6 +15,20 @@ export function resolveConversationId(db,projectId,value) {
   return value;
 }
 
+/** Legacy chats inherit the project role until the user selects a model for that chat. */
+export function conversationRole(db,conversationId,role) {
+  if(!role?.id)return role;
+  const saved=db.get('conversationRoleModels',JSON.stringify([conversationId||role.projectId,role.id]));
+  if(!saved||saved.projectId!==role.projectId||saved.runtime!==role.runtime||saved.nodeId!==role.nodeId)return role;
+  return {...role,model:saved.model,effort:saved.effort??null};
+}
+
+/** Pin only model and reasoning effort. Sessions, permissions and CLI bindings retain their own lifecycles. */
+export function pinConversationRole(db,conversationId,role) {
+  const {projectId,id:roleId,nodeId,runtime,model,effort}=role;
+  db.put('conversationRoleModels',{id:JSON.stringify([conversationId,roleId]),projectId,conversationId,roleId,nodeId,runtime,model,effort:effort??null});
+}
+
 /** Check trusted ownership before exposing a directly addressed conversation record. */
 export function assertConversationRecord(context,record) {
   if(!record||record.projectId!==context.projectId||conversationIdOf(record)!==conversationIdOf(context))throw new Error(tr('conversations.recordMismatch'));
@@ -67,6 +81,9 @@ export class GroupConversations {
       if(previous){
         if(previous.fingerprint!==fingerprint)throw new Error(tr('conversations.retryConflict'));
         return previous;
+      }
+      for(const role of this.db.listProject('roles',projectId)){
+        if(role.model&&!role.archivedAt)pinConversationRole(this.db,requestId,conversationRole(this.db,source,role));
       }
       return this.db.put('groupConversations',{id:requestId,projectId,title,parentConversationId:source,requestId,fingerprint,createdAt:new Date().toISOString()});
     });

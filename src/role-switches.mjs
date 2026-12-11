@@ -5,7 +5,7 @@ import {RoleSessions} from './role-sessions.mjs';
 import {activeRoleSwitch, belongsToDrain, switchSettled} from './role-switch-policy.mjs';
 import {tr} from './i18n.mjs';
 import {projectTerminalLock} from './terminal-resume.mjs';
-import {conversationIdOf,groupConversationIdOfSession,resolveConversationId} from './group-conversations.mjs';
+import {conversationIdOf,groupConversationIdOfSession,resolveConversationId,conversationRole} from './group-conversations.mjs';
 
 const planTerminal = new Set(['succeeded','completed_with_issues','completed','cancelled','blocked']);
 const uuid = value => typeof value === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
@@ -210,16 +210,17 @@ export class RoleSwitches {
         this.db.put('supervisorConfigs',{...op.supervisorConfig,updatedAt:this.stamp()});
         const project=this.db.get('projects',op.projectId);this.db.put('projects',{...project,supervisorNodeId:op.nodeId});
       }
+      const executionFor=record=>({switchOperationId:id,role:conversationRole(this.db,conversationIdOf(record),op.candidate)});
       for(const task of this.db.list('tasks')) {
         if(task.roleId!==op.roleId||task.status!=='ready'||this.db.runsForTask(task.id).length>0)continue;
-        const executionBinding={switchOperationId:id,role:op.candidate};
+        const executionBinding=executionFor(task);
         this.db.put('tasks',{...task,executionBinding});
         const request=task.requestId&&this.db.get('coordinationRequests',task.requestId);
         if(request?.status==='queued')this.db.put('coordinationRequests',{...request,executionBinding});
       }
       for(const request of this.db.list('coordinationRequests')) {
         if(request.projectId===op.projectId&&request.targetRoleId===op.roleId&&!request.currentRunId&&['queued','waiting_delivery','waiting_dependencies'].includes(request.status))
-          this.db.put('coordinationRequests',{...request,executionBinding:{switchOperationId:id,role:op.candidate}});
+          this.db.put('coordinationRequests',{...request,executionBinding:executionFor(request)});
       }
       return this.save(op,{status:'committed',committedAt:this.stamp()});
     });

@@ -607,6 +607,24 @@
     </dialog>
 
 
+    <dialog id="chat-role-model-dialog" class="settings-edit-dialog" aria-labelledby="chat-role-model-title">
+      <div class="dialog-heading"><h2 id="chat-role-model-title">Chat model</h2><button class="icon-button" id="close-chat-role-model-dialog" type="button" aria-label="Close">×</button></div>
+      <p class="workspace-note" data-chat-role-model-chat translate="no"></p>
+      <p data-chat-role-model-current></p>
+      <form class="form-grid">
+        <label>Select model<select name="model" required></select></label>
+        <label>Reasoning effort / effort<select name="effort"></select></label>
+        <p class="workspace-note full-width" data-model-usage-note role="note" hidden></p>
+        <p class="workspace-note full-width">Applies to this chat’s next turns.</p>
+        <p class="form-feedback full-width" role="status"></p>
+        <div class="form-actions full-width">
+          <button class="secondary" type="button" data-chat-role-model-reset>Use project default</button>
+          <button class="primary" type="submit">Save for this chat</button>
+        </div>
+      </form>
+      <button class="secondary chat-role-project-settings" type="button" data-chat-role-project-settings>Project role settings</button>
+    </dialog>
+
     <dialog id="supervisor-settings" aria-labelledby="supervisor-dialog-title">
       <div class="dialog-heading"><h2 id="supervisor-dialog-title">Role Details</h2><button class="icon-button" id="close-supervisor-dialog" type="button" aria-label="Close role settings">×</button></div>
       <form id="supervisor-form" class="form-grid">
@@ -614,7 +632,7 @@
         <div class="role-field-row role-basic-row full-width">
           <label>Role name<input name="name" readonly></label>
         </div>
-        <h3 class="role-section-title full-width">Runtime configuration</h3>
+        <h3 class="role-section-title full-width">Project default runtime settings</h3>
         <div class="role-field-row role-runtime-row full-width">
           <label>Select machine<select name="nodeId" required></select></label>
           <label>Select Agent<select name="runtime" required></select></label>
@@ -646,7 +664,7 @@
           <label>Role name<input name="name" required maxlength="32" placeholder="e.g. Developer"></label>
           <label>Template for new role (optional)<select name="preset"><option value="custom">Blank role</option></select></label>
         </div>
-        <h3 class="role-section-title full-width">Runtime configuration</h3>
+        <h3 class="role-section-title full-width">Project default runtime settings</h3>
         <div class="role-field-row role-runtime-row full-width">
           <label>Select machine<select name="nodeId" required></select></label>
           <label>Select Agent<select name="runtime" required></select></label>

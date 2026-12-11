@@ -1,3 +1,5 @@
+import {conversationIdOf,conversationRole} from './group-conversations.mjs';
+
 /** Switch barriers are role scoped; candidate execution is never an ordinary session. */
 export const switchSettled = op => ['committed', 'cancelled'].includes(op?.status);
 export const activeRoleSwitch = (db, roleId) => db.list('roleSwitches').find(op => op.roleId === roleId && (!switchSettled(op)||!op.steps?.released));
@@ -12,17 +14,28 @@ export function assertBindingEditAllowed(db, role, draft = role) {
 }
 
 /** A new model or effort on the same device and CLI also applies to the role's work that has not started; a running turn finishes as it began. */
-export function applyToQueuedWork(db, old, role) {
-  if (!old || old.nodeId !== role.nodeId || old.runtime !== role.runtime || (old.model === role.model && (old.effort || null) === (role.effort || null))) return role;
-  const same = r => r && r.id === role.id && r.nodeId === role.nodeId && r.runtime === role.runtime;
-  const bound = record => record.executionBinding?.role ? { executionBinding: { ...record.executionBinding, role } } : {};
+export function applyToQueuedWork(db, old, role, conversationId) {
+  const sameBinding = snapshot => snapshot?.id === role.id && snapshot.nodeId === role.nodeId && snapshot.runtime === role.runtime;
+  const changed = (before, after) => before.model !== after.model || (before.effort ?? null) !== (after.effort ?? null);
+  if (!sameBinding(old) || !changed(old, role)) return role;
+  const inScope = record => record.projectId === role.projectId && (conversationId === undefined || conversationIdOf(record) === conversationId);
+  const next = (record, snapshot) => {
+    const current = record.executionBinding?.role || snapshot;
+    if (!inScope(record) || !sameBinding(current)) return null;
+    if (conversationId !== undefined) return {...current,model:role.model,effort:role.effort};
+    const scope = conversationIdOf(record), effective = conversationRole(db, scope, role);
+    return changed(conversationRole(db, scope, old), effective) ? effective : null;
+  };
+  const bound = (record, effective) => record.executionBinding?.role ? { executionBinding: { ...record.executionBinding, role: effective } } : {};
   for (const task of db.chatTasks(['ready'])) {
-    if (task.roleId !== role.id || task.currentRunId || task.switchOperationId || !same(task.executionBinding?.role || task.roleSnapshot)) continue;
-    db.put('tasks', { ...task, roleSnapshot: role, model: role.model, ...bound(task) });
+    if (task.roleId !== role.id || task.currentRunId || task.switchOperationId) continue;
+    const effective = next(task, task.roleSnapshot);
+    if(effective)db.put('tasks', { ...task, roleSnapshot: task.executionBinding?.role ? task.roleSnapshot : effective, model: effective.model, ...bound(task,effective) });
   }
   for (const request of db.listProject('coordinationRequests', role.projectId)) {
-    if (request.targetRoleId !== role.id || request.currentRunId || !['queued', 'waiting_delivery'].includes(request.status) || !same(request.executionBinding?.role || request.targetSnapshot)) continue;
-    db.put('coordinationRequests', { ...request, targetSnapshot: role, ...bound(request) });
+    if (request.targetRoleId !== role.id || request.currentRunId || !['queued', 'waiting_delivery', 'waiting_dependencies'].includes(request.status)) continue;
+    const effective = next(request, request.targetSnapshot);
+    if(effective)db.put('coordinationRequests', { ...request, targetSnapshot: request.executionBinding?.role ? request.targetSnapshot : effective, ...bound(request,effective) });
   }
   return role;
 }

@@ -31,7 +31,7 @@ import {executionProgressLabels} from './execution-progress.js';
 import {createLiveScene} from './live-scene.js';
 import { createRoomUI, createRoleRefresh } from './room.js';
 import { projectSettings } from './project-settings.js';
-import {createGroupConversationUI} from './group-conversations.js';
+import {chatRoleModel,createChatRoleModelUI,createGroupConversationUI} from './group-conversations.js';
 import {createProjectTeamCopyUI} from './project-team-copy.js';
 import { agentIconEl, agentWatermarkEl, machineIconEl, quotaForRole, roleActivity, roleNameQuota, UI_ICON, deviceIconEl, workerDisplayName, workerKind, setActionIcon, projectIconAssignments, projectIconEl, closeIcon, bindDescriptionNotes } from './role-icons.js';
 import { activateSettingsTab, normalizeSettingsTab, settingsView, initProjectSettingsTabs } from './settings-page.js';
@@ -95,7 +95,7 @@ const dom = {
 dom.settingsHomeVersion = document.querySelector('#settings-home-version');
 
 const app = {
-  data: { projects: [], roles: [], roleTemplates: [], tasks: [], runs: [], workers: [], approvals: [], settings: {}, promptDefaults: {}, version: '' },
+  data: { projects: [], roles: [], roleTemplates: [], conversationRoleModels: [], tasks: [], runs: [], workers: [], approvals: [], settings: {}, promptDefaults: {}, version: '' },
   selectedProjectId: sessionStorage.getItem('agent-workbench.project') || null,
   selectedConversationId:sessionStorage.getItem('agent-workbench.conversation')||sessionStorage.getItem('agent-workbench.project')||null,
   selectedTaskId: sessionStorage.getItem('agent-workbench.task') || null,
@@ -177,6 +177,12 @@ for(const [selector,icon,label] of [
 ])document.querySelectorAll(selector).forEach(button=>setActionIcon(button,icon,label));
 const projectsUI = projectSettings({ api, getData: () => app.data, getProject: getCurrentProject, getConversationId:()=>app.selectedConversationId, refreshState, create, setError, openSettings, closeSettings,openTask });
 const supervisorsUI = supervisorSettings({ api, getData: () => app.data, getProject: getCurrentProject, refreshState, create,openTask });
+const openProjectRoleSettings=(id,isSupervisor)=>isSupervisor?supervisorsUI.open():room.openRoleEditor(id);
+const chatRoleModelsUI=createChatRoleModelUI({api,getData:()=>app.data,refreshState,create,openProjectSettings:openProjectRoleSettings,getSelection:()=>{
+  const {selectedProjectId:projectId,selectedConversationId:conversationId,stateGeneration:generation,stateCache}=app;
+  return {projectId,conversationId:conversationId||projectId,generation,ready:stateCache?.projectId===projectId
+    &&(stateCache?.conversationId||projectId)===(conversationId||projectId)&&Array.isArray(stateCache?.state?.conversationRoleModels)};
+}});
 const roleTemplates = roleTemplatesUI({ api, getData: () => app.data, refreshState, create });
 const setupUI = projectSetupUI({ api, getData: () => app.data, getProject: getCurrentProject, refreshState, create, setError,openFolder:projectsUI.openFolder });
 const platformUI = platformAdminUI({api,getData:()=>app.data,refreshState,create});
@@ -535,18 +541,19 @@ function getDetailRun(taskId) {
 
 /** Switching projects immediately isolates old data and in-flight details so late responses are not shown in another project. */
 const teamCopyUI=createProjectTeamCopyUI({api,getData:()=>app.data,onCreated:async op=>{closeSettings();selectProject(op.destinationProjectId);render();await refreshState({quiet:true});}});
-createGroupConversationUI({api,getSelection:()=>({projectId:app.selectedProjectId,conversationId:app.selectedConversationId||app.selectedProjectId}),onCopyTeam:(selection,options)=>teamCopyUI.open(selection.projectId,options),onCreated:async chat=>{closeSettings();selectProject(chat.projectId,chat.id);render();await refreshState({quiet:true});}});
+createGroupConversationUI({api,getSelection:()=>({projectId:app.selectedProjectId,conversationId:app.selectedConversationId||app.selectedProjectId}),onCopyTeam:(selection,options)=>teamCopyUI.open(selection.projectId,{...options,sourceConversationId:selection.conversationId}),onCreated:async chat=>{closeSettings();selectProject(chat.projectId,chat.id);render();await refreshState({quiet:true});}});
 
 // The last state of the few chats seen most recently: a chat opened again is drawn at once from its own last state (its cards
 // are then reused, not drawn again), and Home is asked only for what changed since.
 const chatStates = new Map(), chatStateKey = (projectId, conversationId) => `${projectId}\u0000${conversationId || projectId}`;
 function selectProject(projectId,conversationId=projectId) {
   liveScene.close();
+  chatRoleModelsUI.close();
   if(app.stateCache?.projectId){const key=chatStateKey(app.stateCache.projectId,app.stateCache.conversationId);chatStates.delete(key);chatStates.set(key,app.stateCache);while(chatStates.size>6)chatStates.delete(chatStates.keys().next().value);}
   const cached=chatStates.get(chatStateKey(projectId,conversationId))||null;
   app.selectedProjectId=projectId;app.selectedConversationId=conversationId;app.selectedTaskId=null;app.stateGeneration++;
   app.stateCache=cached;app.fullRun=null;app.fullTask=null;app.requestVersion++;
-  for(const key of ['tasks','runs','requests','executionPlans','runReports','runAlerts','discussionThreads','discussionDeliveries','roleSessions','roleSwitches'])app.data[key]=Array.isArray(cached?.state?.[key])?cached.state[key]:[];
+  for(const key of ['tasks','runs','requests','executionPlans','runReports','runAlerts','discussionThreads','discussionDeliveries','roleSessions','roleSwitches','conversationRoleModels'])app.data[key]=Array.isArray(cached?.state?.[key])?cached.state[key]:[];
   if(dom.runDialog.open)dom.runDialog.close();
 }
 
@@ -657,6 +664,7 @@ function adoptState() {
       projects: Array.isArray(data.projects) ? data.projects : [],
       roles: Array.isArray(data.roles) ? data.roles : [],
       supervisorRoles: Array.isArray(data.supervisorRoles) ? data.supervisorRoles : [],
+      conversationRoleModels:Array.isArray(data.conversationRoleModels)?data.conversationRoleModels:[],
       roleSessions:Array.isArray(data.roleSessions)?data.roleSessions:[],
       roleSwitches:Array.isArray(data.roleSwitches)?data.roleSwitches:[],
       cliRecoveries:Array.isArray(data.cliRecoveries)?data.cliRecoveries:[],
@@ -912,6 +920,7 @@ async function startDesktopChain() {
 const roleCards=new Map();
 function renderRoles() {
   if (!dom.roleList) return;
+  chatRoleModelsUI.refresh();
   if(roleOrder.active())return;
   roleRefresh.update();
   const now=Date.now(),clockExpired=now>=nextRoleClockChange;
@@ -921,6 +930,7 @@ function renderRoles() {
   }
   const nextCards=[];
   const project = getCurrentProject();
+  const conversationId=app.selectedConversationId||project?.id;
   const supervisor = project && app.data.supervisorRoles?.find(r => r.id === project.supervisorRoleId && r.projectId === project.id);
   if(project?.initialRoleOrder)roleOrder.seedInitialOrder(project.initialRoleOrder);
   // Home preserves device registration order; include offline devices so reconnects do not renumber clouds.
@@ -938,7 +948,7 @@ function renderRoles() {
   }
   if (note) {
     note.hidden = roles.length > 0;
-    note.textContent = 'Click a card to edit the role. Project folders are bound in Project Settings.';
+    note.textContent = 'Click a role card to change its model for this chat.';
   }
   if (!roles.length) {
     dom.roleList.replaceChildren();roleCards.clear();
@@ -948,13 +958,15 @@ function renderRoles() {
   for (const role of roles) {
     const worker = app.data.workers.find(w => w.id === role.nodeId);
     const runtime = worker?.runtimes?.find(r => r.type === role.runtime);
+    const override=chatRoleModel(app.data.conversationRoleModels,role,conversationId);
+    const effective=override||role;
     // Stale probes, expiring warm slots and quota resets can change the card without a new Home cursor.
     const checked=Date.parse(roleRefresh.getCheck(role)?.report?.checkedAt);
     for(const stamp of [checked,Date.parse(runtime?.checkedAt)]){
       clockBoundary(stamp+600001);clockBoundary(stamp-60000);
     }
     for(const slot of worker?.warmSessions||[])if(slot.roleId===role.id)clockBoundary(Date.parse(slot.idleUntil));
-    const roleQuota=quotaForRole(runtime,worker,role.model);
+    const roleQuota=quotaForRole(runtime,worker,effective.model);
     for(const window of [runtime?.quota?.fiveHour,runtime?.quota?.weekly,roleQuota?.fiveHour,roleQuota?.weekly])clockBoundary(Date.parse(window?.resetsAt));
     const weeklyReset=parseQuotaResetDate(roleQuota?.weekly?.resetsAt,now)?.getTime();
     clockBoundary(weeklyReset-86400000);clockBoundary(weeklyReset+3600001);
@@ -967,14 +979,15 @@ function renderRoles() {
     const candidates=(app.data.runs||[]).filter(r=>r.roleId===role.id&&!r.switchOperationId).sort((a,b)=>Number(!['succeeded','failed','interrupted'].includes(b.status))-Number(!['succeeded','failed','interrupted'].includes(a.status))||Date.parse(b.createdAt)-Date.parse(a.createdAt));
     const takeover=(app.data.terminalSessions||[]).find(s=>s.projectId===role.projectId&&s.nodeId===role.nodeId);
     const context=configured?roleContextRing(role,app.data):null;
-    const signature=JSON.stringify([getLanguage(),project.id,isSupervisor,role,worker,activity,context?.outerHTML,takeover,candidates[0]?.id,cloudNumbers.get(role.nodeId)]);
+    const signature=JSON.stringify([getLanguage(),project.id,isSupervisor,role,override,worker,activity,context?.outerHTML,takeover,candidates[0]?.id,cloudNumbers.get(role.nodeId)]);
     const previous=roleCards.get(role.id);
     if(!clockExpired&&previous?.signature===signature){nextCards.push(previous.node);continue;}
     const card = create('article', `worker-card role-card is-${activity.tone}${role.enabled ? '' : ' disabled'}${isSupervisor?' is-supervisor':''}`);
     if(!isSupervisor)card.dataset.orderId=role.id;
     card.tabIndex = 0;
     card.setAttribute('role', 'button');
-    card.setAttribute('aria-label', isSupervisor?t('Edit manager settings'):t('Edit role {name}', { name: role.name }));
+    card.setAttribute('aria-label',t(configured?'Chat model · {name}':'Project role settings · {name}',{name:displayName}));
+    card.setAttribute('aria-haspopup','dialog');
     const head = create('div', 'role-card-head');
     const title = create('div', 'role-card-title');
     title.append(create('strong', 'role-card-name', displayName));
@@ -1011,9 +1024,14 @@ function renderRoles() {
     }
     const ids = create('div', 'role-id-row');
     if (configured) {
+      const model=create('span','role-model',effective.model||'—');
+      const effort=create('span','role-effort',effective.effort||t('Default'));
+      ids.title=t(override?'This chat uses {model} · {effort}':'Project default · {model} · {effort}',
+        {model:effective.model||'—',effort:effective.effort||t('Use CLI default')});
       ids.append(
         agentIconEl(role.runtime, runtime?.label || role.runtime),
-        create('span', 'role-model', role.model || '—'),
+        model,
+        effort,
         context
       );
     } else {
@@ -1028,8 +1046,8 @@ function renderRoles() {
     }
     card.append(agentWatermarkEl(role.runtime), head, ids, activityRow);
     const open = () => {
-      if(!isSupervisor){room.openRoleEditor(role.id);return;}
-      supervisorsUI.open();
+      if(configured)chatRoleModelsUI.open(role,isSupervisor);
+      else openProjectRoleSettings(role.id,isSupervisor);
     };
     card.addEventListener('click', open);
     card.addEventListener('keydown', (e) => { if (e.target===card && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); open(); } });
