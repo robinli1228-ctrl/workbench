@@ -22,6 +22,7 @@ import {createCliRecoveryUI} from './cli-recovery.js';
 import {createListOrder,orderedItems,readListOrder} from './list-order.js';
 import { renderPermissionScope, permissionScopeValue } from './permission-scope.js';
 import {renderModelUsageNotice} from './model-usage.js';
+import {chatRoleModel,saveChatRoleModel} from './group-conversations.js';
 import {createMentionInput} from './mention-input.js';
 import { elapsedEl, formatElapsed } from './elapsed.js';
 import {createLocalBrowser} from './local-browser.js';
@@ -1916,22 +1917,28 @@ export function createRoomUI({ api, documentPreview, refreshState, openTask, sto
   const customPreset = { key: 'custom', name: '', mode: 'workspace-write', autoApprove: true, responsibility: '', instructions: '' };
   const rolePreset = key => key === 'custom' ? customPreset : (data.roleTemplates || []).find(item => item.key === key);
   let editingRoleRevision;
-  let editingRoleSnapshot = null, roleRuntimeReady = false;
+  // The role editor edits the role itself (shared by every chat of the project), except the model and effort: those belong
+  // to the chat it was opened in (`editingChat`), unless the device or Agent changes, which re-binds the role for all chats.
+  let editingRoleSnapshot = null, editingChat = null, roleRuntimeReady = false;
+  const sameBinding = () => Boolean(editingRoleSnapshot) && roleForm.elements.nodeId.value === editingRoleSnapshot.nodeId && roleForm.elements.runtime.value === editingRoleSnapshot.runtime;
+  const chatModelChanged = () => Boolean(editingChat) && sameBinding()
+    && (roleForm.elements.model.value !== editingChat.model || roleForm.elements.effort.value !== editingChat.effort);
 
   /** Offline text edits retain the original binding; changing any execution setting still needs the normal checks. */
   function definitionOnly() {
     const role = editingRoleSnapshot, fields = roleForm.elements;
     return role && fields.name.value.trim() === role.name
-      && ['nodeId', 'runtime', 'model', 'effort'].every(key => fields[key].value === (role[key] || ''))
+      && (editingChat ? sameBinding() : ['nodeId', 'runtime', 'model', 'effort'].every(key => fields[key].value === (role[key] || '')))
       && fields.mode.value === (role.mode || 'workspace-write')
       && fields.enabled.checked === Boolean(role.enabled)
       && fields.autoApprove.checked === (role.autoApprove !== false)
       && (!fields.permissionScope.value || fields.permissionScope.value === role.permissionScope);
   }
   function renderRoleSaveState() {
-    if(!savingRole)document.querySelector('#role-save').textContent=t(!editingRoleSnapshot?'Create role':editingRoleSnapshot.runtime&&roleForm.elements.runtime.value!==editingRoleSnapshot.runtime?'Handoff and switch':'Save role');
+    if(!savingRole)document.querySelector('#role-save').textContent=t(!editingRoleSnapshot?'Create role':editingRoleSnapshot.runtime&&roleForm.elements.runtime.value!==editingRoleSnapshot.runtime?'Handoff and switch':'Save');
     document.querySelector('#role-save').disabled = savingRole || checkingRuntime
-      || (!definitionOnly() && !roleRuntimeReady && !(editingRoleId && !roleForm.elements.enabled.checked));
+      || (!definitionOnly() && !roleRuntimeReady && !(editingRoleId && !roleForm.elements.enabled.checked))
+      || (chatModelChanged() && !roleForm.elements.model.value);
   }
   /** A saved unavailable value remains visible for metadata edits; it is not a claim that the CLI is usable. */
   function retainSavedOption(select, value) {
@@ -1949,6 +1956,8 @@ export function createRoomUI({ api, documentPreview, refreshState, openTask, sto
   function populateRole(role) {
     editingRoleId = role?.id || null; roleForm.reset();
     editingRoleSnapshot = role ? { ...role } : null;
+    const chat = conversationId || projectId, chatModel = role && editingProjectId === projectId ? chatRoleModel(data.conversationRoleModels, role, chat) || role : null;
+    editingChat = chatModel ? { conversationId: chat, model: chatModel.model || '', effort: chatModel.effort || '' } : null;
     const value = role || customPreset;
     editingRoleRevision = role ? role.revision || 1 : undefined;
     const presets = roleForm.elements.preset;
@@ -1965,16 +1974,16 @@ export function createRoomUI({ api, documentPreview, refreshState, openTask, sto
     presetName = roleForm.elements.name.value;
     for(const key of ['responsibility','instructions'])renderRetiredCommandWarning(roleCommandWarnings[key],roleForm.elements[key].value,t);
     roleForm.elements.preset.value = rolePreset(role?.templateKey)?.key || 'custom';
-    preferredModel = value.model || '';
+    preferredModel = editingChat ? editingChat.model : value.model || '';
     preferredRuntime = role?.runtime || 'codex';
-    preferredEffort = role?.effort || '';
+    preferredEffort = editingChat ? editingChat.effort : role?.effort || '';
     roleForm.elements.enabled.checked = role?.enabled ?? true;
     roleForm.elements.autoApprove.checked = role ? role.autoApprove !== false : true;
     renderDeviceOptions(role?.nodeId);
     roleError.hidden = true;
     // One title pattern for the supervisor and every other role: "New role", or "Role settings · name".
     document.querySelector('#role-dialog-title').textContent = role ? t('Role settings · {name}', { name: role.name }) : t('New role');
-    document.querySelector('#role-save').textContent = t(role ? 'Save role' : 'Create role');
+    document.querySelector('#role-save').textContent = t(role ? 'Save' : 'Create role');
     roleHistory.reset();
   }
 
@@ -2024,7 +2033,7 @@ export function createRoomUI({ api, documentPreview, refreshState, openTask, sto
     const blank = create('option', '', preferredModel && !r?.models?.some(m => m.id === preferredModel) ? t('Previously selected model {preferredModel} is not listed; please choose', { preferredModel }) : 'Select model…'); blank.value = ''; select.append(blank);
     for (const m of r?.models || []) { const o = create('option', '', m.name || m.id); o.value = m.id; select.append(o); }
     const savedBinding = editingRoleSnapshot?.nodeId === roleForm.elements.nodeId.value && editingRoleSnapshot.runtime === roleForm.elements.runtime.value;
-    if (savedBinding) retainSavedOption(select, editingRoleSnapshot.model);
+    if (savedBinding) retainSavedOption(select, editingChat?.model || editingRoleSnapshot.model);
     select.value = [...select.options].some(o => o.value === preferredModel) ? preferredModel : '';
     renderEffortOptions(r?.models?.find(m => m.id === select.value) || null, r);
     renderModelUsageNotice(roleForm.querySelector('[data-model-usage-note]'),roleForm.elements.runtime.value,r?.models?.find(m=>m.id===select.value)||{id:select.value});
@@ -2049,7 +2058,7 @@ export function createRoomUI({ api, documentPreview, refreshState, openTask, sto
     const select = roleForm.elements.effort;
     const efforts = Array.isArray(model?.efforts) ? model.efforts.filter(Boolean)
       : Array.isArray(runtime?.efforts) ? runtime.efforts.filter(Boolean) : [];
-    const saved = editingRoleSnapshot;
+    const saved = editingRoleSnapshot && { ...editingRoleSnapshot, ...(editingChat ? { model: editingChat.model, effort: editingChat.effort } : {}) };
     const keepEffort = saved && saved.nodeId === roleForm.elements.nodeId.value && saved.runtime === roleForm.elements.runtime.value && saved.model === roleForm.elements.model.value && saved.effort;
     if (keepEffort && !efforts.includes(saved.effort)) efforts.push(saved.effort);
     if (!efforts.length) {
@@ -2127,10 +2136,16 @@ export function createRoomUI({ api, documentPreview, refreshState, openTask, sto
     // Disabled saved options are omitted by FormData; keep the binding shown by the editor instead of treating omission as a CLI switch or clear.
     for(const key of ['nodeId','runtime','model','effort'])values[key]=roleForm.elements[key].value;
     delete values.permissionScope; const permissionScope = permissionScopeValue(roleForm.elements.permissionScope); if (permissionScope) values.permissionScope = permissionScope;
-    const onlyDefinition = definitionOnly();
+    const onlyDefinition = definitionOnly(), chat = editingChat, chatChange = chatModelChanged();
     const effort = String(values.effort || '').trim();
     const body = { ...values, id: editingRoleId || undefined, enabled: roleForm.elements.enabled.checked, autoApprove: roleForm.elements.autoApprove.checked, effort: effort || null };
     body.revision = editingRoleRevision;
+    // Same device and Agent: the model and effort go to this chat only, the role keeps its own (unless that one is no longer offered).
+    if (chat && sameBinding()) {
+      const offered = data.workers?.find(w => w.id === body.nodeId)?.runtimes?.find(r => r.type === body.runtime)?.models?.some(m => m.id === editingRoleSnapshot.model);
+      if (offered) { body.model = editingRoleSnapshot.model; body.effort = editingRoleSnapshot.effort || null; }
+    }
+    const definitionChanged = editingRoleSnapshot && ['responsibility', 'instructions'].some(key => (values[key] || '') !== (editingRoleSnapshot[key] || ''));
     if (!editingRoleId && values.preset !== 'custom') body.templateKey = values.preset;
     delete body.preset;
     savingRole = true; document.querySelector('#role-save').disabled = true; roleError.hidden = true;
@@ -2142,10 +2157,12 @@ export function createRoomUI({ api, documentPreview, refreshState, openTask, sto
         if(op.status==='committed'){roleDialog.close();await refreshState({quiet:true});}
         return;
       }
-      const role = onlyDefinition
-        ? await api(`${endpoint}/${encodeURIComponent(editingRoleId)}/definition`, { method: 'PATCH', json: { revision: editingRoleRevision, responsibility: values.responsibility, instructions: values.instructions } })
-        : await api(endpoint, { method: 'POST', json: body });
+      const role = !onlyDefinition ? await api(endpoint, { method: 'POST', json: body })
+        : definitionChanged || !chatChange ? await api(`${endpoint}/${encodeURIComponent(editingRoleId)}/definition`, { method: 'PATCH', json: { revision: editingRoleRevision, responsibility: values.responsibility, instructions: values.instructions } })
+        : editingRoleSnapshot;
       data.roles = [...(data.roles || []).filter(r => r.id !== role.id), role];
+      editingRoleSnapshot = { ...role }; editingRoleRevision = role.revision || 1;
+      if (chatChange) await saveChatRoleModel(api, { projectId: editingProjectId, conversationId: chat.conversationId, roleId: role.id, model: values.model, effort: effort || null });
       populateRole(role);
       roleDialog.close();
       await refreshState({ quiet: true });
@@ -2153,7 +2170,7 @@ export function createRoomUI({ api, documentPreview, refreshState, openTask, sto
       if (roleDialog.open) { roleError.textContent = error.message; roleError.hidden = false; }
       else setError(t('Role saved, but refreshing the list failed: {message}', { message: error.message }));
     }
-    finally { savingRole = false; document.querySelector('#role-save').textContent = t(editingRoleSnapshot ? 'Save role' : 'Create role'); renderModelOptions(); }
+    finally { savingRole = false; document.querySelector('#role-save').textContent = t(editingRoleSnapshot ? 'Save' : 'Create role'); renderModelOptions(); }
   });
   async function jumpMessage(target,id){
     if(target.projectId!==projectId||target.conversationId!==conversationId)return;

@@ -22,7 +22,7 @@ Add two explicit actions to a group chat's menu: **Branch into new chat** and **
 - Branch: ask for the new chat title and show a read-only explanation of the shared project directories and project roles and chat-specific models. Present no option to import history in this first version.
 - Copy: ask for the new project name and new folder name; preview the copied team, device assignments and the new target directories. Explain that code, documents and dependencies are not copied.
 - New parallel chats appear as separate entries under Group chats. Preserve the original entry and its selection/order. Each row has its own title and conversation identity, with the project name available to distinguish similarly named chats.
-- Project role definitions remain project-wide. Model and effort selected on the group role card apply to that chat. The UI explicitly says that an edit affects all chats of this project. Copied-project roles have new IDs and do not remain linked to the source definitions.
+- Project role definitions remain project-wide. Model and effort saved in the role settings opened from a group role card apply to that chat; the other role fields are shared by all chats of this project. Copied-project roles have new IDs and do not remain linked to the source definitions.
 - Running highlights apply to the actual conversation, not all sibling chats. The Sessions list groups the latest native session by project + conversation + role, retaining older sessions in each group's history.
 
 ## 3. Identity and legacy compatibility

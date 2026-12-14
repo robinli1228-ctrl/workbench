@@ -4,8 +4,9 @@ import {createRoleSwitchUI} from './role-switch.js';
 import {createRoleHistoryTabs} from './role-history.js';
 import { renderPermissionScope, permissionScopeValue } from './permission-scope.js';
 import {renderModelUsageNotice} from './model-usage.js';
+import {chatRoleModel,saveChatRoleModel} from './group-conversations.js';
 /** 主管详情使用原有配置接口，页面调整不改变项目接待角色和会话绑定。 */
-export function supervisorSettings({ api, getData, getProject, refreshState, create, openTask }) {
+export function supervisorSettings({ api, getData, getProject, getConversationId = () => null, refreshState, create, openTask }) {
   const form = document.querySelector('#supervisor-form');
   const host=form.parentElement,settings=create('div','supervisor-configuration');settings.id='supervisor-settings-body';
   for(const child of [...host.children])if(!child.classList.contains('dialog-heading'))settings.append(child);
@@ -13,7 +14,9 @@ export function supervisorSettings({ api, getData, getProject, refreshState, cre
   const history=createRoleHistoryTabs({host,settings,getData,getRole:()=>getData().supervisorRoles?.find(r=>r.id===getProject()?.supervisorRoleId),api,refreshState,create,formatTime:value=>new Date(value).toLocaleString(),openTask});
   const cliSwitch=createRoleSwitchUI({api,refreshState});
   const feedback = document.querySelector('#supervisor-feedback');
-  let projectId, revision = 0, busy = false;
+  // The manager's own settings are the project's; its model and effort, on the device and Agent it has, belong to the chat
+  // the dialog was opened in (`chat`), while `config` keeps the project's own for the device shown.
+  let projectId, revision = 0, busy = false, chat = null, config = null;
   const selectOptions = (select, values, selected, blank) => {
     select.replaceChildren();
     for (const value of [{ id: '', name: blank }, ...values]) {
@@ -48,6 +51,7 @@ export function supervisorSettings({ api, getData, getProject, refreshState, cre
     const runtime = saved ? saved.runtime : defaults.defaultSupervisorRuntime;
     const model = saved ? saved.model : (runtime === defaults.defaultSupervisorRuntime ? defaults.defaultSupervisorModel : '');
     revision = saved?.revision || 0;
+    config = { model: model || '', effort: saved ? saved.effort || '' : defaults.defaultSupervisorEffort || '' };
     const worker = data.workers.find(w => w.id === nodeId);
     selectOptions(form.elements.runtime, (worker?.runtimes || []).filter(r => r.supported && r.available).map(r => ({ id: r.type, name: r.label || r.type })), runtime, 'Select CLI');
     models(model);
@@ -69,6 +73,9 @@ export function supervisorSettings({ api, getData, getProject, refreshState, cre
     form.elements.nodeId.disabled = false;
     form.elements.enabled.disabled = !!p.supervisorRoleId;
     nodeChanged();
+    const conversationId = getConversationId() || p.id, override = role && chatRoleModel(data.conversationRoleModels, role, conversationId);
+    if (override && form.elements.nodeId.value === role.nodeId && form.elements.runtime.value === role.runtime) { models(override.model); efforts(override.effort || '', true); }
+    chat = role && form.elements.nodeId.value === role.nodeId && form.elements.runtime.value === role.runtime ? { conversationId, roleId: role.id, nodeId: form.elements.nodeId.value, runtime: form.elements.runtime.value, model: form.elements.model.value, effort: form.elements.effort.value, enabled: form.elements.enabled.checked } : null;
     feedback.hidden = true;
     history.refresh();
   }
@@ -104,10 +111,18 @@ export function supervisorSettings({ api, getData, getProject, refreshState, cre
         if(result.status==='committed'){await refreshState({quiet:true});busy=false;if(getProject()?.id===id)prepare();}
         return;
       }
-      await api(`/api/projects/${encodeURIComponent(id)}/supervisors/${encodeURIComponent(fields.nodeId)}`, {
-        method: 'PUT', json: { runtime: fields.runtime, model: fields.model, effort: fields.effort, enabled: form.elements.enabled.checked, revision,
-          ...(permissionScopeValue(form.elements.permissionScope) ? { permissionScope: permissionScopeValue(form.elements.permissionScope) } : {}) }
-      });
+      const scope = permissionScopeValue(form.elements.permissionScope), opened = chat;
+      const sameBinding = opened && fields.nodeId === opened.nodeId && fields.runtime === opened.runtime;
+      const chatChange = sameBinding && (fields.model !== opened.model || (fields.effort || '') !== opened.effort);
+      if (!sameBinding || (scope && scope !== role?.permissionScope) || form.elements.enabled.checked !== opened.enabled) {
+        // Same device and Agent: the project's own model stays (unless it is no longer offered); the choice goes to the chat.
+        const offered = getData().workers.find(w => w.id === fields.nodeId)?.runtimes?.find(r => r.type === fields.runtime)?.models?.some(m => m.id === config?.model);
+        const own = sameBinding && offered ? config : { model: fields.model, effort: fields.effort };
+        await api(`/api/projects/${encodeURIComponent(id)}/supervisors/${encodeURIComponent(fields.nodeId)}`, {
+          method: 'PUT', json: { runtime: fields.runtime, model: own.model, effort: own.effort, enabled: form.elements.enabled.checked, revision, ...(scope ? { permissionScope: scope } : {}) }
+        });
+      }
+      if (chatChange) await saveChatRoleModel(api, { projectId: id, conversationId: opened.conversationId, roleId: opened.roleId, model: fields.model, effort: fields.effort || null });
       await refreshState({ quiet: true }); busy = false;
       if (getProject()?.id !== id) return;
       prepare(); feedback.textContent = 'Local manager settings saved; they apply to later sessions.'; feedback.hidden = false;
