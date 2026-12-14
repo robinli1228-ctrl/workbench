@@ -748,6 +748,8 @@ function render() {
   // The open usage page follows devices going on or offline and devices being added or removed.
   if (app.view === 'settings' && app.settingsTab === 'usage') tokenUI.refresh();
   if(!nativeSessionUI.active())void room.refresh(app.data, app.selectedProjectId,app.selectedConversationId).then(reportChatRead);
+  // After the chat UI took the new state (room.refresh adopts it synchronously), so the dialog reads this chat's models.
+  openPendingRole();
   nativeSessionUI.sync();
 }
 
@@ -928,7 +930,6 @@ async function startDesktopChain() {
 const roleCards=new Map();
 function renderRoles() {
   if (!dom.roleList) return;
-  openPendingRole();
   if(roleOrder.active())return;
   roleRefresh.update();
   const now=Date.now(),clockExpired=now>=nextRoleClockChange;
