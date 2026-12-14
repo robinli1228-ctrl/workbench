@@ -68,6 +68,7 @@ import {MediaPace} from './media-pace.mjs';
 import {inspectWorkspaceGit} from './workspace-git.mjs';
 import { inspectExecutionRepositories, executionConflict, verifyExecutionVersions,resolveExecutionRepositories,inspectExecutionInput,assertExecutionInputVersions,executionInputBaselines } from './execution-workspace.mjs';
 import { createRunInput, instructionDelivery,executionInstructionComponents,executionEnvironmentHint } from './run-input.mjs';
+import { shippedConfiguration } from './execution-configuration.mjs';
 import {launchFiles} from './launch-files.mjs';
 import { inspectGitRepositoryVersion, alignRepository } from './git-version.mjs';
 import { prepareProjectBaseline, advanceProjectBaseline } from './project-baseline.mjs';
@@ -158,11 +159,12 @@ function receiveRuntimeQuota(type,sample,quotaIdentity) {
 }
 const configurationQueries=new Map();
 /** This control-channel query is not an agent tool: Home resolves the sender from the registered Worker and Run. */
+/** Asks for the latest: Home replaces a snapshot it shipped with the launch but no Worker used. */
 function currentExecutionConfiguration(runId) {
   return new Promise((resolve,reject)=>{
     if(ws?.readyState!==1)return reject(new Error('Home disconnected before execution configuration was read.'));
     const id=randomUUID(),timer=setTimeout(()=>{configurationQueries.delete(id);reject(new Error('Execution configuration query timed out; no old configuration was used.'));},20000);
-    configurationQueries.set(id,{resolve,reject,timer});send({type:'execution_config',id,runId});
+    configurationQueries.set(id,{resolve,reject,timer});send({type:'execution_config',id,runId,refresh:true});
   });
 }
 /** Events are kept until acknowledged; after a reconnect, old events are reconciled first, and only then may Home dispatch new tasks. */
@@ -326,7 +328,7 @@ async function command(m) {
   }
   db.put('commands', { id: c.id, signature, runId: c.runId, type: c.type, deliveryId: c.deliveryId });
   if (c.type === 'launch') {
-    const deferred=db.get('runs',c.runId);
+    const receivedAt=performance.now(),deferred=db.get('runs',c.runId);
     if (deferred&&!deferred.cliRecoveryWait) { send({ type: 'command_ack', id: c.id }); return; }
     // Reconnect and terminal resume retain this run's frozen policy, never the role's mutable current settings.
     db.put('runs', { ...deferred,id: c.runId, launchedAt:new Date().toISOString(), firstToolAt:null, projectId: m.run.projectId, nodeId:identity.nodeId,execution:m.run.execution||null,concurrentWrites:m.run.concurrentWrites===true,...(m.run.diagnosis===true?{diagnosis:true}:{}),roleId: m.run.roleId,roleSessionId:m.run.roleSessionId, status: 'starting', seq: deferred?.seq||0,cliRecoveryWait:false,error:null,
@@ -367,7 +369,9 @@ async function command(m) {
       const issue = runtimeIssue({ capabilities: { runtimeDiscovery: true }, runtimes }, m.run.roleSnapshot?.runtime || 'codex', m.task.model);
       if (issue) throw new Error(issue);
       // A compaction of this role's session finishes before its process is checked or reused.
-      if(compacting.has(m.run.roleSessionId))await reservation.waitForCompaction(() => compacting.get(m.run.roleSessionId));
+      // A start after a CLI recovery or compaction wait asks Home for the configuration as it is now.
+      let startDeferred=Boolean(deferred?.cliRecoveryWait);
+      if(compacting.has(m.run.roleSessionId)){startDeferred=true;await reservation.waitForCompaction(() => compacting.get(m.run.roleSessionId));}
       await checkNativeDriver(m,reservation);
       if(reservation.stopRequested){emit(c.runId,'status',{status:'interrupted',cliRecoveryWait:false,processSettled:true,error:tr('worker.taskHadNotStartedWas')});return;}
       if (db.activeRuns().some(r => r.id !== c.runId && r.status === 'reconciling')) throw new Error(tr('worker.workerFullHasProcessesAwaiting'));
@@ -500,7 +504,8 @@ async function command(m) {
       // File authorship without captured write evidence remains unknown; never block CLI input on a full-tree snapshot.
       emit(c.runId, 'status', { nativeSession: native });
       // The turn purpose goes into the dynamic input, so switching between Q&A and business stages does not needlessly recycle the warm process.
-      const executionConfiguration=m.run.minimalInstructions===1?await reservation.read('fetch execution configuration', () => currentExecutionConfiguration(c.runId)):null;
+      const shipped=shippedConfiguration(m.executionConfiguration,{runId:c.runId,sendAttempts:c.sendAttempts,deferred:startDeferred,elapsedMs:performance.now()-receivedAt});
+      const executionConfiguration=m.run.minimalInstructions===1?shipped||await reservation.read('fetch execution configuration', () => currentExecutionConfiguration(c.runId)):null;
       if(reservation.stopRequested||homeDisconnected||quitting||ws?.readyState!==1)throw new Error(tr('worker.interruptedByStopDisconnectBefore'));
       const components=executionConfiguration?executionInstructionComponents({run:m.run,configuration:executionConfiguration}):undefined;
       const priorInput=nativeHistory.findLast(r=>r.id!==c.runId && r.projectId===m.run.projectId && r.roleSessionId===m.run.roleSessionId && r.nativeSession?.id===m.run.resumeNativeSessionId);
@@ -1381,7 +1386,7 @@ function connect() {
     send({ type: 'register', nativeTurns: nativeTurns?.activeIds?.() || [], node: { id: identity.nodeId, name: process.env.NODE_NAME || hostname(), platform: systemPlatform,link:linkView(),organizerBusy:organizerRunning,
       nodeKind: resolveNodeKind(process.env.NODE_KIND, systemPlatform),softwareVersion,
       remoteDesktopUrl: normalizeRemoteDesktopUrl(process.env.REMOTE_DESKTOP_URL),
-      workspaceRoot:defaultRoot,warmSessions:warmSessions.snapshot(), capabilities: { repositoryAlign:1,timerConditions:process.platform==='win32'?0:1,nativeSearch:1,deviceRead:4,runProcesses:1,concurrentWrites:1,recordedArtifacts:1,nativeToolDetails:1,reviewDeliveries:1,localFolderSelection:folderAccess.local?1:0,permissionScopes:workerPermissionScopes(systemPlatform),permissionContract:PERMISSION_CONTRACT_VERSION,nativeDefaultFolder:1,nativeProjectFolder:1,nativeAgentsMd:1,groupConversations:1,projectFolderShare:1,projectFolderBranch:1,projectTeamCopy:1,nativeSessions:2,nativeSessionOwnership:1,nativeHistoryPages:1,dataRetention:1,nativeSideAsk:1,groupSideAsk:1,groupSideAskPrevious:1,nativePageInstructions:1,nativeSupplement:1,groupSupplement:1,roleCompaction:1,nativeAgentSwitch:1,nativeTakeover:1,nativeTakeoverRefresh:1,nativePageOpen:1,nativeFiles:1,nativeControls:1,nativeTurns:3,cliRecovery:1,minimalInstructions:1,terminalFresh:1,terminalControl:['darwin','linux'].includes(systemPlatform)?1:0,terminalAutoReturn:1,cliCapacity:1,roleSwitch:1,sourceSync:1,syncLaunchDeferral:1,sourceSyncBatching:1,sourceSyncDirectory:1,sourceSyncMetadataMode:1,sourceSyncOutputs:1,sourceSyncTools:1,sourceSyncChanges:1,projectFiles:1,openProjectFolder:systemPlatform==='darwin'&&resolveNodeKind(process.env.NODE_KIND,systemPlatform)==='local'?1:0,peerStatus:1,...discussionCapabilities(),summaryBatches:1,memoryOrganizer:1,stableInstructions:1,warmSessions:1,gitVersions:1,attachmentTransfer:1,mediaStream:1,mediaPace:1,workspaceGit:1,nativeSessionTitle:1,nativeBranch:1,managedResume:1,sessionTools:1,timerTools:1,terminalResume:1,collaborationTools:2,sessionQueue:2,executionScheduling:1,attachments:1, projectSpace:1, workspaceBindings: true, roomRoles: true, projectBrowser: true, directoryCreate:1, runtimeDiscovery: true, tokenUsage:1, coordinationVersion: 1, projectSetup: 1 }, allowedRoots: roots, runtimes, capacity } });
+      workspaceRoot:defaultRoot,warmSessions:warmSessions.snapshot(), capabilities: { launchConfiguration:1,repositoryAlign:1,timerConditions:process.platform==='win32'?0:1,nativeSearch:1,deviceRead:4,runProcesses:1,concurrentWrites:1,recordedArtifacts:1,nativeToolDetails:1,reviewDeliveries:1,localFolderSelection:folderAccess.local?1:0,permissionScopes:workerPermissionScopes(systemPlatform),permissionContract:PERMISSION_CONTRACT_VERSION,nativeDefaultFolder:1,nativeProjectFolder:1,nativeAgentsMd:1,groupConversations:1,projectFolderShare:1,projectFolderBranch:1,projectTeamCopy:1,nativeSessions:2,nativeSessionOwnership:1,nativeHistoryPages:1,dataRetention:1,nativeSideAsk:1,groupSideAsk:1,groupSideAskPrevious:1,nativePageInstructions:1,nativeSupplement:1,groupSupplement:1,roleCompaction:1,nativeAgentSwitch:1,nativeTakeover:1,nativeTakeoverRefresh:1,nativePageOpen:1,nativeFiles:1,nativeControls:1,nativeTurns:3,cliRecovery:1,minimalInstructions:1,terminalFresh:1,terminalControl:['darwin','linux'].includes(systemPlatform)?1:0,terminalAutoReturn:1,cliCapacity:1,roleSwitch:1,sourceSync:1,syncLaunchDeferral:1,sourceSyncBatching:1,sourceSyncDirectory:1,sourceSyncMetadataMode:1,sourceSyncOutputs:1,sourceSyncTools:1,sourceSyncChanges:1,projectFiles:1,openProjectFolder:systemPlatform==='darwin'&&resolveNodeKind(process.env.NODE_KIND,systemPlatform)==='local'?1:0,peerStatus:1,...discussionCapabilities(),summaryBatches:1,memoryOrganizer:1,stableInstructions:1,warmSessions:1,gitVersions:1,attachmentTransfer:1,mediaStream:1,mediaPace:1,workspaceGit:1,nativeSessionTitle:1,nativeBranch:1,managedResume:1,sessionTools:1,timerTools:1,terminalResume:1,collaborationTools:2,sessionQueue:2,executionScheduling:1,attachments:1, projectSpace:1, workspaceBindings: true, roomRoles: true, projectBrowser: true, directoryCreate:1, runtimeDiscovery: true, tokenUsage:1, coordinationVersion: 1, projectSetup: 1 }, allowedRoots: roots, runtimes, capacity } });
   });
   socket.on('message', async bytes => {
     if(socket!==ws)return;link.inbound();
