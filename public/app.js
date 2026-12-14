@@ -177,6 +177,21 @@ for(const [selector,icon,label] of [
 ])document.querySelectorAll(selector).forEach(button=>setActionIcon(button,icon,label));
 const projectsUI = projectSettings({ api, getData: () => app.data, getProject: getCurrentProject, getConversationId:()=>app.selectedConversationId, refreshState, create, setError, openSettings, closeSettings,openTask });
 const supervisorsUI = supervisorSettings({ api, getData: () => app.data, getProject: getCurrentProject, getConversationId:()=>app.selectedConversationId, refreshState, create,openTask });
+// The role settings show the chat's own model and effort: right after switching to a chat whose state is not loaded yet, a
+// card click waits for that state instead of showing the project's model as the chat's.
+let pendingRoleOpen=null;
+const chatStateReady=()=>{const {selectedProjectId:projectId,selectedConversationId:conversationId,stateCache}=app;
+  return stateCache?.projectId===projectId&&(stateCache?.conversationId||projectId)===(conversationId||projectId)&&Boolean(stateCache?.state);};
+function openRoleSettings(roleId,isSupervisor){
+  const open=()=>isSupervisor?supervisorsUI.open():room.openRoleEditor(roleId);
+  pendingRoleOpen=chatStateReady()?null:{generation:app.stateGeneration,open};
+  if(!pendingRoleOpen)open();
+}
+function openPendingRole(){
+  if(!pendingRoleOpen)return;
+  if(pendingRoleOpen.generation!==app.stateGeneration){pendingRoleOpen=null;return;}
+  if(chatStateReady()){const {open}=pendingRoleOpen;pendingRoleOpen=null;open();}
+}
 const roleTemplates = roleTemplatesUI({ api, getData: () => app.data, refreshState, create });
 const setupUI = projectSetupUI({ api, getData: () => app.data, getProject: getCurrentProject, refreshState, create, setError,openFolder:projectsUI.openFolder });
 const platformUI = platformAdminUI({api,getData:()=>app.data,refreshState,create});
@@ -913,6 +928,7 @@ async function startDesktopChain() {
 const roleCards=new Map();
 function renderRoles() {
   if (!dom.roleList) return;
+  openPendingRole();
   if(roleOrder.active())return;
   roleRefresh.update();
   const now=Date.now(),clockExpired=now>=nextRoleClockChange;
@@ -1036,8 +1052,7 @@ function renderRoles() {
     }
     card.append(agentWatermarkEl(role.runtime), head, ids, activityRow);
     const open = () => {
-      if(isSupervisor)supervisorsUI.open();
-      else room.openRoleEditor(role.id);
+      openRoleSettings(role.id,isSupervisor);
     };
     card.addEventListener('click', open);
     card.addEventListener('keydown', (e) => { if (e.target===card && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); open(); } });

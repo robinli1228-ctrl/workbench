@@ -7,11 +7,17 @@ export function chatRoleModel(overrides,role,conversationId) {
     &&item.roleId===role.id&&item.nodeId===role.nodeId&&item.runtime===role.runtime);
 }
 
-/** Save the model and reasoning effort a role uses in one chat; Home checks them against the role's device and Agent. */
-export function saveChatRoleModel(api,{projectId,conversationId,roleId,model,effort}) {
+/**
+ * Save the model and reasoning effort a role uses in one chat, for the device and Agent the dialog showed (Home refuses it
+ * when the role moved meanwhile) and checks them against what that Agent offers.
+ */
+export function saveChatRoleModel(api,{projectId,conversationId,roleId,nodeId,runtime,model,effort}) {
   const path=[projectId,conversationId,roleId].map(encodeURIComponent);
-  return api(`/api/projects/${path[0]}/conversations/${path[1]}/roles/${path[2]}/model`,{method:'PUT',json:{model,effort:effort||null}});
+  return api(`/api/projects/${path[0]}/conversations/${path[1]}/roles/${path[2]}/model`,{method:'PUT',json:{nodeId,runtime,model,effort:effort||null}});
 }
+
+/** A role that has a device, Agent and model and is not waiting for setup (a copied team's roles are, until saved once). */
+export const roleConfigured=role=>Boolean(role&&role.configured!==false&&role.nodeId&&role.runtime&&role.model);
 
 /** Creation changes navigation metadata only; the selected source is captured before any asynchronous work. */
 export function createGroupConversationUI({api,getSelection,onCreated,onCopyTeam}) {

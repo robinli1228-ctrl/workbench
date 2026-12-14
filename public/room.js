@@ -22,7 +22,7 @@ import {createCliRecoveryUI} from './cli-recovery.js';
 import {createListOrder,orderedItems,readListOrder} from './list-order.js';
 import { renderPermissionScope, permissionScopeValue } from './permission-scope.js';
 import {renderModelUsageNotice} from './model-usage.js';
-import {chatRoleModel,saveChatRoleModel} from './group-conversations.js';
+import {chatRoleModel,saveChatRoleModel,roleConfigured} from './group-conversations.js';
 import {createMentionInput} from './mention-input.js';
 import { elapsedEl, formatElapsed } from './elapsed.js';
 import {createLocalBrowser} from './local-browser.js';
@@ -432,7 +432,7 @@ export function createRoomUI({ api, documentPreview, refreshState, openTask, sto
     roleForm.elements[key].after(warning);roleCommandWarnings[key]=warning;
     roleForm.elements[key].addEventListener('input',()=>renderRetiredCommandWarning(warning,roleForm.elements[key].value,t));
   }
-  roleForm.prepend(create('p','workspace-note full-width','The model and effort apply to this chat only; the other settings to every chat in this project.'));
+  const chatModelNote=create('p','workspace-note full-width','The model and effort apply to this chat only; the other settings to every chat in this project.');roleForm.prepend(chatModelNote);
   const roleHistory=createRoleHistoryTabs({getConversationId:()=>conversationId,host:roleDialog,settings:roleForm,getData:()=>data,getRole:()=>editingRoleSnapshot,api,refreshState,create,formatTime,openTask});
   const cliSwitch=createRoleSwitchUI({api,refreshState});
   const roleError = document.querySelector('#role-error');
@@ -1956,8 +1956,10 @@ export function createRoomUI({ api, documentPreview, refreshState, openTask, sto
   function populateRole(role) {
     editingRoleId = role?.id || null; roleForm.reset();
     editingRoleSnapshot = role ? { ...role } : null;
-    const chat = conversationId || projectId, chatModel = role && editingProjectId === projectId ? chatRoleModel(data.conversationRoleModels, role, chat) || role : null;
+    // A role still waiting for setup saves its model to the role, which is what configures it.
+    const chat = conversationId || projectId, chatModel = roleConfigured(role) && editingProjectId === projectId ? chatRoleModel(data.conversationRoleModels, role, chat) || role : null;
     editingChat = chatModel ? { conversationId: chat, model: chatModel.model || '', effort: chatModel.effort || '' } : null;
+    chatModelNote.hidden = !editingChat;
     const value = role || customPreset;
     editingRoleRevision = role ? role.revision || 1 : undefined;
     const presets = roleForm.elements.preset;
@@ -2149,7 +2151,7 @@ export function createRoomUI({ api, documentPreview, refreshState, openTask, sto
     if (!editingRoleId && values.preset !== 'custom') body.templateKey = values.preset;
     delete body.preset;
     savingRole = true; document.querySelector('#role-save').disabled = true; roleError.hidden = true;
-    document.querySelector('#role-save').textContent = onlyDefinition ? 'Saving role definition…' : 'Checking device and CLI…';
+    document.querySelector('#role-save').textContent = onlyDefinition && !(chatChange && !definitionChanged) ? 'Saving role definition…' : 'Checking device and CLI…';
     try {
       const endpoint = `/api/projects/${encodeURIComponent(editingProjectId)}/roles`;
       if(editingRoleSnapshot?.runtime&&roleForm.elements.runtime.value!==editingRoleSnapshot.runtime) {
@@ -2157,12 +2159,15 @@ export function createRoomUI({ api, documentPreview, refreshState, openTask, sto
         if(op.status==='committed'){roleDialog.close();await refreshState({quiet:true});}
         return;
       }
+      // The chat's model first, so the chat's waiting work does not start on the old one when the role save re-enables it.
+      if (chatChange) {
+        await saveChatRoleModel(api, { projectId: editingProjectId, conversationId: chat.conversationId, roleId: editingRoleId, nodeId: editingRoleSnapshot.nodeId, runtime: editingRoleSnapshot.runtime, model: values.model, effort: effort || null });
+        editingChat = { ...chat, model: values.model, effort: effort || '' };
+      }
       const role = !onlyDefinition ? await api(endpoint, { method: 'POST', json: body })
         : definitionChanged || !chatChange ? await api(`${endpoint}/${encodeURIComponent(editingRoleId)}/definition`, { method: 'PATCH', json: { revision: editingRoleRevision, responsibility: values.responsibility, instructions: values.instructions } })
         : editingRoleSnapshot;
       data.roles = [...(data.roles || []).filter(r => r.id !== role.id), role];
-      editingRoleSnapshot = { ...role }; editingRoleRevision = role.revision || 1;
-      if (chatChange) await saveChatRoleModel(api, { projectId: editingProjectId, conversationId: chat.conversationId, roleId: role.id, model: values.model, effort: effort || null });
       populateRole(role);
       roleDialog.close();
       await refreshState({ quiet: true });
