@@ -24,13 +24,12 @@ export function conversationRole(db,conversationId,role) {
 }
 
 /**
- * A role moved to another device or Agent drops the chat choices made for its old binding: every chat then uses the model
- * chosen with the move, and an old choice does not come back if the role later returns to that device and Agent.
+ * A role moved to another device or Agent drops every chat choice made for it: every chat then uses the model chosen with
+ * the move, and an old choice (also one kept from before this rule) does not come back if the role returns to its device.
  */
 export function dropStaleConversationRoleModels(db,role) {
   if(!role?.id)return;
-  for(const saved of db.listProject('conversationRoleModels',role.projectId))
-    if(saved.roleId===role.id&&(saved.nodeId!==role.nodeId||saved.runtime!==role.runtime))db.remove('conversationRoleModels',saved.id);
+  for(const saved of db.listProject('conversationRoleModels',role.projectId))if(saved.roleId===role.id)db.remove('conversationRoleModels',saved.id);
 }
 
 /** Pin only model and reasoning effort. Sessions, permissions and CLI bindings retain their own lifecycles. */

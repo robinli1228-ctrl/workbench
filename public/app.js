@@ -184,13 +184,15 @@ const chatStateReady=()=>{const {selectedProjectId:projectId,selectedConversatio
   return stateCache?.projectId===projectId&&(stateCache?.conversationId||projectId)===(conversationId||projectId)&&Boolean(stateCache?.state);};
 function openRoleSettings(roleId,isSupervisor){
   const open=()=>isSupervisor?supervisorsUI.open():room.openRoleEditor(roleId);
-  pendingRoleOpen=chatStateReady()?null:{generation:app.stateGeneration,open};
+  pendingRoleOpen=chatStateReady()?null:{generation:app.stateGeneration,projectId:app.selectedProjectId,at:Date.now(),open};
   if(!pendingRoleOpen)open();
 }
+// Only in the group chat view, for the same chat and project, and soon (a failed read does not open it much later).
 function openPendingRole(){
   if(!pendingRoleOpen)return;
-  if(pendingRoleOpen.generation!==app.stateGeneration){pendingRoleOpen=null;return;}
-  if(chatStateReady()){const {open}=pendingRoleOpen;pendingRoleOpen=null;open();}
+  const {generation,projectId,at,open}=pendingRoleOpen;
+  if(generation!==app.stateGeneration||projectId!==app.selectedProjectId||Date.now()-at>15000||nativeSessionUI.active()){pendingRoleOpen=null;return;}
+  if(chatStateReady()){pendingRoleOpen=null;open();}
 }
 const roleTemplates = roleTemplatesUI({ api, getData: () => app.data, refreshState, create });
 const setupUI = projectSetupUI({ api, getData: () => app.data, getProject: getCurrentProject, refreshState, create, setError,openFolder:projectsUI.openFolder });

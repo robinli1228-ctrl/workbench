@@ -42,4 +42,8 @@ test('moving the role drops the chat choices of its old binding; moving back doe
   assert.equal(conversationRole(db, X, role()).model, 'sol', 'every chat uses the model chosen with the move');
   move('w1', 'sol');
   assert.equal(conversationRole(db, X, role()).model, 'sol', 'the old chat choice (astra) does not come back');
+  // A choice kept from before this rule (made for w1 while the role was on w2) is dropped by the next move as well.
+  db.put('conversationRoleModels', { id: JSON.stringify([X, 'r']), projectId: P, conversationId: X, roleId: 'r', nodeId: 'w2', runtime: 'codex', model: 'astra', effort: null });
+  move('w2', 'sol');
+  assert.equal(conversationRole(db, X, role()).model, 'sol');
 });
