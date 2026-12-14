@@ -302,7 +302,7 @@ export default {
   'Chat title': '群聊名称',
   'Create chat': '新建群聊',
   'Same project folders and roles; no messages or native context are copied. The original chat remains usable.': '共用项目目录和角色，不带入原消息或原生上下文；原群聊仍可继续使用。',
-  'Role and project settings apply to every chat in this project.': '角色和项目配置对本项目的所有群聊共同生效。',
+  'The model and effort apply to this chat only; the other settings to every chat in this project.': '模型和思考深度只用于本群聊，其他设置本项目所有群聊共用。',
   'New folder': '新建文件夹',
   'Folder name': '文件夹名称',
   'Create folder': '创建文件夹',

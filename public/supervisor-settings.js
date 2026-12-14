@@ -13,6 +13,7 @@ export function supervisorSettings({ api, getData, getProject, getConversationId
   host.append(settings);
   const history=createRoleHistoryTabs({host,settings,getData,getRole:()=>getData().supervisorRoles?.find(r=>r.id===getProject()?.supervisorRoleId),api,refreshState,create,formatTime:value=>new Date(value).toLocaleString(),openTask});
   const cliSwitch=createRoleSwitchUI({api,refreshState});
+  form.prepend(create('p','workspace-note full-width','The model and effort apply to this chat only; the other settings to every chat in this project.'));
   const feedback = document.querySelector('#supervisor-feedback');
   // The manager's own settings are the project's; its model and effort, on the device and Agent it has, belong to the chat
   // the dialog was opened in (`chat`), while `config` keeps the project's own for the device shown.

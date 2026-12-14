@@ -432,7 +432,7 @@ export function createRoomUI({ api, documentPreview, refreshState, openTask, sto
     roleForm.elements[key].after(warning);roleCommandWarnings[key]=warning;
     roleForm.elements[key].addEventListener('input',()=>renderRetiredCommandWarning(warning,roleForm.elements[key].value,t));
   }
-  roleForm.prepend(create('p','workspace-note full-width','Role and project settings apply to every chat in this project.'));
+  roleForm.prepend(create('p','workspace-note full-width','The model and effort apply to this chat only; the other settings to every chat in this project.'));
   const roleHistory=createRoleHistoryTabs({getConversationId:()=>conversationId,host:roleDialog,settings:roleForm,getData:()=>data,getRole:()=>editingRoleSnapshot,api,refreshState,create,formatTime,openTask});
   const cliSwitch=createRoleSwitchUI({api,refreshState});
   const roleError = document.querySelector('#role-error');
