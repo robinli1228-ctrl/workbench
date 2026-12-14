@@ -54,6 +54,9 @@ export class DeviceAdmin {
         '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=accept-new',
         '-o', 'ExitOnForwardFailure=yes', '-o', 'ServerAliveInterval=10',
         '-o', 'ServerAliveCountMax=3', '-o', 'ConnectTimeout=10',
+        // The Worker link, file sync and wb calls share this one connection; their JSON compresses 3-4x, which on a slow,
+        // lossy cross-border link with a tiny congestion window is the difference between waiting and not.
+        '-o', 'Compression=yes',
         '-R', `${url.hostname}:${remotePort}:127.0.0.1:${this.homePort}`,
         `${device.user}@${device.host}`,
       ],

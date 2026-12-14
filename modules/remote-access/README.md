@@ -1,6 +1,6 @@
 # Independent remote-access module
 
-This optional Node.js 22 module relays trusted browsers to an existing Home through HTTPS and a dedicated SSH reverse tunnel. It runs separately from Home and Workers; importing it does not start a process.
+This optional Node.js 22 module relays trusted browsers to an existing Home through HTTPS and a dedicated SSH reverse tunnel (with SSH compression, for the uncompressed event streams and API replies). It runs separately from Home and Workers; importing it does not start a process.
 
 The normal management surface is **Settings → Basic Settings → Remote Access** on the Home machine. It displays the server address, password and enable/disable controls. Home/token/key paths stay private; domain and exceptional SSH settings are advanced controls.
 
