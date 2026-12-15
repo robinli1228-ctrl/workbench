@@ -7,7 +7,7 @@ export function sshArguments(input) {
   const config = validateConfig(input);
   return ['-NTv', '-F', '/dev/null', '-o', 'BatchMode=yes', '-o', 'IdentitiesOnly=yes',
     '-o', 'StrictHostKeyChecking=yes', '-o', 'ExitOnForwardFailure=yes', '-o', 'ForwardAgent=no',
-    '-o', 'ServerAliveInterval=20', '-o', 'ServerAliveCountMax=3', '-o', 'ConnectTimeout=10',
+    '-o', 'ServerAliveInterval=20', '-o', 'ServerAliveCountMax=3', '-o', 'ConnectTimeout=10', '-o', 'Compression=yes',
     '-o', 'ControlMaster=no', '-o', 'ControlPath=none', '-p', String(config.ssh.port), '-i', config.ssh.keyFile,
     '-l', config.ssh.user, '-R', `127.0.0.1:${config.ssh.remotePort}:127.0.0.1:${config.gatewayPort}`, '--', config.ssh.host];
 }
