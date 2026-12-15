@@ -23,6 +23,7 @@ import {createListOrder,orderedItems,readListOrder} from './list-order.js';
 import { renderPermissionScope, permissionScopeValue } from './permission-scope.js';
 import {renderModelUsageNotice} from './model-usage.js';
 import {createMentionInput} from './mention-input.js';
+import {chatRoleModel} from './group-conversations.js';
 import { elapsedEl, formatElapsed } from './elapsed.js';
 import {createLocalBrowser} from './local-browser.js';
 import {classifyStep,toolFilePaths} from './native-transcript.js';
@@ -1703,6 +1704,7 @@ export function createRoomUI({ api, showChatPage, documentPreview, refreshState,
     if(!unchanged || draft().pending || waitingSends.size || (data.tasks||[]).some(t=>t.projectId===projectId && t.status==='ready')){
       messageQueue.update(data,projectId);composer();renderMessages();renderQuestions();
     }
+    if (!unchanged && mentionMenu && !mentionMenu.hidden) renderMentionMenu(true);
     if (draft().pending && sendState(draft()) !== 'failed') void verifyPending(scopeId);
     for (const run of (data.runs || []).filter(r => r.projectId === projectId && ['starting', 'running', 'waiting_user', 'stopping'].includes(r.status))) {
       void pullLive(run.id);
@@ -1784,7 +1786,7 @@ export function createRoomUI({ api, showChatPage, documentPreview, refreshState,
   });
 
   function projectRoles() {
-    return (data.roles || []).filter(r => r.projectId === projectId && r.enabled);
+    return (data.roles || []).filter(r => r.projectId === projectId && r.enabled && !r.archivedAt);
   }
 
   function mentionQuery() {
@@ -1818,20 +1820,35 @@ export function createRoomUI({ api, showChatPage, documentPreview, refreshState,
     input.focus();
   }
 
-  function renderMentionMenu() {
+  function renderMentionMenu(refreshing = false) {
     if (!mentionMenu) return;
     mentionRange = mentionQuery();
     if (!mentionRange || input.disabled) { hideMentionMenu(); return; }
     const q = mentionRange.query.toLowerCase();
     // The project supervisor is routed by name on the server; offer it in the menu like any other role.
     const project = data.projects?.find(p => p.id === projectId);
-    const supervisorRole = project?.supervisorRoleId ? (data.supervisorRoles || []).find(r => r.id === project.supervisorRoleId) : null;
+    const supervisorRole = project?.supervisorRoleId ? (data.supervisorRoles || []).find(r => r.projectId === projectId && r.id === project.supervisorRoleId && !r.archivedAt) : null;
     const supervisor = supervisorRole ? { ...supervisorRole, name: t('Manager@@roleCard') } : null;
     const supervisorMatches = supervisor && (!q || supervisor.name.toLowerCase().includes(q) || 'manager'.startsWith(q) || 'supervisor'.startsWith(q) || '\u4e3b\u7ba1'.includes(q) || '\u603b\u7ba1'.includes(q));
     const roles = orderedItems(projectRoles(),readListOrder(`roles:${projectId}`)).filter(r => !q || r.name.toLowerCase().includes(q));
     const everyone = !q || 'everyone'.includes(q) || 'all'.startsWith(q);
     // Keep @everyone above the roles; role candidates follow the sidebar's pinned supervisor and saved card order.
-    mentionChoices = [...(everyone ? [{ name: 'everyone', everyone: true }] : []), ...(supervisorMatches ? [supervisor] : []), ...roles];
+    // Use the same next-turn model as the role card. Keep role identity separate from the override record.
+    const choices = [...(supervisorMatches ? [supervisor] : []), ...roles].map(role => {
+      const effective = chatRoleModel(data.conversationRoleModels, role, conversationId) || role;
+      return { id: role.id, name: role.name, runtime: role.runtime, model: effective.model };
+    });
+    if (everyone) choices.unshift({ name: 'everyone', everyone: true });
+    if (refreshing) {
+      // A Home update can change the model while the menu is open. Keep the keyboard target and scroll position.
+      if (choices.length === mentionChoices.length && choices.every((item, i) => {
+        const prior = mentionChoices[i];
+        return item.id === prior.id && item.name === prior.name && item.runtime === prior.runtime && item.model === prior.model;
+      })) return;
+      const selected = mentionChoices[mentionIndex];
+      mentionIndex = Math.max(0, choices.findIndex(item => item.id === selected?.id));
+    }
+    mentionChoices = choices;
     if (!mentionChoices.length) { hideMentionMenu(); return; }
     mentionIndex = Math.min(mentionIndex, mentionChoices.length - 1);
     mentionMenu.replaceChildren();

@@ -570,10 +570,12 @@ function selectProject(projectId,conversationId=projectId) {
     while(chatStates.size>6)chatStates.delete(chatStates.keys().next().value);
   }
   const cached=chatStates.get(chatStateKey(projectId,conversationId))||null;
+  // Home sends overrides for the whole project. Switching chats must not roll them back to an older chat snapshot.
+  if (app.selectedProjectId !== projectId) app.data.conversationRoleModels = cached?.state.conversationRoleModels || [];
   app.selectedProjectId=projectId;app.selectedConversationId=conversationId;app.selectedTaskId=null;app.stateGeneration++;
   app.data.chatPage=cached?.state.chatPage || null;
   app.stateCache=cached;app.fullRun=null;app.fullTask=null;app.requestVersion++;
-  for(const key of ['tasks','runs','requests','executionPlans','runReports','runAlerts','discussionThreads','discussionDeliveries','roleSessions','roleSwitches','conversationRoleModels'])app.data[key]=Array.isArray(cached?.state?.[key])?cached.state[key]:[];
+  for(const key of ['tasks','runs','requests','executionPlans','runReports','runAlerts','discussionThreads','discussionDeliveries','roleSessions','roleSwitches'])app.data[key]=Array.isArray(cached?.state?.[key])?cached.state[key]:[];
   if(dom.runDialog.open)dom.runDialog.close();
 }
 

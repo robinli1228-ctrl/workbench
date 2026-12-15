@@ -228,6 +228,8 @@ Group chats open at the latest 50 messages. Use the earlier and newer controls t
 
 ### Group chat models
 
+The `@` menu and the role card show the model for the next turn in the selected chat. Past replies keep the models that produced them.
+
 Open a role card to choose the model and reasoning effort for that group chat. The choice applies to the role's waiting work in that chat and its future turns. The current turn finishes with the model it started with. The next turn resumes the chat's existing native session. Use the project default action to follow the role's project configuration again.
 
 ### Group chat folders
