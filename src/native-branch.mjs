@@ -108,7 +108,8 @@ export async function forkClaude({ bin = process.env.CLAUDE_BIN || 'claude', cwd
 export async function forkCodex({ bin = process.env.CODEX_BIN || 'codex', cwd, sessionId, notice, env = process.env, timeoutMs = 5 * 60000 }) {
   const run = child(bin, ['app-server', '--listen', 'stdio://', '--disable', 'multi_agent'], { cwd, env, timeoutMs });
   let nextId = 0;
-  const pending = new Map(), waiters = [];
+  const pending = new Map(), completions = new Map();
+  let newSessionId, noticeWaiter;
   const write = message => run.proc.stdin.write(`${JSON.stringify(message)}\n`);
   const request = (method, params) => new Promise((resolve, reject) => { const id = ++nextId; pending.set(id, { resolve, reject }); write({ id, method, params }); });
   const lines = createInterface({ input: run.proc.stdout });
@@ -117,22 +118,27 @@ export async function forkCodex({ bin = process.env.CODEX_BIN || 'codex', cwd, s
     if (m.id !== undefined && !m.method) { const p = pending.get(m.id); if (!p) return; pending.delete(m.id); m.error ? p.reject(Error(m.error.message)) : p.resolve(m.result); return; }
     // The notice turn needs no approvals or questions; refuse any request so the turn cannot hang on one.
     if (m.id !== undefined && m.method) { write({ id: m.id, error: { code: -32601, message: 'Not available while branching' } }); return; }
-    for (const waiter of [...waiters]) if (waiter.match(m)) { waiters.splice(waiters.indexOf(waiter), 1); waiter.resolve(m); }
+    if (m.method !== 'turn/completed' || !newSessionId) return;
+    const { threadId, turn } = m.params || {};
+    if (!turn?.id || (threadId != null && threadId !== newSessionId)) return;
+    // A completion can arrive in the same read as the start reply, before we know the notice turn ID.
+    if (!noticeWaiter) completions.set(turn.id, turn);
+    else if (turn.id === noticeWaiter.id) noticeWaiter.resolve(turn);
   });
-  const dead = message => { for (const p of pending.values()) p.reject(Error(message)); pending.clear(); for (const w of waiters.splice(0)) w.reject(Error(message)); };
+  const dead = message => { for (const p of pending.values()) p.reject(Error(message)); pending.clear(); noticeWaiter?.reject(Error(message)); };
   // A Codex that cannot start (missing or unrunnable binary) fails the branch at once instead of hanging it.
   const exited = run.done.then(code => dead(`Codex exited (${code})`), error => dead(`Codex could not start: ${error.message}`));
-  const waitFor = match => new Promise((resolve, reject) => waiters.push({ match, resolve, reject }));
   try {
     await request('initialize', { clientInfo: { name: 'agent_collaboration_worker', version: '0.3.0' } });
     write({ method: 'initialized' });
     const forked = await request('thread/fork', { threadId: sessionId, cwd, approvalPolicy: 'never', sandbox: 'workspace-write' });
-    const newSessionId = forked?.thread?.id;
+    newSessionId = forked?.thread?.id;
     if (!newSessionId || newSessionId === sessionId) throw Error('Codex did not return a new thread for the branch');
-    const completed = waitFor(m => m.method === 'turn/completed');
-    await request('turn/start', { threadId: newSessionId, input: [{ type: 'text', text: notice }] });
-    const done = await completed;
-    if (done.params?.turn?.status !== 'completed') throw Error(`The branch's first turn did not complete: ${done.params?.turn?.error?.message || done.params?.turn?.status}`);
+    const started = await request('turn/start', { threadId: newSessionId, input: [{ type: 'text', text: notice }] });
+    const id = started?.turn?.id;
+    if (!id) throw Error('Codex did not return the branch notice turn ID');
+    const done = completions.get(id) || await new Promise((resolve, reject) => { noticeWaiter = { id, resolve, reject }; });
+    if (done.status !== 'completed') throw Error(`The branch's first turn did not complete: ${done.error?.message || done.status}`);
     return { sessionId: newSessionId };
   } finally { run.stop(); await exited.catch(() => {}); }
 }
