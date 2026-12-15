@@ -280,6 +280,12 @@ const STEER_EDITS = {
   en: [["- After sending, keep doing what does not depend on it; wait only when you need the result, after actually sending the request; waiting for nothing means the work is complete.\n", "- After sending, keep doing what does not depend on it; wait only when you need the result, after actually sending the request; waiting for nothing means the work is complete.\n- Keep an eye on work you handed out (wb discuss peers detail, or wb history read RUN_ID). When the brief was wrong or the work goes wrong: first take it back with wb call --kind withdraw, which settles it if the role has not started; if it is already running, correct it with --kind steer, and use --kind interrupt only when it must stop at once. For work you did not hand out, tell the manager.\n"]]
 };
 
+// The withdraw rule also covers calls no longer needed, taken back in the same turn.
+const WITHDRAW_EDITS = {
+  zh: [["指令有误或对方做偏了：先用 wb call --kind withdraw 撤回，对方还没开始就到此为止；", "指令有误、对方做偏了，或者已经不需要了（被别的方式解决、分工改了、被新呼叫取代）：当轮就用 wb call --kind withdraw 撤回，对方还没开始就到此为止；"]],
+  en: [["When the brief was wrong or the work goes wrong: first take it back with wb call --kind withdraw, which settles it if the role has not started;", "When the brief was wrong, the work goes wrong or it is no longer needed (settled another way, the split changed, replaced by a newer call): take it back with wb call --kind withdraw in the same turn, which settles it if the role has not started;"]]
+};
+
 const MEMORY_SEARCH_EDITS = {
   zh: [["- 收到任务就推进到可验证的结果，能查能做的先自己做完，再说缺什么。\n", "- 收到任务就推进到可验证的结果，能查能做的先自己做完，再说缺什么。\n- 碰到报错、要用账号或密钥、在另一台设备上操作或拿不准环境时，先用 wb memory search 关键词查平台记忆；本项目的事用 wb history 关键词查群聊记录。\n"]],
   en: [["- Push each task to a verifiable result; do and check what you can yourself before naming gaps.\n", "- Push each task to a verifiable result; do and check what you can yourself before naming gaps.\n- When you hit an error, need an account or secret, work on another device or are unsure of the environment, first search platform memory with wb memory search WORDS; for this project's own matters, search the group chats with wb history WORDS.\n"]]
@@ -294,7 +300,10 @@ for (const [lang, heading, next, help] of [['zh', '工作目录：', '找人协�
   test(`${lang}: working-folder rules, upgrade from the previous default, and wb help sync`, () => runWithLanguage(lang, () => {
     const current = defaultPlatformPrompt();
     const undo = edits => (text => edits.reduce((rebuilt, [old, now]) => { assert.ok(rebuilt.includes(now), now.slice(0, 40)); return rebuilt.replace(now, old); }, text));
-    const beforeLongCommand = undo(LONG_COMMAND_EDITS[lang])(current);
+    const beforeWithdraw = undo(WITHDRAW_EDITS[lang])(current);
+    assert.equal(createHash('sha256').update(beforeWithdraw.trim()).digest('hex'), { zh: '710d82c8e5e47c5d8f60a63e5ced83acbf7b924965cd9e8b44129cbae4ca8c8c', en: '0e0951eacabb1d6aa4da9c3d3ab81c46d3f7bb173beca5fa59624e3118a9877e' }[lang]);
+    assert.equal(normalizePlatformSettings({ platformPrompt: beforeWithdraw }).platformPrompt, current, 'a saved copy of that default follows the new one');
+    const beforeLongCommand = undo(LONG_COMMAND_EDITS[lang])(beforeWithdraw);
     assert.equal(createHash('sha256').update(beforeLongCommand.trim()).digest('hex'), { zh: 'f000e25d7e7ce41e8bd190405701d9d28f2b7c20211db8aa528ad9829c76802d', en: 'a73d8fa367c420a36283a85e1e06e45c51dafe37bd49bbb9e89d9ffbb1aea9bb' }[lang]);
     assert.equal(normalizePlatformSettings({ platformPrompt: beforeLongCommand }).platformPrompt, current, 'a saved copy of that default follows the new one');
     const beforeDeviceRun = undo(DEVICE_RUN_EDITS[lang])(beforeLongCommand);
