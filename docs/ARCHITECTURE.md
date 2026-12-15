@@ -706,6 +706,8 @@ Creating a task only stores the requirement. When execution starts, a transactio
 
 Worker events have their own ID and a per-Run `seq` and are stored locally as pending first. The Home persists and de-duplicates before acknowledging. An old sequence number does not overwrite new state, and events of an old Run do not modify the Task of a new Run.
 
+The Codex adapter checks the active thread and turn before delivering output, questions, approvals, usage or completion. It holds early notifications until the start reply identifies the turn. Compaction can return an empty acknowledgement, in which case the thread's start notification supplies the turn ID. A branch also waits for the notice turn on its own fork. Account quota updates and RPC replies are handled independently.
+
 A stop request records `stopping`, and only an `interrupted` from a real `turn/completed` is a normal stop confirmation. When the App Server exits abnormally while a turn is active, the state is kept pending reconciliation so a tool is not wrongly assumed stopped. A Worker restart only reconciles the recorded processes and does not restore external sessions.
 
 The legacy manual confirmation only applies to the latest successful Run. The group chat shows execution completion and the role's verdict and does not claim business acceptance automatically. A user can currently quote a delivery to let an independent role review it, but a fixed-commit Review entity, automatic review forwarding and automatic Git merging are not implemented.

@@ -82,7 +82,7 @@ export class CodexSession {
   /** After the turn has completed and the Worker has cleaned up the old bridge, rebind the events and instructions of the new Run. */
   reuse(options) {
     if(!this.done || !this.proc || this.proc.killed || this.proc.exitCode!==null || this.proc.signalCode!==null)throw new Error(tr('codex.codexProcessCannotBeReused'));
-    Object.assign(this,options);this.done=false;this.stopping=false;this.turnId=null;
+    Object.assign(this,options);this.done=false;this.stopping=false;this.turnId=null;this.inputAttempted=false;
     // Logical review mode must not disable WB receipt writes on reuse; match fresh business admission and keep maintenance read-only.
     this.mode=options.maintenance?'read-only':'workspace-write';
     // options carries the role's legacy autoApprove; the frozen scope decides approvals, never the copied flag.
@@ -91,6 +91,10 @@ export class CodexSession {
     this.items.clear();
     for(const state of this.toolOutputBuffers.values())clearTimeout(state.timer);
     this.toolOutputBuffers.clear();this.textBuffer='';
+  }
+  /** A lost RPC reply after a start notification still needs recovery, even before the turn ID is confirmed. */
+  get turnStarted() {
+    return Boolean(this.turnId || this.startEvents?.some(event => event.method === 'turn/started'));
   }
   async start(prompt) {
     this.inputAttempted=false;
@@ -103,7 +107,7 @@ export class CodexSession {
     this.proc.on('exit', (code, signal) => {
       for (const p of this.pending.values()) { clearTimeout(p.timer); p.reject(new Error(tr('codex.codexAppServerHasExited'))); }
       this.pending.clear();
-      if (!this.done) this.finish(!this.turnId ? (this.stopping ? 'interrupted' : 'failed') : 'reconciling', this.turnId ? tr('codex.appServerExitedUnexpectedlyTool') : tr('codex.appServerExited', { p1: code ?? signal }));
+      if (!this.done) this.finish(!this.turnStarted ? (this.stopping ? 'interrupted' : 'failed') : 'reconciling', this.turnStarted ? tr('codex.appServerExitedUnexpectedlyTool') : tr('codex.appServerExited', { p1: code ?? signal }));
     });
     this.proc.stderr.on('data', bytes => this.emit('log', { text: bytes.toString().slice(0, 6000) }));
     const lines = createInterface({ input: this.proc.stdout });
@@ -121,18 +125,26 @@ export class CodexSession {
     try {
       await this.beforeInput?.();
       this.inputAttempted=true;
+      // A single stdout chunk can include notifications before the turn/start promise resolves.
+      this.startEvents = [];
       result = await this.request('turn/start', { threadId: this.threadId, input: [{ type: 'text', text: prompt }, ...this.attachments.filter(a => a.mime.startsWith('image/')).map(a => ({type:'localImage',path:a.path}))], ...(this.effort ? { effort: this.effort } : {}) });
     } catch(error) {
       // turn/started may arrive before the RPC reply; a tool state that is already out of control must not be overwritten by an ordinary Worker start failure.
-      if(this.turnId){
+      const started = this.turnStarted;
+      this.startEvents = null;
+      if(started){
         if(!this.done)this.finish('reconciling',tr('codex.codexTurnHasStartedBut', { message: error.message }));
         this.shutdown();return;
       }
       throw error;
     }
+    const early = this.startEvents;
+    this.startEvents = null;
+    if (this.done) return;
     this.turnId = result.turn.id;
     this.emit('status',{inputDeliveryState:'accepted'});
-    if (this.stopping) await this.stop();
+    for (const event of early) this.receive(event);
+    if (this.stopping && !this.done) await this.stop();
   }
   /** Append the operator-approved update at developer authority; an RPC acknowledgement is delivery, not a model verification round. */
   async applyConfigurationUpdate() {
@@ -174,7 +186,7 @@ export class CodexSession {
   transportError(error) {
     for(const p of this.pending.values()){clearTimeout(p.timer);p.reject(error);}
     this.pending.clear();
-    if(!this.done)this.finish(this.turnId?'reconciling':'failed',tr('codex.codexCommunicationWasInterrupted', { message: error.message }));
+    if(!this.done)this.finish(this.turnStarted?'reconciling':'failed',tr('codex.codexCommunicationWasInterrupted', { message: error.message }));
     this.shutdown();
   }
   request(method, params, onResponse) {
@@ -196,6 +208,25 @@ export class CodexSession {
       p.onResponse?.(error);
       error ? p.reject(error) : p.resolve(m.result);
       return;
+    }
+    const p = m.params || {};
+    // App Server multiplexes parent and child threads. Filter before changing any per-run state,
+    // including approvals, questions, output buffers and the ID used by interrupt/steer.
+    if (m.method?.startsWith('item/') || m.method?.startsWith('turn/') ||
+        m.method === 'thread/tokenUsage/updated' || m.method === 'error') {
+      const foreignThread = p.threadId != null && p.threadId !== this.threadId;
+      if (!foreignThread && this.startEvents && !this.done) {
+        this.startEvents.push(m);
+        return;
+      }
+      // Compaction can acknowledge with an empty result. Its own start notification supplies the ID.
+      const turnId = p.turn?.id ?? p.turnId;
+      const compactStart = this.control === 'compact' && this.inputAttempted && !this.turnId && m.method === 'turn/started';
+      if (this.done || foreignThread || (turnId != null && turnId !== this.turnId && !compactStart) ||
+          (m.method === 'turn/completed' && !turnId)) {
+        if (m.id !== undefined) this.write({ id: m.id, error: { code: -32602, message: 'Request outside the active Codex turn' } });
+        return;
+      }
     }
     if (m.id !== undefined && m.method) {
       // request_user_input: the model's questions wait for the page (a takeover or a group-chat role opts in); elsewhere the request is rejected as before.
@@ -225,7 +256,6 @@ export class CodexSession {
       }
       return;
     }
-    const p = m.params || {};
     // The app-server announces its account once when it starts; only a later change of login or plan makes the quota another account's.
     if(m.method==='account/updated'){const account=JSON.stringify([p.authMode??null,p.planType??null]);if(this.accountState!==undefined&&this.accountState!==account)this.emit('quota',{invalidated:true});this.accountState=account;return;}
     if(m.method==='account/rateLimits/updated') {
@@ -257,7 +287,7 @@ export class CodexSession {
       this.emit('context_usage',contextSample({usedTokens:p.tokenUsage?.last?.inputTokens,limitTokens:p.tokenUsage?.modelContextWindow,model:this.model,sessionId:p.threadId||this.threadId||this.resumeSessionId||null}));
     }
     if(m.method==='item/completed'&&p.item?.type==='contextCompaction')this.emit('context_usage',contextSample({usedTokens:null,model:this.model,sessionId:p.threadId||this.threadId||this.resumeSessionId||null,state:'compacted'}));
-    if (m.method === 'turn/started') {this.turnId = p.turn?.id;this.emit('status',{inputDeliveryState:'accepted'});}
+    if (m.method === 'turn/started' && !this.turnId) this.turnId = p.turn?.id;
     if (m.method === 'turn/completed') {
       const status = p.turn?.status;
       this.finish(status === 'completed' ? 'succeeded' : status === 'interrupted' ? 'interrupted' : 'failed', p.turn?.error?.message);
