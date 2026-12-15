@@ -1379,11 +1379,6 @@ body[data-workspace-view="settings"] #settings-usage-panel .settings-panel-headi
 .settings-edit-dialog .dialog-heading h3 { margin: 3px 0 0; color: #213e5b; font-size: 19px; }
 .settings-edit-dialog .form-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); margin-top: 18px; }
 .settings-edit-dialog .form-feedback { margin: 14px 0 0; }
-#chat-role-model-dialog { width: min(520px, calc(100vw - 32px)); }
-#chat-role-model-dialog h2 { margin: 0; font-size: 19px; }
-#chat-role-model-dialog [data-chat-role-model-chat] { overflow-wrap: anywhere; }
-#chat-role-model-dialog [role="status"]:empty { display: none; }
-#chat-role-model-dialog .chat-role-project-settings { margin-top: 16px; }
 .settings-overview-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; margin-top: 16px; }
 .settings-overview-card { display: flex; flex-direction: column; align-items: flex-start; min-width: 0; min-height: 238px; padding: 21px; border: 1px solid var(--accent-line); border-top: 3px solid var(--accent); border-radius: 10px; background: linear-gradient(155deg, #e8f4ff, #fff 55%); }
 .settings-overview-card h4 { margin: 9px 0 10px; color: #263f5a; font-size: 17px; }

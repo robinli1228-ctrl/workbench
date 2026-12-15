@@ -163,6 +163,8 @@ export class Rooms {
       const role=this.db.get('roles',roleId);
       if(!role||role.projectId!==projectId||role.archivedAt||role.platformAssistant)throw new Error(tr('rooms.roleDoesNotBelongProject'));
       if(activeRoleSwitch(this.db,roleId))throw new Error(tr('roleTerminal.switchBusy'));
+      // The device and Agent the choice was made for (the dialog's): a role moved meanwhile is not given a model meant for another.
+      if((input.nodeId!==undefined&&input.nodeId!==role.nodeId)||(input.runtime!==undefined&&input.runtime!==role.runtime))throw new Error(tr('rooms.roleConfigurationHasChangedReopen'));
       const before=conversationRole(this.db,conversationId,role);
       if(input.inherit===true){
         this.db.remove('conversationRoleModels',JSON.stringify([conversationId,roleId]));

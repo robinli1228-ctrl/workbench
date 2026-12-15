@@ -1,4 +1,4 @@
-import {conversationIdOf,conversationRole} from './group-conversations.mjs';
+import {conversationIdOf,conversationRole,dropStaleConversationRoleModels} from './group-conversations.mjs';
 
 /** Switch barriers are role scoped; candidate execution is never an ordinary session. */
 export const switchSettled = op => ['committed', 'cancelled'].includes(op?.status);
@@ -17,6 +17,7 @@ export function assertBindingEditAllowed(db, role, draft = role) {
 export function applyToQueuedWork(db, old, role, conversationId) {
   const sameBinding = snapshot => snapshot?.id === role.id && snapshot.nodeId === role.nodeId && snapshot.runtime === role.runtime;
   const changed = (before, after) => before.model !== after.model || (before.effort ?? null) !== (after.effort ?? null);
+  if (old?.id === role.id && !sameBinding(old) && conversationId === undefined) dropStaleConversationRoleModels(db, role);
   if (!sameBinding(old) || !changed(old, role)) return role;
   const inScope = record => record.projectId === role.projectId && (conversationId === undefined || conversationIdOf(record) === conversationId);
   const next = (record, snapshot) => {

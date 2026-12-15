@@ -230,7 +230,7 @@ Group chats open at the latest 50 messages. Use the earlier and newer controls t
 
 The `@` menu and the role card show the model for the next turn in the selected chat. Past replies keep the models that produced them.
 
-Open a role card to choose the model and reasoning effort for that group chat. The choice applies to the role's waiting work in that chat and its future turns. The current turn finishes with the model it started with. The next turn resumes the chat's existing native session. Use the project default action to follow the role's project configuration again.
+Open a role card to edit the role; one Save button. The model and reasoning effort saved there apply only to the group chat the card was opened in: the role's waiting work in that chat and its future turns. The current turn finishes with the model it started with, and the next turn resumes the chat's existing native session. The rest — name, device, Agent, permissions, responsibility and prompt — is the role itself and is shared by all chats of the project; changing the device or Agent re-binds the role, so every chat then uses the model chosen with it (the role's earlier chat choices are dropped).
 
 ### Group chat folders
 

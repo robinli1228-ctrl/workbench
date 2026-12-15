@@ -31,7 +31,7 @@ import {executionProgressLabels} from './execution-progress.js';
 import {createLiveScene} from './live-scene.js';
 import { createRoomUI, createRoleRefresh } from './room.js';
 import { projectSettings } from './project-settings.js';
-import {chatRoleModel,createChatRoleModelUI,createGroupConversationUI} from './group-conversations.js';
+import {chatRoleModel,createGroupConversationUI} from './group-conversations.js';
 import {createProjectTeamCopyUI} from './project-team-copy.js';
 import { agentIconEl, agentWatermarkEl, machineIconEl, quotaForRole, roleActivity, roleNameQuota, UI_ICON, deviceIconEl, workerDisplayName, workerKind, setActionIcon, projectIconAssignments, projectIconEl, closeIcon, bindDescriptionNotes } from './role-icons.js';
 import { activateSettingsTab, normalizeSettingsTab, settingsView, initProjectSettingsTabs } from './settings-page.js';
@@ -177,13 +177,24 @@ for(const [selector,icon,label] of [
   ['#copy-setup-guide','copy'],['#toggle-setup-guide','overview']
 ])document.querySelectorAll(selector).forEach(button=>setActionIcon(button,icon,label));
 const projectsUI = projectSettings({ api, getData: () => app.data, getProject: getCurrentProject, getConversationId:()=>app.selectedConversationId, refreshState, create, setError, openSettings, closeSettings,openTask });
-const supervisorsUI = supervisorSettings({ api, getData: () => app.data, getProject: getCurrentProject, refreshState, create,openTask });
-const openProjectRoleSettings=(id,isSupervisor)=>isSupervisor?supervisorsUI.open():room.openRoleEditor(id);
-const chatRoleModelsUI=createChatRoleModelUI({api,getData:()=>app.data,refreshState,create,openProjectSettings:openProjectRoleSettings,getSelection:()=>{
-  const {selectedProjectId:projectId,selectedConversationId:conversationId,stateGeneration:generation,stateCache}=app;
-  return {projectId,conversationId:conversationId||projectId,generation,ready:stateCache?.projectId===projectId
-    &&(stateCache?.conversationId||projectId)===(conversationId||projectId)&&Array.isArray(stateCache?.state?.conversationRoleModels)};
-}});
+const supervisorsUI = supervisorSettings({ api, getData: () => app.data, getProject: getCurrentProject, getConversationId:()=>app.selectedConversationId, refreshState, create,openTask });
+// The role settings show the chat's own model and effort: right after switching to a chat whose state is not loaded yet, a
+// card click waits for that state instead of showing the project's model as the chat's.
+let pendingRoleOpen=null;
+const chatStateReady=()=>{const {selectedProjectId:projectId,selectedConversationId:conversationId,stateCache}=app;
+  return stateCache?.projectId===projectId&&(stateCache?.conversationId||projectId)===(conversationId||projectId)&&Boolean(stateCache?.state);};
+function openRoleSettings(roleId,isSupervisor){
+  const open=()=>isSupervisor?supervisorsUI.open():room.openRoleEditor(roleId);
+  pendingRoleOpen=chatStateReady()?null:{generation:app.stateGeneration,projectId:app.selectedProjectId,at:Date.now(),open};
+  if(!pendingRoleOpen)open();
+}
+// Only in the group chat view, for the same chat and project, and soon (a failed read does not open it much later).
+function openPendingRole(){
+  if(!pendingRoleOpen)return;
+  const {generation,projectId,at,open}=pendingRoleOpen;
+  if(generation!==app.stateGeneration||projectId!==app.selectedProjectId||Date.now()-at>15000||nativeSessionUI.active()){pendingRoleOpen=null;return;}
+  if(chatStateReady()){pendingRoleOpen=null;open();}
+}
 const roleTemplates = roleTemplatesUI({ api, getData: () => app.data, refreshState, create });
 const setupUI = projectSetupUI({ api, getData: () => app.data, getProject: getCurrentProject, refreshState, create, setError,openFolder:projectsUI.openFolder });
 const platformUI = platformAdminUI({api,getData:()=>app.data,refreshState,create});
@@ -562,7 +573,6 @@ createGroupConversationUI({api,getSelection:()=>({projectId:app.selectedProjectI
 const chatStates = new Map(), chatStateKey = (projectId, conversationId) => `${projectId}\u0000${conversationId || projectId}`;
 function selectProject(projectId,conversationId=projectId) {
   liveScene.close();
-  chatRoleModelsUI.close();
   app.chatPosition = {};
   if(app.stateCache?.projectId && !app.stateCache.state.chatPage?.nextAfter && !app.stateCache.state.fullHistory){
     const key=chatStateKey(app.stateCache.projectId,app.stateCache.conversationId);
@@ -786,6 +796,8 @@ function render() {
   // The open usage page follows devices going on or offline and devices being added or removed.
   if (app.view === 'settings' && app.settingsTab === 'usage') tokenUI.refresh();
   if(!nativeSessionUI.active())void room.refresh(app.data, app.selectedProjectId,app.selectedConversationId).then(reportChatRead);
+  // After the chat UI took the new state (room.refresh adopts it synchronously), so the dialog reads this chat's models.
+  openPendingRole();
   nativeSessionUI.sync();
 }
 
@@ -966,7 +978,6 @@ async function startDesktopChain() {
 const roleCards=new Map();
 function renderRoles() {
   if (!dom.roleList) return;
-  chatRoleModelsUI.refresh();
   if(roleOrder.active())return;
   roleRefresh.update();
   const now=Date.now(),clockExpired=now>=nextRoleClockChange;
@@ -994,7 +1005,7 @@ function renderRoles() {
   }
   if (note) {
     note.hidden = roles.length > 0;
-    note.textContent = 'Click a role card to change its model for this chat.';
+    note.textContent = 'Click a card to edit the role. Project folders are bound in Project Settings.';
   }
   if (!roles.length) {
     dom.roleList.replaceChildren();roleCards.clear();
@@ -1032,7 +1043,7 @@ function renderRoles() {
     if(!isSupervisor)card.dataset.orderId=role.id;
     card.tabIndex = 0;
     card.setAttribute('role', 'button');
-    card.setAttribute('aria-label',t(configured?'Chat model · {name}':'Project role settings · {name}',{name:displayName}));
+    card.setAttribute('aria-label', isSupervisor?t('Edit manager settings'):t('Edit role {name}', { name: role.name }));
     card.setAttribute('aria-haspopup','dialog');
     const head = create('div', 'role-card-head');
     const title = create('div', 'role-card-title');
@@ -1072,8 +1083,6 @@ function renderRoles() {
     if (configured) {
       const model=create('span','role-model',effective.model||'—');
       const effort=create('span','role-effort',effective.effort||t('Default'));
-      ids.title=t(override?'This chat uses {model} · {effort}':'Project default · {model} · {effort}',
-        {model:effective.model||'—',effort:effective.effort||t('Use CLI default')});
       ids.append(
         agentIconEl(role.runtime, runtime?.label || role.runtime),
         model,
@@ -1092,8 +1101,7 @@ function renderRoles() {
     }
     card.append(agentWatermarkEl(role.runtime), head, ids, activityRow);
     const open = () => {
-      if(configured)chatRoleModelsUI.open(role,isSupervisor);
-      else openProjectRoleSettings(role.id,isSupervisor);
+      openRoleSettings(role.id,isSupervisor);
     };
     card.addEventListener('click', open);
     card.addEventListener('keydown', (e) => { if (e.target===card && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); open(); } });
