@@ -31,7 +31,7 @@ import {executionProgressLabels} from './execution-progress.js';
 import {createLiveScene} from './live-scene.js';
 import { createRoomUI, createRoleRefresh } from './room.js';
 import { projectSettings } from './project-settings.js';
-import {chatRoleModel,createChatRoleModelUI,createGroupConversationUI} from './group-conversations.js';
+import {chatRoleModel,createGroupConversationUI} from './group-conversations.js';
 import {createProjectTeamCopyUI} from './project-team-copy.js';
 import { agentIconEl, agentWatermarkEl, machineIconEl, quotaForRole, roleActivity, roleNameQuota, UI_ICON, deviceIconEl, workerDisplayName, workerKind, setActionIcon, projectIconAssignments, projectIconEl, closeIcon, bindDescriptionNotes } from './role-icons.js';
 import { activateSettingsTab, normalizeSettingsTab, settingsView, initProjectSettingsTabs } from './settings-page.js';
@@ -118,6 +118,7 @@ const app = {
   lastStateAt: null,
   stateCache: null,
   stateGeneration: 0,
+  chatPosition: {},
   fullRun: null,
   fullTask: null,
   detailFetch: null,
@@ -129,6 +130,8 @@ const app = {
 // Set once the sessions UI exists; the dot can render before that, while the page is still connecting.
 let sessionProjectId=()=>null;
 app.view = 'workspace';
+// The page last shown in the workspace (groups, sessions or settings): coming back to a chat opens its latest message.
+let shownPage = null;
 app.settingsTab = 'general';
 const groupListNote=create('p','workspace-note');groupListNote.id='group-list-note';groupListNote.hidden=true;dom.projectList.before(groupListNote);
 bindDescriptionNotes(document.querySelector('#inspector-title'),[document.querySelector('#role-refresh-feedback'),document.querySelector('#role-sidebar-note')],{key:'roles',visible:()=>document.body.dataset.navigationMode==='groups',watch:[document.body,document.querySelector('#inspector-roles')]});
@@ -163,7 +166,7 @@ const runStepText=(key,params={})=>getLanguage()==='zh'&&stepZh[key]?stepZh[key]
 const runPreview=createPreviewSheet(dom.runDialog,runStepText);
 let originalRunSnapshot=null;
 const documentPreview=createDocumentPreview({api});
-const room = createRoomUI({ api, documentPreview, openSideAsk:message=>inspector.openSideAsk(message), refreshState, openTask, stopRun, decideApproval, create, formatTime, setError, configureDevice(projectId, nodeId) {
+const room = createRoomUI({ api, showChatPage, documentPreview, openSideAsk:message=>inspector.openSideAsk(message), refreshState, openTask, stopRun, decideApproval, create, formatTime, setError, configureDevice(projectId, nodeId) {
   if (app.data.projects.some(p => p.id === projectId)) { app.selectedProjectId=projectId;openSettings('project'); }
 } });
 // Icons are for utility actions only (close, add, edit, refresh, settings). Commit actions such as send, save, prepare and delete
@@ -176,13 +179,24 @@ for(const [selector,icon,label] of [
   ['#copy-setup-guide','copy'],['#toggle-setup-guide','overview']
 ])document.querySelectorAll(selector).forEach(button=>setActionIcon(button,icon,label));
 const projectsUI = projectSettings({ api, getData: () => app.data, getProject: getCurrentProject, getConversationId:()=>app.selectedConversationId, refreshState, create, setError, openSettings, closeSettings,openTask });
-const supervisorsUI = supervisorSettings({ api, getData: () => app.data, getProject: getCurrentProject, refreshState, create,openTask });
-const openProjectRoleSettings=(id,isSupervisor)=>isSupervisor?supervisorsUI.open():room.openRoleEditor(id);
-const chatRoleModelsUI=createChatRoleModelUI({api,getData:()=>app.data,refreshState,create,openProjectSettings:openProjectRoleSettings,getSelection:()=>{
-  const {selectedProjectId:projectId,selectedConversationId:conversationId,stateGeneration:generation,stateCache}=app;
-  return {projectId,conversationId:conversationId||projectId,generation,ready:stateCache?.projectId===projectId
-    &&(stateCache?.conversationId||projectId)===(conversationId||projectId)&&Array.isArray(stateCache?.state?.conversationRoleModels)};
-}});
+const supervisorsUI = supervisorSettings({ api, getData: () => app.data, getProject: getCurrentProject, getConversationId:()=>app.selectedConversationId, refreshState, create,openTask });
+// The role settings show the chat's own model and effort: right after switching to a chat whose state is not loaded yet, a
+// card click waits for that state instead of showing the project's model as the chat's.
+let pendingRoleOpen=null;
+const chatStateReady=()=>{const {selectedProjectId:projectId,selectedConversationId:conversationId,stateCache}=app;
+  return stateCache?.projectId===projectId&&(stateCache?.conversationId||projectId)===(conversationId||projectId)&&Boolean(stateCache?.state);};
+function openRoleSettings(roleId,isSupervisor){
+  const open=()=>isSupervisor?supervisorsUI.open():room.openRoleEditor(roleId);
+  pendingRoleOpen=chatStateReady()?null:{generation:app.stateGeneration,projectId:app.selectedProjectId,at:Date.now(),open};
+  if(!pendingRoleOpen)open();
+}
+// Only in the group chat view, for the same chat and project, and soon (a failed read does not open it much later).
+function openPendingRole(){
+  if(!pendingRoleOpen)return;
+  const {generation,projectId,at,open}=pendingRoleOpen;
+  if(generation!==app.stateGeneration||projectId!==app.selectedProjectId||Date.now()-at>15000||nativeSessionUI.active()){pendingRoleOpen=null;return;}
+  if(chatStateReady()){pendingRoleOpen=null;open();}
+}
 const roleTemplates = roleTemplatesUI({ api, getData: () => app.data, refreshState, create });
 const setupUI = projectSetupUI({ api, getData: () => app.data, getProject: getCurrentProject, refreshState, create, setError,openFolder:projectsUI.openFolder });
 const platformUI = platformAdminUI({api,getData:()=>app.data,refreshState,create});
@@ -347,11 +361,24 @@ function openSettings(value = 'general') {
 
 function closeSettings() {
   app.view = 'workspace';
+  if(app.stateCache?.state.fullHistory)void refreshState({quiet:true});
+  dom.taskList.replaceChildren();
   renderWorkspace();
 }
 
 /** Chat cards and the history list share the detail dialog and do not require the user to create a separate task. */
-function openTask(taskId,runId=null) {
+async function openTask(taskId,runId=null) {
+  if(!app.data.tasks.some(t=>t.id===taskId) || (runId && !app.data.runs.some(r=>r.id===runId))){
+    const generation=app.stateGeneration;
+    const params=new URLSearchParams({view:'workspace',chatWindow:'50',projectId:app.selectedProjectId,
+      conversationId:app.selectedConversationId||app.selectedProjectId,detailTaskId:taskId,...app.chatPosition});
+    if(runId)params.set('detailRunId',runId);
+    try{
+      const update=await readState(`/api/state?${params}`);
+      if(generation!==app.stateGeneration)return;
+      app.stateCache=applyStateUpdate(null,update);adoptState();
+    }catch(error){setError(error.message);return;}
+  }
   const task = app.data.tasks.find(t => t.id === taskId && t.projectId === app.selectedProjectId);
   if (!task) return;
   runOriginal.close();originalRunSnapshot=null;
@@ -548,12 +575,19 @@ createGroupConversationUI({api,getSelection:()=>({projectId:app.selectedProjectI
 const chatStates = new Map(), chatStateKey = (projectId, conversationId) => `${projectId}\u0000${conversationId || projectId}`;
 function selectProject(projectId,conversationId=projectId) {
   liveScene.close();
-  chatRoleModelsUI.close();
-  if(app.stateCache?.projectId){const key=chatStateKey(app.stateCache.projectId,app.stateCache.conversationId);chatStates.delete(key);chatStates.set(key,app.stateCache);while(chatStates.size>6)chatStates.delete(chatStates.keys().next().value);}
+  app.chatPosition = {};
+  if(app.stateCache?.projectId && !app.stateCache.state.chatPage?.nextAfter && !app.stateCache.state.fullHistory){
+    const key=chatStateKey(app.stateCache.projectId,app.stateCache.conversationId);
+    chatStates.delete(key);chatStates.set(key,app.stateCache);
+    while(chatStates.size>6)chatStates.delete(chatStates.keys().next().value);
+  }
   const cached=chatStates.get(chatStateKey(projectId,conversationId))||null;
+  // Home sends overrides for the whole project. Switching chats must not roll them back to an older chat snapshot.
+  if (app.selectedProjectId !== projectId) app.data.conversationRoleModels = cached?.state.conversationRoleModels || [];
   app.selectedProjectId=projectId;app.selectedConversationId=conversationId;app.selectedTaskId=null;app.stateGeneration++;
+  app.data.chatPage=cached?.state.chatPage || null;
   app.stateCache=cached;app.fullRun=null;app.fullTask=null;app.requestVersion++;
-  for(const key of ['tasks','runs','requests','executionPlans','runReports','runAlerts','discussionThreads','discussionDeliveries','roleSessions','roleSwitches','conversationRoleModels'])app.data[key]=Array.isArray(cached?.state?.[key])?cached.state[key]:[];
+  for(const key of ['tasks','runs','requests','executionPlans','runReports','runAlerts','discussionThreads','discussionDeliveries','roleSessions','roleSwitches'])app.data[key]=Array.isArray(cached?.state?.[key])?cached.state[key]:[];
   if(dom.runDialog.open)dom.runDialog.close();
 }
 
@@ -590,6 +624,21 @@ async function readState(path) {
   } finally { clearTimeout(timer); }
 }
 
+/** History navigation replaces one page atomically. A late poll cannot undo navigation or cross chats. */
+async function showChatPage(position = {}) {
+  const projectId=app.selectedProjectId, conversationId=app.selectedConversationId||projectId;
+  const generation=++app.stateGeneration;
+  const params=new URLSearchParams({view:'workspace',chatWindow:'50',projectId,conversationId,...position});
+  const update=await trackLoading(readState(`/api/state?${params}`));
+  if(generation!==app.stateGeneration)return false;
+  app.stateGeneration++;
+  app.stateCache=applyStateUpdate(null,update);
+  app.chatPosition=update.state.chatPage?.nextAfter ? position : {};
+  adoptState();
+  if(!update.state.chatPage?.nextAfter)reportChatRead();
+  return true;
+}
+
 /** Refresh authoritative state while keeping the user's current selection and unsubmitted forms. */
 async function refreshState({ quiet = false, background = false } = {}) {
   if (app.loadingState) {
@@ -604,7 +653,13 @@ async function refreshState({ quiet = false, background = false } = {}) {
   const indicate=!quiet||app.stateCache?.projectId!==requestedProject||(app.stateCache?.conversationId||requestedProject)!==requestedConversation;
   const read=path=>indicate?trackLoading(readState(path)):readState(path);
   try {
-    const params=new URLSearchParams({view:'workspace'});
+    const params=new URLSearchParams({view:'workspace',chatWindow:'50',...app.chatPosition});
+    if((app.view==='settings' && app.settingsTab==='project' && !document.querySelector('#project-panel-history').hidden) ||
+       document.querySelector('dialog[open] .role-history-panel:not([hidden])'))params.set('history','1');
+    if(dom.runDialog.open && app.selectedTaskId){
+      params.set('detailTaskId',app.selectedTaskId);
+      if(app.pinnedDetailRunId)params.set('detailRunId',app.pinnedDetailRunId);
+    }
     if(requestedProject)params.set('projectId',requestedProject);
     if(requestedConversation)params.set('conversationId',requestedConversation);
     if(app.stateCache?.cursor&&!app.stateCache.partial&&app.stateCache.projectId===requestedProject&&app.stateCache.conversationId===requestedConversation)params.set('cursor',app.stateCache.cursor);
@@ -617,6 +672,7 @@ async function refreshState({ quiet = false, background = false } = {}) {
       if(generation!==app.stateGeneration||requestedProject!==app.selectedProjectId||requestedConversation!==app.selectedConversationId){app.pendingStateRefresh=true;return;}
       app.stateCache=applyStateUpdate(null,update);
     }
+    if(!app.stateCache.state.chatPage?.nextAfter)app.chatPosition={};
     if(background && previousCache===app.stateCache && app.view==='workspace' && !document.querySelector('dialog[open]'))refreshUnchangedWorkspace();
     else adoptState();
     void desktopAttention.refresh();
@@ -633,6 +689,7 @@ async function refreshState({ quiet = false, background = false } = {}) {
       mode: t(app.token ? 'Token auth · 10 s polling' : app.pollTimer ? '10 s polling' : 'Live updates')
     }), 'connected');
   } catch (error) {
+    if(generation!==app.stateGeneration)return;
     // Recover with a full snapshot after a failed read instead of extending an uncertain cursor.
     app.stateCache = null;
     // Placeholders from the page shell stay only while a first load is still expected to arrive.
@@ -657,6 +714,7 @@ function adoptState() {
     const data=app.stateCache.state;
     app.selectedProjectId=app.stateCache.projectId;app.selectedConversationId=app.stateCache.conversationId||app.selectedProjectId;
     app.data = {
+      chatPage:data.chatPage,
       capabilities: data.capabilities || {},
       queuedWaits: data.queuedWaits || [],
       conversations:data.conversations||[],
@@ -697,7 +755,7 @@ function adoptState() {
 // Unchanged polls keep their cursor, and nothing is written for them.
 let savedStateCursor = null;
 const saveStateLater = savedLater(() => {
-  if (!app.stateCache?.state || !app.lastStateAt || app.stateCache.cursor === savedStateCursor) return;
+  if (!app.stateCache?.state || app.stateCache.state.chatPage?.nextAfter || app.stateCache.state.fullHistory || !app.lastStateAt || app.stateCache.cursor === savedStateCursor) return;
   const saved=app.stateCache; void bootWrite('state',saved).then(ok=>{if(ok)savedStateCursor=saved.cursor;});
 });
 
@@ -740,6 +798,8 @@ function render() {
   // The open usage page follows devices going on or offline and devices being added or removed.
   if (app.view === 'settings' && app.settingsTab === 'usage') tokenUI.refresh();
   if(!nativeSessionUI.active())void room.refresh(app.data, app.selectedProjectId,app.selectedConversationId).then(reportChatRead);
+  // After the chat UI took the new state (room.refresh adopts it synchronously), so the dialog reads this chat's models.
+  openPendingRole();
   nativeSessionUI.sync();
 }
 
@@ -920,7 +980,6 @@ async function startDesktopChain() {
 const roleCards=new Map();
 function renderRoles() {
   if (!dom.roleList) return;
-  chatRoleModelsUI.refresh();
   if(roleOrder.active())return;
   roleRefresh.update();
   const now=Date.now(),clockExpired=now>=nextRoleClockChange;
@@ -948,7 +1007,7 @@ function renderRoles() {
   }
   if (note) {
     note.hidden = roles.length > 0;
-    note.textContent = 'Click a role card to change its model for this chat.';
+    note.textContent = 'Click a card to edit the role. Project folders are bound in Project Settings.';
   }
   if (!roles.length) {
     dom.roleList.replaceChildren();roleCards.clear();
@@ -986,7 +1045,7 @@ function renderRoles() {
     if(!isSupervisor)card.dataset.orderId=role.id;
     card.tabIndex = 0;
     card.setAttribute('role', 'button');
-    card.setAttribute('aria-label',t(configured?'Chat model · {name}':'Project role settings · {name}',{name:displayName}));
+    card.setAttribute('aria-label', isSupervisor?t('Edit manager settings'):t('Edit role {name}', { name: role.name }));
     card.setAttribute('aria-haspopup','dialog');
     const head = create('div', 'role-card-head');
     const title = create('div', 'role-card-title');
@@ -1026,8 +1085,6 @@ function renderRoles() {
     if (configured) {
       const model=create('span','role-model',effective.model||'—');
       const effort=create('span','role-effort',effective.effort||t('Default'));
-      ids.title=t(override?'This chat uses {model} · {effort}':'Project default · {model} · {effort}',
-        {model:effective.model||'—',effort:effective.effort||t('Use CLI default')});
       ids.append(
         agentIconEl(role.runtime, runtime?.label || role.runtime),
         model,
@@ -1046,8 +1103,7 @@ function renderRoles() {
     }
     card.append(agentWatermarkEl(role.runtime), head, ids, activityRow);
     const open = () => {
-      if(configured)chatRoleModelsUI.open(role,isSupervisor);
-      else openProjectRoleSettings(role.id,isSupervisor);
+      openRoleSettings(role.id,isSupervisor);
     };
     card.addEventListener('click', open);
     card.addEventListener('keydown', (e) => { if (e.target===card && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); open(); } });
@@ -1513,6 +1569,10 @@ function renderWorkspace() {
   dom.settingsPage.hidden = !settingsOpen;
   dom.emptyState.hidden = settingsOpen || hasProjects || !dom.projectFormPanel.hidden;
   dom.contentGrid.hidden = settingsOpen || !project || !dom.projectFormPanel.hidden;
+  // Coming to a chat from another page (Sessions, group chats, Settings) opens it at the latest message, as switching chats
+  // and sessions does.
+  const page = settingsOpen ? 'settings' : nativeSessionUI.active() ? 'sessions' : 'groups';
+  if (page !== shownPage) { shownPage = page; if (page === 'groups') room.showLatest(); else if (page === 'sessions') nativeSessionUI.showLatest(); }
   dom.workspaceTitle.translate = settingsOpen || !project;
   dom.workspaceTitle.textContent = settingsOpen ? settingsView(app.settingsTab).title : (app.data.conversations?.find(c=>c.id===app.selectedConversationId)?.title||project?.name||'Select a project');
   document.querySelector('#project-group-actions').hidden=!project;
@@ -1565,6 +1625,7 @@ function renderTasks() {
 }
 
 function renderTaskDetail() {
+  if (!dom.runDialog.open) return;
   const oldPanel = dom.taskDetail.querySelector('.run-tab-panel');
   const oldTab = oldPanel?.getAttribute('aria-labelledby');
   const oldFilesOpen = dom.taskDetail.querySelector('.run-workspace-files')?.open;
@@ -2328,7 +2389,15 @@ document.querySelector('#close-device-edit').addEventListener('click', () => doc
 document.querySelector('#device-edit-dialog').addEventListener('close', () => document.querySelector('#device-edit-content').replaceChildren());
 document.querySelector('#close-run').addEventListener('click', () => { dom.runDialog.close(); app.requestVersion++; });
 dom.runDialog.addEventListener('keydown',event=>{if(event.key==='Escape'&&dom.runDialog.classList.contains('has-preview')){event.preventDefault();runPreview.close();}});
-dom.runDialog.addEventListener('close',()=>{runPreview.close();runOriginal.close();originalRunSnapshot=null;});
+dom.runDialog.addEventListener('close',()=>{
+  if(dom.runDialog.open)return;
+  app.requestVersion++;
+  runPreview.close();runOriginal.close();originalRunSnapshot=null;
+  app.events=[];app.files=[];app.fullRun=null;app.fullTask=null;
+  app.detailRunId=null;app.loadedRunId=null;app.pinnedDetailRunId=null;app.detailFetch=null;
+  dom.taskDetail.replaceChildren();
+  dom.runSession.replaceChildren();dom.runStatus.replaceChildren();
+});
 document.querySelector('#refresh-state').addEventListener('click', () => {if(nativeSessionUI.active()){nativeSessionUI.refresh();return;}void roleRefresh.refreshTerminals().catch(error=>setError(error.message));});
 document.querySelector('#close-file-dialog').addEventListener('click', () => dom.fileDialog.close());
 dom.fileDialog.addEventListener('close', () => { app.fileReadVersion++; });
@@ -2370,7 +2439,10 @@ document.querySelector('#show-token-usage')?.addEventListener('click', () => ope
 document.querySelector('#show-scheduled-jobs')?.addEventListener('click', () => openSettings('timers'));
 document.querySelector('#open-project-timers')?.addEventListener('click', () => { schedulesUI.select(getCurrentProject()?.id || ''); openSettings('timers'); });
 document.querySelector('#close-settings-page')?.addEventListener('click', closeSettings);
-initProjectSettingsTabs(dom.settingsPage,renderTasks);
+initProjectSettingsTabs(dom.settingsPage,()=>{
+  renderTasks();
+  void refreshState({quiet:true});
+});
 // Share tab: links for the sub-chat that was open when the settings opened (several sub-chats share one project's settings).
 const projectShareScope=()=>({kind:'group',projectId:app.selectedProjectId||'',conversationId:app.selectedConversationId||app.selectedProjectId||''});
 const projectShareTitle=()=>app.data.conversations?.find(c=>c.id===projectShareScope().conversationId)?.title||getCurrentProject()?.name||'';
@@ -2537,7 +2609,7 @@ connectUpdates();
 // the saved one when the tab has no place yet), then Home is asked for what changed since. A failed read keeps the copy
 // on screen under the connection notice instead of an empty page.
 bootRead('state').then(saved => {
-  if (!saved?.state || !saved.projectId || app.lastStateAt || app.stateCache) return;
+  if (!saved?.state?.chatPage || !saved.projectId || app.lastStateAt || app.stateCache) return;
   const wantedProject = app.selectedProjectId, wantedChat = app.selectedConversationId || wantedProject;
   if (wantedProject && (saved.projectId !== wantedProject || (saved.conversationId || saved.projectId) !== wantedChat)) return;
   app.stateCache = saved; app.openedFromCopy = true;

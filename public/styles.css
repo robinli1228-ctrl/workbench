@@ -773,6 +773,7 @@ button.quoted-message:hover { color:#315b84; background:#e7eef5; }
 .chat-quote > .chat-icon-btn { flex: 0 0 32px; width: 32px; height: 32px; min-height: 32px; padding: 6px; border: 0; border-radius: 8px; color: #647589; background: transparent; }
 .chat-quote > .chat-icon-btn:hover { color: #4949c9; background: #dce5f2; }
 #load-older { display: block; margin: 8px auto; }
+#chat-page-actions:not([hidden]) { display: flex; justify-content: center; gap: 8px; padding: 6px; }
 .form-grid .checkbox-label { display: flex; align-items: center; line-height: 1.6; }
 .checkbox-label input { width: 16px; height: 16px; flex-shrink: 0; }
 #run-dialog { width: min(960px, calc(100vw - 32px)); }
@@ -1378,11 +1379,6 @@ body[data-workspace-view="settings"] #settings-usage-panel .settings-panel-headi
 .settings-edit-dialog .dialog-heading h3 { margin: 3px 0 0; color: #213e5b; font-size: 19px; }
 .settings-edit-dialog .form-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); margin-top: 18px; }
 .settings-edit-dialog .form-feedback { margin: 14px 0 0; }
-#chat-role-model-dialog { width: min(520px, calc(100vw - 32px)); }
-#chat-role-model-dialog h2 { margin: 0; font-size: 19px; }
-#chat-role-model-dialog [data-chat-role-model-chat] { overflow-wrap: anywhere; }
-#chat-role-model-dialog [role="status"]:empty { display: none; }
-#chat-role-model-dialog .chat-role-project-settings { margin-top: 16px; }
 .settings-overview-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; margin-top: 16px; }
 .settings-overview-card { display: flex; flex-direction: column; align-items: flex-start; min-width: 0; min-height: 238px; padding: 21px; border: 1px solid var(--accent-line); border-top: 3px solid var(--accent); border-radius: 10px; background: linear-gradient(155deg, #e8f4ff, #fff 55%); }
 .settings-overview-card h4 { margin: 9px 0 10px; color: #263f5a; font-size: 17px; }

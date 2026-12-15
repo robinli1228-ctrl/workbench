@@ -20,7 +20,7 @@ import {ProjectTeamCopy,projectCopyView} from './project-team-copy.mjs';
 import {ConversationTasks} from './conversation-tasks.mjs';
 import {GroupConversations,conversationIdOf,conversationView,agentConversationInput,resolveConversationId,assertConversationRecord,groupConversationIdOfSession} from './group-conversations.mjs';
 import {assertAgentSender} from './agent-bridge.mjs';
-import {freezeExecutionConfiguration,supportsMinimalInstructions,instructionProtocolIssue} from './execution-configuration.mjs';
+import {freezeExecutionConfiguration,launchConfiguration,supportsMinimalInstructions,instructionProtocolIssue} from './execution-configuration.mjs';
 import {validateCliCapacity,reservedTerminalSlots,registrationCapacity} from './device-capacity.mjs';
 import { SessionTools } from './session-tools.mjs';
 import { RoleSessions } from './role-sessions.mjs';
@@ -479,7 +479,14 @@ async function dispatch(nodeId) {
       ...(c.type==='launch'?{launchInput:{task,platformPrompt,language}}:{})};
     db.put('commands',recorded);
     const {launchInput,...wireCommand}=recorded;
-    send(sockets.get(nodeId), { type: 'command', command: wireCommand, run, task, request,...(folder.length>1?{folderProjectIds:folder}:{}),
+    // A first send carries the turn's frozen configuration, so a Worker that starts it straight away skips a round trip.
+    // One that cannot be frozen now goes without; the Worker then asks and gets the reason.
+    const executionConfiguration=launchConfiguration(db,{command:c,run,worker:db.get('workers',nodeId),
+      report:error=>console.warn(JSON.stringify({event:'launch_configuration_not_shipped',runId:run.id,error:error.message}))});
+    if(executionConfiguration)change();
+    // The Worker never reads the run's stored snapshot; a re-send leaves it out instead of carrying it again.
+    const wireRun={...run};delete wireRun.executionConfiguration;
+    send(sockets.get(nodeId), { type: 'command', command: wireCommand, run:wireRun, task, request,...(folder.length>1?{folderProjectIds:folder}:{}),...(executionConfiguration?{executionConfiguration}:{}),
       gitCredentials,folderAccess:folderAccessFor(db,nodeId,`project:${run.projectId}`),
       delivery: (c.deliveryId || run.deliveryId) ? db.get('deliveries', c.deliveryId || run.deliveryId) : null,
       project: { ...project, root: run.projectRoot ?? project.root }, platformPrompt, language, questions: true });
@@ -496,7 +503,7 @@ function softwareInventory() {
 const workspaceProgress=new WeakMap();
 function snapshot(scope=null) {
   // A workspace read takes one project's page summaries straight from SQLite; the unscoped form still returns full records.
-  const page=scope?.projectId?pageSummaries(db,scope.projectId):null;
+  const page=scope?.projectId?pageSummaries(db,scope.projectId,scope.window):null;
   const runs=page?page.runs:db.list('runs'),tasks=page?page.tasks:db.list('tasks'),requests=page?page.requests:db.list('coordinationRequests');
   // Progress has no wall-clock dependency, but socket/reconnect and language changes must invalidate it even without a DB write.
   const progressKey=page?JSON.stringify([getLanguage(),[...sockets.keys()].filter(online).sort()]):null;
@@ -965,7 +972,23 @@ const server = http.createServer(async (req, res) => {
       }
       if (pathname === '/api/state' && req.method === 'GET') {
         const workspace=url.searchParams.get('view')==='workspace';
-        const state=snapshot(workspace?workspaceScope(db,url.searchParams.get('projectId')):null);
+        const scope=workspace?workspaceScope(db,url.searchParams.get('projectId')):null;
+        let chatPage;
+        if(scope?.projectId && url.searchParams.get('chatWindow')==='50'){
+          const projectId=scope.projectId;
+          const selected=projectId===url.searchParams.get('projectId');
+          const conversationId=resolveConversationId(db,projectId,selected?url.searchParams.get('conversationId')||projectId:projectId);
+          const cursor=selected?Object.fromEntries(['before','after','through'].map(k=>[k,url.searchParams.get(k)])):{};
+          chatPage=rooms.chatPage(projectId,conversationId,cursor);
+          if(!url.searchParams.has('history')){
+            scope.window={...chatPage,detailTaskId:url.searchParams.get('detailTaskId'),detailRunId:url.searchParams.get('detailRunId')};
+          }
+        }
+        const state=snapshot(scope);
+        if(chatPage){
+          state.chatPage=chatPage;
+          state.fullHistory=!scope.window;
+        }
         const view=workspace?workspaceFeed.read(state,url.searchParams.get('projectId'),url.searchParams.get('cursor'),url.searchParams.get('conversationId')):state;
         return await sendBufferedResponse(req,res,Buffer.from(JSON.stringify(view)),{ 'Content-Type':'application/json; charset=utf-8', 'Cache-Control':'no-store' });
       }
@@ -2078,7 +2101,7 @@ wss.on('connection', ws => {
       if(m.type==='execution_config') {
         try {
           if(db.get('runs',m.runId)?.nodeId!==nodeId)throw new Error(tr('home.runDoesNotBelongCurrent'));
-          send(ws,{type:'execution_config',id:m.id,result:freezeExecutionConfiguration(db,m.runId)});change();
+          send(ws,{type:'execution_config',id:m.id,result:freezeExecutionConfiguration(db,m.runId,{refresh:m.refresh===true})});change();
         } catch(error) {send(ws,{type:'execution_config',id:m.id,error:error.message});}
         return;
       }

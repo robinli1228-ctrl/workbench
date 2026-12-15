@@ -21,7 +21,7 @@ function fixture(t,{ignoreTerm=false}={}){
 test('repairs serialize with ensure and reject an old generation',async t=>{
  const {admin,children,spawns,failed}=fixture(t);await admin.ensureTunnel('d');const old=children[0];
  await Promise.all([admin.repairTunnel('d',{child:old,reason:'silent'}),admin.ensureTunnel('d')]);assert.equal(children.length,2);assert.equal(failed(),1);assert.deepEqual(old.signals,['SIGTERM']);
- await admin.repairTunnel('d',{child:old,reason:'late'});assert.equal(children.length,2);assert.deepEqual(children[1].signals,[]);assert.ok(spawns[0].args.includes('ServerAliveInterval=10'));
+ await admin.repairTunnel('d',{child:old,reason:'late'});assert.equal(children.length,2);assert.deepEqual(children[1].signals,[]);assert.ok(spawns[0].args.includes('ServerAliveInterval=10'));assert.ok(spawns[0].args.includes('Compression=yes'));
 });
 test('intentional settings restart never penalizes proxy; TERM escalates to KILL',async t=>{
  const {admin,children,failed}=fixture(t,{ignoreTerm:true});await admin.ensureTunnel('d');await admin.restartTunnel('d');assert.deepEqual(children[0].signals,['SIGTERM','SIGKILL']);assert.equal(failed(),0);assert.equal(children.length,2);

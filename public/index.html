@@ -535,6 +535,10 @@
           <section id="setup-proposals" class="setup-proposals" aria-label="Manager setup suggestions" hidden></section>
           <div class="chat-feed" id="chat-feed" aria-label="Project chat"><div class="chat-skeleton" aria-hidden="true"><div class="chat-skeleton-row is-in"><span class="chat-skeleton-avatar"></span><span class="chat-skeleton-bubble"></span></div><div class="chat-skeleton-row is-out"><span class="chat-skeleton-avatar"></span><span class="chat-skeleton-bubble"></span></div><div class="chat-skeleton-row is-in"><span class="chat-skeleton-avatar"></span><span class="chat-skeleton-bubble"></span></div></div></div>
           </div>
+          <div id="chat-page-actions" hidden>
+            <button id="load-newer" type="button" class="secondary compact">Newer messages</button>
+            <button id="chat-latest" type="button" class="secondary compact">Back to latest</button>
+          </div>
           <div class="chat-composer-shell">
           <div class="chat-tray"><details id="message-queue" class="message-queue" hidden><summary>Queue</summary><div class="message-queue-list"></div></details></div>
           <form id="chat-form" class="chat-composer">
@@ -607,24 +611,6 @@
     </dialog>
 
 
-    <dialog id="chat-role-model-dialog" class="settings-edit-dialog" aria-labelledby="chat-role-model-title">
-      <div class="dialog-heading"><h2 id="chat-role-model-title">Chat model</h2><button class="icon-button" id="close-chat-role-model-dialog" type="button" aria-label="Close">×</button></div>
-      <p class="workspace-note" data-chat-role-model-chat translate="no"></p>
-      <p data-chat-role-model-current></p>
-      <form class="form-grid">
-        <label>Select model<select name="model" required></select></label>
-        <label>Reasoning effort / effort<select name="effort"></select></label>
-        <p class="workspace-note full-width" data-model-usage-note role="note" hidden></p>
-        <p class="workspace-note full-width">Applies to this chat’s next turns.</p>
-        <p class="form-feedback full-width" role="status"></p>
-        <div class="form-actions full-width">
-          <button class="secondary" type="button" data-chat-role-model-reset>Use project default</button>
-          <button class="primary" type="submit">Save for this chat</button>
-        </div>
-      </form>
-      <button class="secondary chat-role-project-settings" type="button" data-chat-role-project-settings>Project role settings</button>
-    </dialog>
-
     <dialog id="supervisor-settings" aria-labelledby="supervisor-dialog-title">
       <div class="dialog-heading"><h2 id="supervisor-dialog-title">Role Details</h2><button class="icon-button" id="close-supervisor-dialog" type="button" aria-label="Close role settings">×</button></div>
       <form id="supervisor-form" class="form-grid">
@@ -632,7 +618,7 @@
         <div class="role-field-row role-basic-row full-width">
           <label>Role name<input name="name" readonly></label>
         </div>
-        <h3 class="role-section-title full-width">Project default runtime settings</h3>
+        <h3 class="role-section-title full-width">Runtime configuration</h3>
         <div class="role-field-row role-runtime-row full-width">
           <label>Select machine<select name="nodeId" required></select></label>
           <label>Select Agent<select name="runtime" required></select></label>
@@ -652,7 +638,7 @@
         </div>
         <label class="checkbox-label full-width"><input name="enabled" type="checkbox" checked>Enable role (disabling pauses this role's waiting assignments; a running execution must be stopped separately)</label>
         <p id="supervisor-feedback" class="form-feedback full-width" role="status" hidden></p>
-        <div class="form-actions full-width"><button type="submit" class="primary">Save role</button></div>
+        <div class="form-actions full-width"><button type="submit" class="primary">Save</button></div>
       </form>
     </dialog>
 
@@ -664,7 +650,7 @@
           <label>Role name<input name="name" required maxlength="32" placeholder="e.g. Developer"></label>
           <label>Template for new role (optional)<select name="preset"><option value="custom">Blank role</option></select></label>
         </div>
-        <h3 class="role-section-title full-width">Project default runtime settings</h3>
+        <h3 class="role-section-title full-width">Runtime configuration</h3>
         <div class="role-field-row role-runtime-row full-width">
           <label>Select machine<select name="nodeId" required></select></label>
           <label>Select Agent<select name="runtime" required></select></label>
@@ -684,7 +670,7 @@
         <label class="full-width">Role prompt<textarea name="instructions" rows="7" maxlength="12000" placeholder="Describe execution methods, checks, boundaries and output format. Injected when this role executes a task."></textarea></label>
         <label class="checkbox-label full-width"><input type="checkbox" name="enabled" checked>Enable role (disabling pauses this role's waiting assignments; a running execution must be stopped separately)</label>
         <p id="role-error" class="inline-error full-width" role="status" hidden></p>
-        <div class="form-actions full-width"><button class="secondary" id="role-archive" type="button" hidden>Archive role</button><button class="primary" id="role-save" type="submit">Save role</button></div>
+        <div class="form-actions full-width"><button class="secondary" id="role-archive" type="button" hidden>Archive role</button><button class="primary" id="role-save" type="submit">Save</button></div>
       </form>
     </dialog>
 

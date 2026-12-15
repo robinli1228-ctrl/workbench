@@ -22,6 +22,7 @@ import {createCliRecoveryUI} from './cli-recovery.js';
 import {createListOrder,orderedItems,readListOrder} from './list-order.js';
 import { renderPermissionScope, permissionScopeValue } from './permission-scope.js';
 import {renderModelUsageNotice} from './model-usage.js';
+import {chatRoleModel,saveChatRoleModel,roleConfigured} from './group-conversations.js';
 import {createMentionInput} from './mention-input.js';
 import { elapsedEl, formatElapsed } from './elapsed.js';
 import {createLocalBrowser} from './local-browser.js';
@@ -393,14 +394,17 @@ function createMessageQueue({api,refreshState,create,setError,cliRecoveryUI,onUp
 }
 
 /** The chat only handles display and user actions; role selection, idempotency and scheduling are validated by Home. */
-export function createRoomUI({ api, documentPreview, refreshState, openTask, stopRun, decideApproval, create, formatTime, setError, configureDevice, openSideAsk }) {
+export function createRoomUI({ api, showChatPage, documentPreview, refreshState, openTask, stopRun, decideApproval, create, formatTime, setError, configureDevice, openSideAsk }) {
   const historyViewer=createHistoryViewer({api});
   const cliRecoveryUI=createCliRecoveryUI({api,refreshState,getData:()=>data,create});
   const messageQueue=createMessageQueue({api,refreshState,create,setError,cliRecoveryUI,onUpdate:()=>renderMessages(),editQueued,getConversationId:()=>conversationId,getSending:()=>queuedSends()});
   const feed = document.querySelector('#chat-feed');
   // Configuration, plans and messages share one scroll area so status cards do not permanently crowd out the body.
   const scroller = document.querySelector('#chat-scroll');
-  attachJumpToBottom(scroller, document.querySelector('#content-grid'));
+  const jump = attachJumpToBottom(scroller, document.querySelector('#content-grid'));
+  // Cards drawn in the first frame of a chat being opened; older ones held back follow a frame later.
+  const OPENING_CARDS = 20;
+  let heldBack = null;
   const form = document.querySelector('#chat-form');
   const input = form.elements.text;
   const send = form.querySelector('[type="submit"]');send.innerHTML=UI_ICON.send;
@@ -431,11 +435,14 @@ export function createRoomUI({ api, documentPreview, refreshState, openTask, sto
     roleForm.elements[key].after(warning);roleCommandWarnings[key]=warning;
     roleForm.elements[key].addEventListener('input',()=>renderRetiredCommandWarning(warning,roleForm.elements[key].value,t));
   }
-  roleForm.prepend(create('p','workspace-note full-width','Role and project settings apply to every chat in this project.'));
+  const chatModelNote=create('p','workspace-note full-width','The model and effort apply to this chat only; the other settings to every chat in this project.');roleForm.prepend(chatModelNote);
   const roleHistory=createRoleHistoryTabs({getConversationId:()=>conversationId,host:roleDialog,settings:roleForm,getData:()=>data,getRole:()=>editingRoleSnapshot,api,refreshState,create,formatTime,openTask});
   const cliSwitch=createRoleSwitchUI({api,refreshState});
   const roleError = document.querySelector('#role-error');
   const older = document.querySelector('#load-older');
+  const pageActions = document.querySelector('#chat-page-actions');
+  const newer = document.querySelector('#load-newer');
+  const latest = document.querySelector('#chat-latest');
   const mentionMenu = document.querySelector('#mention-menu');
   const attachTray = document.querySelector('#chat-attachments');
   const fileInput = document.querySelector('#chat-file-input');
@@ -706,7 +713,7 @@ export function createRoomUI({ api, documentPreview, refreshState, openTask, sto
   function adoptSent(ownerId, stored) {
     if (!stored?.id || !histories.has(ownerId)) return;
     const history = histories.get(ownerId);
-    if (!history.messages.some(m => m.id === stored.id)) histories.set(ownerId, { ...history, messages: [...history.messages, stored] });
+    if (!history.messages.some(m => m.id === stored.id)) histories.set(ownerId, { ...history, messages: [...history.messages, stored].slice(-50) });
   }
   // Home starts the reply within a second or two; a polling page would otherwise learn of it only on its next poll.
   const followSend = () => { for (const ms of [1000, 3000, 6000]) setTimeout(() => void refreshState({ quiet: true }).catch(() => {}), ms); };
@@ -900,6 +907,7 @@ export function createRoomUI({ api, documentPreview, refreshState, openTask, sto
     try {
       const prior=liveByRun.get(runId);
       const result = await api(`/api/runs/${encodeURIComponent(runId)}/events?after=${prior?.seq || 0}`);
+      if(data.chatPage && fullscreenView?.runId!==runId && !data.runs.some(r=>r.id===runId && activeRun.includes(r.status)))return;
       const incoming=Array.isArray(result?.events)?result.events:[];
       if(!incoming.length)return;
       const after=partSeq(runId), previousText=liveTextAfter(prior,after), live=mergeLiveEvents(prior,incoming);
@@ -951,7 +959,7 @@ export function createRoomUI({ api, documentPreview, refreshState, openTask, sto
     const markup=liveMarkup(node);
     if(drawnMarkup.get(old)===markup)return void updateLiveFullscreen();
     // Positions are read only when the card is actually swapped (a tool step often leaves its markup unchanged).
-    const scrollTop=scroller.scrollTop,atBottom=scroller.scrollHeight-scroller.clientHeight-scrollTop<120;
+    const scrollTop=scroller.scrollTop,atBottom=jump?.following()||scroller.scrollHeight-scroller.clientHeight-scrollTop<120;
     const previewScroll=new Map();
     for(const preview of old.querySelectorAll('.chat-reply-preview'))if(preview.scrollTop||preview.scrollLeft)previewScroll.set(preview.dataset.previewKey,{top:preview.scrollTop,left:preview.scrollLeft});
     drawnMarkup.set(node,markup);old.replaceWith(node);
@@ -1515,14 +1523,20 @@ export function createRoomUI({ api, documentPreview, refreshState, openTask, sto
   function renderMessages() {
     cliRecoveryUI.refresh();
     const history = histories.get(scopeId), stored = history?.messages || [];
-    const echo = pendingEcho(scopeId, stored), messages = (echo ? [...stored, echo] : stored).filter(m => !inQueue(m)).map(startedAt);
+    const echo = pendingEcho(scopeId, stored), messages = (echo ? [...stored, echo].slice(-50) : stored).filter(m => !inQueue(m)).map(startedAt);
     const scrollTop = scroller.scrollTop;
-    const atBottom = scroller.scrollHeight - scroller.clientHeight - scrollTop < 120;
+    // A chat just switched to opens at its latest message and follows it until the reader scrolls up.
+    const atBottom = jump?.following() || scroller.scrollHeight - scroller.clientHeight - scrollTop < 120;
+    // Cards held back while this chat was opened go in above the view, so a reader who scrolled up before they came keeps
+    // their place by the oldest card shown (measured in the scroll content, before anything here changes).
+    const contentTop=node=>node.getBoundingClientRect().top-scroller.getBoundingClientRect().top+scroller.scrollTop;
+    const anchor=heldBack?.scope===scopeId&&!atBottom?[...feed.children].find(node=>node.dataset.entryScope===scopeId&&node.dataset.entryKey&&!['empty','queue'].includes(node.dataset.entryKey)):null,anchorTop=anchor&&contentTop(anchor);
     // 状态刷新会重建消息节点，按消息身份保留正文阅读位置，不抢回顶部。Read once before any change (one layout at most); only
     // previews actually scrolled are remembered, and only rebuilt ones get their position back (kept nodes keep it).
     const previewScroll = new Map();
     for (const node of feed.querySelectorAll('.chat-reply-preview')) if (node.scrollTop || node.scrollLeft) previewScroll.set(node.dataset.previewKey, { top: node.scrollTop, left: node.scrollLeft });
     older.hidden = !history?.hasMore;
+    pageActions.hidden = !history?.nextAfter;
     // Use the saved error time, never refresh time. Older notices follow the same history window as messages.
     const eventTime=value=>Date.parse(value)||0;
     const notices=(data.requests||[]).filter(r=>r.projectId===projectId&&(r.conversationId||r.projectId)===conversationId&&!r.continuationRequestId&&
@@ -1551,6 +1565,9 @@ export function createRoomUI({ api, documentPreview, refreshState, openTask, sto
     // Coming back to a chat, its cards from last time are the old nodes, so unchanged ones are reused rather than drawn again.
     // Only message cards come back: a live card that was waiting for its reply is not revived from a chat left earlier.
     const previous=shown.length?new Map(shown.map(node=>[node.dataset.entryKey,node])):new Map([...(leftScopes.get(scopeId)||[])].filter(([key])=>key.startsWith('m:')));
+    // Older cards held back while this chat was opened are reused, not drawn again.
+    if(heldBack?.scope===scopeId)for(const [key,node] of heldBack.nodes)if(!previous.has(key))previous.set(key,node);
+    const leftBehind=heldBack?.scope===scopeId?null:heldBack;heldBack=null;
     leftScopes.delete(scopeId);
     for(const task of liveTasks.values()){
       // The asking message by its task link, or by the task's source id (which is also the id a pending send is drawn under).
@@ -1566,7 +1583,8 @@ export function createRoomUI({ api, documentPreview, refreshState, openTask, sto
     for(const run of (data.runs||[]).filter(r=>r.projectId===projectId&&!reportedRunIds.has(r.id)&&r.discussionDeliveryId&&['queued','starting','running','waiting_user','stopping','reconciling'].includes(r.status)))
       entries.push({key:`run:${run.id}`,at:String(run.createdAt||''),rank:2,seq:0,node:()=>renderLiveBubble({id:run.taskId,currentRunId:run.id,roleSnapshot:run.roleSnapshot},messages)});
     // task.currentRunId 可先进入下一轮；上一轮卡片仍按 runId 等待自己的正式回复。
-    for(const [key,old] of previous){
+    // A window response already contains its final replies. Only legacy split reads need a holding card.
+    for(const [key,old] of data.chatPage ? [] : previous){
       if(!key.startsWith('run:')||entries.some(entry=>entry.key===key))continue;
       const id=key.slice(4);if(reportedRunIds.has(id))continue;
       const run=data.runs?.find(item=>item.id===id),task=data.tasks?.find(item=>item.id===run?.taskId);
@@ -1596,6 +1614,11 @@ export function createRoomUI({ api, documentPreview, refreshState, openTask, sto
       if(merged&&entry.at<merged)entry.at=merged;
     }
     entries.sort((a,b)=>a.at.localeCompare(b.at)||a.rank-b.rank||a.seq-b.seq);
+    // A page contains 50 persisted messages. Keep live work and questions reachable even at its boundary.
+    let remaining=50;
+    for(let i=entries.length-1;i>=0;i--){
+      if(entries[i].key.startsWith('m:') && --remaining<0)entries.splice(i,1);
+    }
     const skeleton=!history&&[...pendingReads].some(key=>key.startsWith(`${scopeId}:`));
     if (!messages.length) entries.push({key:'empty',node:()=>skeleton?chatSkeleton():create('div', 'chat-empty', history
       ? data.projects?.find(p=>p.id===projectId)?.supervisorRoleId
@@ -1605,7 +1628,7 @@ export function createRoomUI({ api, documentPreview, refreshState, openTask, sto
     entries.push({key:'queue',node:()=>renderSessionQueue(data.sessionQueues?.[projectId],{create,api,refreshState,projectId,roleName:id=>(data.roles||[]).find(r=>r.id===id)?.name||id})});
     // Keyed update: a node whose freshly drawn markup is unchanged stays in place (no flash, images and selection survive);
     // only changed entries are swapped and nodes are moved only when the order changed.
-    const next=[];
+    let next=[];
     liveEntries.clear();for(const entry of entries)if(entry.key.startsWith('run:'))liveEntries.set(entry.key,entry);
     for(const entry of entries){
       const old=previous.get(entry.key);
@@ -1618,6 +1641,13 @@ export function createRoomUI({ api, documentPreview, refreshState, openTask, sto
       if(old&&drawnMarkup.get(old)===markup){if(signature)drawnSignature.set(old,signature);next.push(old);continue;}
       drawnMarkup.set(node,markup);if(signature)drawnSignature.set(node,signature);next.push(node);
     }
+    // A chat being opened at its latest message shows its newest cards in the first frame; the older ones (laid out above,
+    // out of sight) are added a frame later, so a long chat does not hold up the switch.
+    if(!shown.some(node=>!['empty','queue'].includes(node.dataset.entryKey))&&jump?.following()&&next.length>OPENING_CARDS){
+      const scope=scopeId,later=next.slice(0,next.length-OPENING_CARDS);next=next.slice(-OPENING_CARDS);
+      heldBack={scope,nodes:new Map(later.map(node=>[node.dataset.entryKey,node]))};older.hidden=true;
+      requestAnimationFrame(()=>requestAnimationFrame(()=>{if(heldBack?.scope===scope&&scopeId===scope)renderMessages();}));
+    }
     // Drop what is gone first, then insert or move only what is out of place: a kept node is never taken out, so its
     // animations, playback and selection go on.
     let moved=false;
@@ -1626,6 +1656,8 @@ export function createRoomUI({ api, documentPreview, refreshState, openTask, sto
       if(node.dataset.entryScope&&node.dataset.entryScope!==scopeId){const scope=left.get(node.dataset.entryScope)||new Map();scope.set(node.dataset.entryKey,node);left.set(node.dataset.entryScope,scope);}
       node.remove();moved=true;
     }
+    // Cards still held back from a chat left before they were shown go with its other cards.
+    if(leftBehind){const nodes=left.get(leftBehind.scope)||new Map();for(const [key,node] of leftBehind.nodes)if(!nodes.has(key))nodes.set(key,node);left.set(leftBehind.scope,nodes);}
     for(const [scope,nodes] of left){leftScopes.delete(scope);leftScopes.set(scope,nodes);while(leftScopes.size>4)leftScopes.delete(leftScopes.keys().next().value);}
     let cursor=feed.firstElementChild;
     for(const node of next){if(node===cursor){cursor=cursor.nextElementSibling;continue;}feed.insertBefore(node,cursor);moved=true;}
@@ -1637,7 +1669,9 @@ export function createRoomUI({ api, documentPreview, refreshState, openTask, sto
       if (position) { preview.scrollTop = position.top; preview.scrollLeft = position.left; }
     });
     highlightLatestChatCard(feed);
-    scroller.scrollTop = atBottom ? scroller.scrollHeight : scrollTop;
+    scroller.scrollTop = atBottom ? scroller.scrollHeight : scrollTop + (anchor?.isConnected ? contentTop(anchor) - anchorTop : 0);
+    // Newest cards too short to fill the view would sit at its top until the older ones came, so those come at once.
+    if(heldBack?.scope===scopeId&&scroller.scrollHeight<=scroller.clientHeight)return void renderMessages();
     updateLiveFullscreen();
   }
 
@@ -1648,7 +1682,7 @@ export function createRoomUI({ api, documentPreview, refreshState, openTask, sto
   const saveCopiesLater = savedLater(() => {
     for (const id of unsavedCopies) {
       const history = histories.get(id); if (!history?.messages?.length) continue;
-      let messages = history.messages.slice(-80);
+      let messages = history.messages.slice(-50);
       while (messages.length > 10 && JSON.stringify(messages).length > 1500000) messages = messages.slice(Math.ceil(messages.length / 2));
       const trimmed = messages.length < history.messages.length;
       const { fromCopy, copyIds, ...rest } = history;
@@ -1666,22 +1700,41 @@ export function createRoomUI({ api, documentPreview, refreshState, openTask, sto
       hideMentionMenu();
       projectId = nextProjectId;
       conversationId=nextConversationId;scopeId=conversationId===projectId?projectId:JSON.stringify([projectId,conversationId]);
+      jump?.follow();
       if (projectId) input.value = draft().pending && !draft().pending.discussion ? '' : draft().text || '';
       sizedFor = null;
       liveDrawnAt.clear();
     }
     if (!projectId) return;
+    if(data.chatPage===null)histories.delete(scopeId);
+    const page=data.chatPage;
+    if(page && page.projectId===projectId && page.conversationId===conversationId){
+      const prior=histories.get(scopeId);
+      if(prior!==page){
+        histories.set(scopeId,page);
+        const confirmed=confirmedEchoes.get(scopeId);
+        if(confirmed && page.messages.some(m=>m.id===confirmed.id))confirmedEchoes.delete(scopeId);
+        // Long runs can accumulate thousands of tool events. Retire their buffers after the final card arrives.
+        const active=new Set((data.runs||[]).filter(r=>activeRun.includes(r.status)).map(r=>r.id));
+        for(const id of liveByRun.keys())if(!active.has(id)&&id!==fullscreenView?.runId){
+          liveByRun.delete(id);liveDrawnAt.delete(id);
+          clearTimeout(liveDrawTimers.get(id));liveDrawTimers.delete(id);
+        }
+      }
+    }
     mentionInput.refresh();
     // A newly queued send may cross its 30s display boundary while the server state is unchanged.
     if(!unchanged || draft().pending || waitingSends.size || (data.tasks||[]).some(t=>t.projectId===projectId && t.status==='ready')){
       messageQueue.update(data,projectId);composer();renderMessages();renderQuestions();
     }
+    if (!unchanged && mentionMenu && !mentionMenu.hidden) renderMentionMenu(true);
     if (draft().pending && sendState(draft()) !== 'failed') void verifyPending(scopeId);
     for (const run of (data.runs || []).filter(r => r.projectId === projectId && ['starting', 'running', 'waiting_user', 'stopping'].includes(r.status))) {
       void pullLive(run.id);
     }
     const viewing=data.runs?.find(r=>r.id===fullscreenView?.runId);
     if(viewing && (liveByRun.get(viewing.id)?.seq || 0)<viewing.lastSeq)void pullLive(viewing.id);
+    if(page!==undefined)return;
     const revision = data.rooms?.find(r => r.id === conversationId)?.revision || 0;
     // A chat this tab has not read yet is drawn first from the copy saved in this browser; Home is then asked for the rest.
     if (!histories.get(scopeId)) {
@@ -1727,8 +1780,25 @@ export function createRoomUI({ api, documentPreview, refreshState, openTask, sto
     finally { pendingReads.delete(key); if (id === scopeId && !histories.get(id)) renderMessages(); }
   }
 
+  async function navigatePage(position) {
+    const owner=scopeId;
+    older.disabled=newer.disabled=latest.disabled=true;
+    try {
+      if(!await showChatPage(position)||owner!==scopeId)return false;
+      if (!position.before && !position.after && !position.through) jump?.follow();
+      scroller.scrollTop=position.after ? 0 : scroller.scrollHeight;
+      return true;
+    } catch(error) {
+      if(owner===scopeId)setError(error.message);
+      return false;
+    } finally {older.disabled=newer.disabled=latest.disabled=false;}
+  }
+  newer.onclick=()=>{jump?.release();return navigatePage({after:histories.get(scopeId).nextAfter});};
+  latest.onclick=()=>navigatePage({});
   older.addEventListener('click', async () => {
     const id = scopeId, targetProjectId=projectId, targetConversationId=conversationId, history = histories.get(id); if (!history?.nextBefore) return;
+    jump?.release();
+    if(data.chatPage)return navigatePage({before:history.nextBefore});
     older.disabled = true;
     try {
       const result = await api(`/api/projects/${encodeURIComponent(targetProjectId)}/messages?conversationId=${encodeURIComponent(targetConversationId)}&before=${encodeURIComponent(history.nextBefore)}`);
@@ -1741,7 +1811,7 @@ export function createRoomUI({ api, documentPreview, refreshState, openTask, sto
   });
 
   function projectRoles() {
-    return (data.roles || []).filter(r => r.projectId === projectId && r.enabled);
+    return (data.roles || []).filter(r => r.projectId === projectId && r.enabled && !r.archivedAt);
   }
 
   function mentionQuery() {
@@ -1775,20 +1845,35 @@ export function createRoomUI({ api, documentPreview, refreshState, openTask, sto
     input.focus();
   }
 
-  function renderMentionMenu() {
+  function renderMentionMenu(refreshing = false) {
     if (!mentionMenu) return;
     mentionRange = mentionQuery();
     if (!mentionRange || input.disabled) { hideMentionMenu(); return; }
     const q = mentionRange.query.toLowerCase();
     // The project supervisor is routed by name on the server; offer it in the menu like any other role.
     const project = data.projects?.find(p => p.id === projectId);
-    const supervisorRole = project?.supervisorRoleId ? (data.supervisorRoles || []).find(r => r.id === project.supervisorRoleId) : null;
+    const supervisorRole = project?.supervisorRoleId ? (data.supervisorRoles || []).find(r => r.projectId === projectId && r.id === project.supervisorRoleId && !r.archivedAt) : null;
     const supervisor = supervisorRole ? { ...supervisorRole, name: t('Manager@@roleCard') } : null;
     const supervisorMatches = supervisor && (!q || supervisor.name.toLowerCase().includes(q) || 'manager'.startsWith(q) || 'supervisor'.startsWith(q) || '\u4e3b\u7ba1'.includes(q) || '\u603b\u7ba1'.includes(q));
     const roles = orderedItems(projectRoles(),readListOrder(`roles:${projectId}`)).filter(r => !q || r.name.toLowerCase().includes(q));
     const everyone = !q || 'everyone'.includes(q) || 'all'.startsWith(q);
     // Keep @everyone above the roles; role candidates follow the sidebar's pinned supervisor and saved card order.
-    mentionChoices = [...(everyone ? [{ name: 'everyone', everyone: true }] : []), ...(supervisorMatches ? [supervisor] : []), ...roles];
+    // Use the same next-turn model as the role card. Keep role identity separate from the override record.
+    const choices = [...(supervisorMatches ? [supervisor] : []), ...roles].map(role => {
+      const effective = chatRoleModel(data.conversationRoleModels, role, conversationId) || role;
+      return { id: role.id, name: role.name, runtime: role.runtime, model: effective.model };
+    });
+    if (everyone) choices.unshift({ name: 'everyone', everyone: true });
+    if (refreshing) {
+      // A Home update can change the model while the menu is open. Keep the keyboard target and scroll position.
+      if (choices.length === mentionChoices.length && choices.every((item, i) => {
+        const prior = mentionChoices[i];
+        return item.id === prior.id && item.name === prior.name && item.runtime === prior.runtime && item.model === prior.model;
+      })) return;
+      const selected = mentionChoices[mentionIndex];
+      mentionIndex = Math.max(0, choices.findIndex(item => item.id === selected?.id));
+    }
+    mentionChoices = choices;
     if (!mentionChoices.length) { hideMentionMenu(); return; }
     mentionIndex = Math.min(mentionIndex, mentionChoices.length - 1);
     mentionMenu.replaceChildren();
@@ -1850,7 +1935,10 @@ export function createRoomUI({ api, documentPreview, refreshState, openTask, sto
     });
   });
   input.addEventListener('click', () => renderMentionMenu());
-  input.addEventListener('blur', () => setTimeout(hideMentionMenu, 120));
+  // A quick return to the composer can open a new menu before the previous blur timer fires.
+  let hideMentionTimer;
+  input.addEventListener('blur', () => { hideMentionTimer = setTimeout(hideMentionMenu, 120); });
+  input.addEventListener('focus', () => clearTimeout(hideMentionTimer));
   input.addEventListener('keydown', e => {
     if(composingMessage||e.isComposing||e.keyCode===229)return;
     if (!mentionMenu?.hidden && mentionChoices.length) {
@@ -1868,6 +1956,9 @@ export function createRoomUI({ api, documentPreview, refreshState, openTask, sto
     e.preventDefault();
     hideMentionMenu();
     if (!projectId || sendingProject || uploadCounts.get(scopeId) || submitLocks.has(scopeId)) return;
+    if(histories.get(scopeId)?.nextAfter){
+      if(older.disabled || !await navigatePage({}))return;
+    }
     const id = projectId, ownerId=scopeId, targetConversationId=conversationId, d = draft();
     if(d.queueEdit){await finishQueueEdit(ownerId);return;}
     // Click, double click, Enter and redraws all land here: an in-flight or unknown send is only ever looked up, never resent.
@@ -1916,22 +2007,28 @@ export function createRoomUI({ api, documentPreview, refreshState, openTask, sto
   const customPreset = { key: 'custom', name: '', mode: 'workspace-write', autoApprove: true, responsibility: '', instructions: '' };
   const rolePreset = key => key === 'custom' ? customPreset : (data.roleTemplates || []).find(item => item.key === key);
   let editingRoleRevision;
-  let editingRoleSnapshot = null, roleRuntimeReady = false;
+  // The role editor edits the role itself (shared by every chat of the project), except the model and effort: those belong
+  // to the chat it was opened in (`editingChat`), unless the device or Agent changes, which re-binds the role for all chats.
+  let editingRoleSnapshot = null, editingChat = null, roleRuntimeReady = false;
+  const sameBinding = () => Boolean(editingRoleSnapshot) && roleForm.elements.nodeId.value === editingRoleSnapshot.nodeId && roleForm.elements.runtime.value === editingRoleSnapshot.runtime;
+  const chatModelChanged = () => Boolean(editingChat) && sameBinding()
+    && (roleForm.elements.model.value !== editingChat.model || roleForm.elements.effort.value !== editingChat.effort);
 
   /** Offline text edits retain the original binding; changing any execution setting still needs the normal checks. */
   function definitionOnly() {
     const role = editingRoleSnapshot, fields = roleForm.elements;
     return role && fields.name.value.trim() === role.name
-      && ['nodeId', 'runtime', 'model', 'effort'].every(key => fields[key].value === (role[key] || ''))
+      && (editingChat ? sameBinding() : ['nodeId', 'runtime', 'model', 'effort'].every(key => fields[key].value === (role[key] || '')))
       && fields.mode.value === (role.mode || 'workspace-write')
       && fields.enabled.checked === Boolean(role.enabled)
       && fields.autoApprove.checked === (role.autoApprove !== false)
       && (!fields.permissionScope.value || fields.permissionScope.value === role.permissionScope);
   }
   function renderRoleSaveState() {
-    if(!savingRole)document.querySelector('#role-save').textContent=t(!editingRoleSnapshot?'Create role':editingRoleSnapshot.runtime&&roleForm.elements.runtime.value!==editingRoleSnapshot.runtime?'Handoff and switch':'Save role');
+    if(!savingRole)document.querySelector('#role-save').textContent=t(!editingRoleSnapshot?'Create role':editingRoleSnapshot.runtime&&roleForm.elements.runtime.value!==editingRoleSnapshot.runtime?'Handoff and switch':'Save');
     document.querySelector('#role-save').disabled = savingRole || checkingRuntime
-      || (!definitionOnly() && !roleRuntimeReady && !(editingRoleId && !roleForm.elements.enabled.checked));
+      || (!definitionOnly() && !roleRuntimeReady && !(editingRoleId && !roleForm.elements.enabled.checked))
+      || (chatModelChanged() && !roleForm.elements.model.value);
   }
   /** A saved unavailable value remains visible for metadata edits; it is not a claim that the CLI is usable. */
   function retainSavedOption(select, value) {
@@ -1949,6 +2046,10 @@ export function createRoomUI({ api, documentPreview, refreshState, openTask, sto
   function populateRole(role) {
     editingRoleId = role?.id || null; roleForm.reset();
     editingRoleSnapshot = role ? { ...role } : null;
+    // A role still waiting for setup saves its model to the role, which is what configures it.
+    const chat = conversationId || projectId, chatModel = roleConfigured(role) && editingProjectId === projectId ? chatRoleModel(data.conversationRoleModels, role, chat) || role : null;
+    editingChat = chatModel ? { conversationId: chat, model: chatModel.model || '', effort: chatModel.effort || '' } : null;
+    chatModelNote.hidden = !editingChat;
     const value = role || customPreset;
     editingRoleRevision = role ? role.revision || 1 : undefined;
     const presets = roleForm.elements.preset;
@@ -1965,16 +2066,16 @@ export function createRoomUI({ api, documentPreview, refreshState, openTask, sto
     presetName = roleForm.elements.name.value;
     for(const key of ['responsibility','instructions'])renderRetiredCommandWarning(roleCommandWarnings[key],roleForm.elements[key].value,t);
     roleForm.elements.preset.value = rolePreset(role?.templateKey)?.key || 'custom';
-    preferredModel = value.model || '';
+    preferredModel = editingChat ? editingChat.model : value.model || '';
     preferredRuntime = role?.runtime || 'codex';
-    preferredEffort = role?.effort || '';
+    preferredEffort = editingChat ? editingChat.effort : role?.effort || '';
     roleForm.elements.enabled.checked = role?.enabled ?? true;
     roleForm.elements.autoApprove.checked = role ? role.autoApprove !== false : true;
     renderDeviceOptions(role?.nodeId);
     roleError.hidden = true;
     // One title pattern for the supervisor and every other role: "New role", or "Role settings · name".
     document.querySelector('#role-dialog-title').textContent = role ? t('Role settings · {name}', { name: role.name }) : t('New role');
-    document.querySelector('#role-save').textContent = t(role ? 'Save role' : 'Create role');
+    document.querySelector('#role-save').textContent = t(role ? 'Save' : 'Create role');
     roleHistory.reset();
   }
 
@@ -2024,7 +2125,7 @@ export function createRoomUI({ api, documentPreview, refreshState, openTask, sto
     const blank = create('option', '', preferredModel && !r?.models?.some(m => m.id === preferredModel) ? t('Previously selected model {preferredModel} is not listed; please choose', { preferredModel }) : 'Select model…'); blank.value = ''; select.append(blank);
     for (const m of r?.models || []) { const o = create('option', '', m.name || m.id); o.value = m.id; select.append(o); }
     const savedBinding = editingRoleSnapshot?.nodeId === roleForm.elements.nodeId.value && editingRoleSnapshot.runtime === roleForm.elements.runtime.value;
-    if (savedBinding) retainSavedOption(select, editingRoleSnapshot.model);
+    if (savedBinding) retainSavedOption(select, editingChat?.model || editingRoleSnapshot.model);
     select.value = [...select.options].some(o => o.value === preferredModel) ? preferredModel : '';
     renderEffortOptions(r?.models?.find(m => m.id === select.value) || null, r);
     renderModelUsageNotice(roleForm.querySelector('[data-model-usage-note]'),roleForm.elements.runtime.value,r?.models?.find(m=>m.id===select.value)||{id:select.value});
@@ -2049,7 +2150,7 @@ export function createRoomUI({ api, documentPreview, refreshState, openTask, sto
     const select = roleForm.elements.effort;
     const efforts = Array.isArray(model?.efforts) ? model.efforts.filter(Boolean)
       : Array.isArray(runtime?.efforts) ? runtime.efforts.filter(Boolean) : [];
-    const saved = editingRoleSnapshot;
+    const saved = editingRoleSnapshot && { ...editingRoleSnapshot, ...(editingChat ? { model: editingChat.model, effort: editingChat.effort } : {}) };
     const keepEffort = saved && saved.nodeId === roleForm.elements.nodeId.value && saved.runtime === roleForm.elements.runtime.value && saved.model === roleForm.elements.model.value && saved.effort;
     if (keepEffort && !efforts.includes(saved.effort)) efforts.push(saved.effort);
     if (!efforts.length) {
@@ -2127,14 +2228,20 @@ export function createRoomUI({ api, documentPreview, refreshState, openTask, sto
     // Disabled saved options are omitted by FormData; keep the binding shown by the editor instead of treating omission as a CLI switch or clear.
     for(const key of ['nodeId','runtime','model','effort'])values[key]=roleForm.elements[key].value;
     delete values.permissionScope; const permissionScope = permissionScopeValue(roleForm.elements.permissionScope); if (permissionScope) values.permissionScope = permissionScope;
-    const onlyDefinition = definitionOnly();
+    const onlyDefinition = definitionOnly(), chat = editingChat, chatChange = chatModelChanged();
     const effort = String(values.effort || '').trim();
     const body = { ...values, id: editingRoleId || undefined, enabled: roleForm.elements.enabled.checked, autoApprove: roleForm.elements.autoApprove.checked, effort: effort || null };
     body.revision = editingRoleRevision;
+    // Same device and Agent: the model and effort go to this chat only, the role keeps its own (unless that one is no longer offered).
+    if (chat && sameBinding()) {
+      const offered = data.workers?.find(w => w.id === body.nodeId)?.runtimes?.find(r => r.type === body.runtime)?.models?.some(m => m.id === editingRoleSnapshot.model);
+      if (offered) { body.model = editingRoleSnapshot.model; body.effort = editingRoleSnapshot.effort || null; }
+    }
+    const definitionChanged = editingRoleSnapshot && ['responsibility', 'instructions'].some(key => (values[key] || '') !== (editingRoleSnapshot[key] || ''));
     if (!editingRoleId && values.preset !== 'custom') body.templateKey = values.preset;
     delete body.preset;
     savingRole = true; document.querySelector('#role-save').disabled = true; roleError.hidden = true;
-    document.querySelector('#role-save').textContent = onlyDefinition ? 'Saving role definition…' : 'Checking device and CLI…';
+    document.querySelector('#role-save').textContent = onlyDefinition && !(chatChange && !definitionChanged) ? 'Saving role definition…' : 'Checking device and CLI…';
     try {
       const endpoint = `/api/projects/${encodeURIComponent(editingProjectId)}/roles`;
       if(editingRoleSnapshot?.runtime&&roleForm.elements.runtime.value!==editingRoleSnapshot.runtime) {
@@ -2142,9 +2249,14 @@ export function createRoomUI({ api, documentPreview, refreshState, openTask, sto
         if(op.status==='committed'){roleDialog.close();await refreshState({quiet:true});}
         return;
       }
-      const role = onlyDefinition
-        ? await api(`${endpoint}/${encodeURIComponent(editingRoleId)}/definition`, { method: 'PATCH', json: { revision: editingRoleRevision, responsibility: values.responsibility, instructions: values.instructions } })
-        : await api(endpoint, { method: 'POST', json: body });
+      // The chat's model first, so the chat's waiting work does not start on the old one when the role save re-enables it.
+      if (chatChange) {
+        await saveChatRoleModel(api, { projectId: editingProjectId, conversationId: chat.conversationId, roleId: editingRoleId, nodeId: editingRoleSnapshot.nodeId, runtime: editingRoleSnapshot.runtime, model: values.model, effort: effort || null });
+        editingChat = { ...chat, model: values.model, effort: effort || '' };
+      }
+      const role = !onlyDefinition ? await api(endpoint, { method: 'POST', json: body })
+        : definitionChanged || !chatChange ? await api(`${endpoint}/${encodeURIComponent(editingRoleId)}/definition`, { method: 'PATCH', json: { revision: editingRoleRevision, responsibility: values.responsibility, instructions: values.instructions } })
+        : editingRoleSnapshot;
       data.roles = [...(data.roles || []).filter(r => r.id !== role.id), role];
       populateRole(role);
       roleDialog.close();
@@ -2153,11 +2265,20 @@ export function createRoomUI({ api, documentPreview, refreshState, openTask, sto
       if (roleDialog.open) { roleError.textContent = error.message; roleError.hidden = false; }
       else setError(t('Role saved, but refreshing the list failed: {message}', { message: error.message }));
     }
-    finally { savingRole = false; document.querySelector('#role-save').textContent = t(editingRoleSnapshot ? 'Save role' : 'Create role'); renderModelOptions(); }
+    finally { savingRole = false; document.querySelector('#role-save').textContent = t(editingRoleSnapshot ? 'Save' : 'Create role'); renderModelOptions(); }
   });
   async function jumpMessage(target,id){
     if(target.projectId!==projectId||target.conversationId!==conversationId)return;
+    jump?.release();
+    if(heldBack?.scope===scopeId)renderMessages();
     const owner=scopeId;
+    if(data.chatPage){
+      const find=()=>[...feed.querySelectorAll('[data-message-id]')].find(n=>n.dataset.messageId===id);
+      if(!find()&&!await navigatePage({through:id}))return;
+      const node=find();
+      if(node){node.tabIndex=-1;node.focus({preventScroll:true});node.scrollIntoView({block:'center'});return;}
+      throw new Error(t('Message is not in the loaded history. Use Load older messages to continue.'));
+    }
     // Explicit navigation uses the existing paginated history, never a background history scan.
     for(let page=0;page<100;page++){
       if(owner!==scopeId)return;
@@ -2177,12 +2298,12 @@ export function createRoomUI({ api, documentPreview, refreshState, openTask, sto
   function readReceipt(expectedProject, expectedChat) {
     const history = histories.get(scopeId);
     if (!projectId || projectId !== expectedProject || conversationId !== expectedChat ||
-        history?.fromCopy || !Number.isSafeInteger(history?.receiptCursor) || !feed.getClientRects().length) return null;
+        history?.nextAfter || history?.fromCopy || !Number.isSafeInteger(history?.receiptCursor) || !feed.getClientRects().length) return null;
     const runs = new Set((data.runs || []).filter(run => run.projectId === projectId &&
       (run.conversationId || projectId) === conversationId).map(run => run.id));
     const approvalIds = (data.approvals || []).filter(card => card.status === 'pending' && runs.has(card.runId))
       .map(card => card.id).sort();
     return { projectId, conversationId, receiptCursor: history.receiptCursor, approvalIds };
   }
-  return { refresh, openRoleEditor, jumpMessage, readReceipt, liveOutput };
+  return { refresh, openRoleEditor, jumpMessage, readReceipt, liveOutput, showLatest: () => jump?.follow() };
 }

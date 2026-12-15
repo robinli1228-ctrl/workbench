@@ -5,7 +5,7 @@ import {RoleSessions} from './role-sessions.mjs';
 import {activeRoleSwitch, belongsToDrain, switchSettled} from './role-switch-policy.mjs';
 import {tr} from './i18n.mjs';
 import {projectTerminalLock} from './terminal-resume.mjs';
-import {conversationIdOf,groupConversationIdOfSession,resolveConversationId,conversationRole} from './group-conversations.mjs';
+import {conversationIdOf,groupConversationIdOfSession,resolveConversationId,conversationRole,dropStaleConversationRoleModels} from './group-conversations.mjs';
 
 const planTerminal = new Set(['succeeded','completed_with_issues','completed','cancelled','blocked']);
 const uuid = value => typeof value === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
@@ -205,7 +205,7 @@ export class RoleSwitches {
       if(source)this.db.put('roleSessions',{...source,status:'archived',updatedAt:this.stamp()});
       const {candidateFor,...promoted}=candidate;
       this.db.put('roleSessions',{...promoted,status:'idle',promotedBy:id,updatedAt:this.stamp()});
-      this.db.put('roles',{...op.candidate,updatedAt:this.stamp()});
+      this.db.put('roles',{...op.candidate,updatedAt:this.stamp()});dropStaleConversationRoleModels(this.db,op.candidate);
       if(role.systemSupervisor) {
         this.db.put('supervisorConfigs',{...op.supervisorConfig,updatedAt:this.stamp()});
         const project=this.db.get('projects',op.projectId);this.db.put('projects',{...project,supervisorNodeId:op.nodeId});
