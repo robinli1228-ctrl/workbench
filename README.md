@@ -222,6 +222,10 @@ Browser rendering skips hidden execution-history and device-settings lists. Hist
 
 Role sidebar cards retain their DOM nodes when their display dependencies are unchanged; due clock boundaries still force a redraw and refresh the next deadline. Message-card signatures use ID indexes cached by immutable state-array identity, while existing keyed ordering, scroll restoration and composer handling remain in place. Run indexes are built lazily when the runs array changes, with timestamps parsed once per index.
 
+### Group chat history
+
+Group chats open at the latest 50 messages. Use the earlier and newer controls to read one page at a time, or return directly to the latest page. Running tasks and pending questions remain accessible while browsing. Closing execution details releases the transcript from the page. The full record is available on demand.
+
 ### Group chat models
 
 Open a role card to choose the model and reasoning effort for that group chat. The choice applies to the role's waiting work in that chat and its future turns. The current turn finishes with the model it started with. The next turn resumes the chat's existing native session. Use the project default action to follow the role's project configuration again.

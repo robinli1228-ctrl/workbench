@@ -496,7 +496,7 @@ function softwareInventory() {
 const workspaceProgress=new WeakMap();
 function snapshot(scope=null) {
   // A workspace read takes one project's page summaries straight from SQLite; the unscoped form still returns full records.
-  const page=scope?.projectId?pageSummaries(db,scope.projectId):null;
+  const page=scope?.projectId?pageSummaries(db,scope.projectId,scope.window):null;
   const runs=page?page.runs:db.list('runs'),tasks=page?page.tasks:db.list('tasks'),requests=page?page.requests:db.list('coordinationRequests');
   // Progress has no wall-clock dependency, but socket/reconnect and language changes must invalidate it even without a DB write.
   const progressKey=page?JSON.stringify([getLanguage(),[...sockets.keys()].filter(online).sort()]):null;
@@ -965,7 +965,23 @@ const server = http.createServer(async (req, res) => {
       }
       if (pathname === '/api/state' && req.method === 'GET') {
         const workspace=url.searchParams.get('view')==='workspace';
-        const state=snapshot(workspace?workspaceScope(db,url.searchParams.get('projectId')):null);
+        const scope=workspace?workspaceScope(db,url.searchParams.get('projectId')):null;
+        let chatPage;
+        if(scope?.projectId && url.searchParams.get('chatWindow')==='50'){
+          const projectId=scope.projectId;
+          const selected=projectId===url.searchParams.get('projectId');
+          const conversationId=resolveConversationId(db,projectId,selected?url.searchParams.get('conversationId')||projectId:projectId);
+          const cursor=selected?Object.fromEntries(['before','after','through'].map(k=>[k,url.searchParams.get(k)])):{};
+          chatPage=rooms.chatPage(projectId,conversationId,cursor);
+          if(!url.searchParams.has('history')){
+            scope.window={...chatPage,detailTaskId:url.searchParams.get('detailTaskId'),detailRunId:url.searchParams.get('detailRunId')};
+          }
+        }
+        const state=snapshot(scope);
+        if(chatPage){
+          state.chatPage=chatPage;
+          state.fullHistory=!scope.window;
+        }
         const view=workspace?workspaceFeed.read(state,url.searchParams.get('projectId'),url.searchParams.get('cursor'),url.searchParams.get('conversationId')):state;
         return await sendBufferedResponse(req,res,Buffer.from(JSON.stringify(view)),{ 'Content-Type':'application/json; charset=utf-8', 'Cache-Control':'no-store' });
       }

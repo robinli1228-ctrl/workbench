@@ -393,7 +393,7 @@ function createMessageQueue({api,refreshState,create,setError,cliRecoveryUI,onUp
 }
 
 /** The chat only handles display and user actions; role selection, idempotency and scheduling are validated by Home. */
-export function createRoomUI({ api, documentPreview, refreshState, openTask, stopRun, decideApproval, create, formatTime, setError, configureDevice, openSideAsk }) {
+export function createRoomUI({ api, showChatPage, documentPreview, refreshState, openTask, stopRun, decideApproval, create, formatTime, setError, configureDevice, openSideAsk }) {
   const historyViewer=createHistoryViewer({api});
   const cliRecoveryUI=createCliRecoveryUI({api,refreshState,getData:()=>data,create});
   const messageQueue=createMessageQueue({api,refreshState,create,setError,cliRecoveryUI,onUpdate:()=>renderMessages(),editQueued,getConversationId:()=>conversationId,getSending:()=>queuedSends()});
@@ -436,6 +436,9 @@ export function createRoomUI({ api, documentPreview, refreshState, openTask, sto
   const cliSwitch=createRoleSwitchUI({api,refreshState});
   const roleError = document.querySelector('#role-error');
   const older = document.querySelector('#load-older');
+  const pageActions = document.querySelector('#chat-page-actions');
+  const newer = document.querySelector('#load-newer');
+  const latest = document.querySelector('#chat-latest');
   const mentionMenu = document.querySelector('#mention-menu');
   const attachTray = document.querySelector('#chat-attachments');
   const fileInput = document.querySelector('#chat-file-input');
@@ -706,7 +709,7 @@ export function createRoomUI({ api, documentPreview, refreshState, openTask, sto
   function adoptSent(ownerId, stored) {
     if (!stored?.id || !histories.has(ownerId)) return;
     const history = histories.get(ownerId);
-    if (!history.messages.some(m => m.id === stored.id)) histories.set(ownerId, { ...history, messages: [...history.messages, stored] });
+    if (!history.messages.some(m => m.id === stored.id)) histories.set(ownerId, { ...history, messages: [...history.messages, stored].slice(-50) });
   }
   // Home starts the reply within a second or two; a polling page would otherwise learn of it only on its next poll.
   const followSend = () => { for (const ms of [1000, 3000, 6000]) setTimeout(() => void refreshState({ quiet: true }).catch(() => {}), ms); };
@@ -900,6 +903,7 @@ export function createRoomUI({ api, documentPreview, refreshState, openTask, sto
     try {
       const prior=liveByRun.get(runId);
       const result = await api(`/api/runs/${encodeURIComponent(runId)}/events?after=${prior?.seq || 0}`);
+      if(data.chatPage && fullscreenView?.runId!==runId && !data.runs.some(r=>r.id===runId && activeRun.includes(r.status)))return;
       const incoming=Array.isArray(result?.events)?result.events:[];
       if(!incoming.length)return;
       const after=partSeq(runId), previousText=liveTextAfter(prior,after), live=mergeLiveEvents(prior,incoming);
@@ -1515,7 +1519,7 @@ export function createRoomUI({ api, documentPreview, refreshState, openTask, sto
   function renderMessages() {
     cliRecoveryUI.refresh();
     const history = histories.get(scopeId), stored = history?.messages || [];
-    const echo = pendingEcho(scopeId, stored), messages = (echo ? [...stored, echo] : stored).filter(m => !inQueue(m)).map(startedAt);
+    const echo = pendingEcho(scopeId, stored), messages = (echo ? [...stored, echo].slice(-50) : stored).filter(m => !inQueue(m)).map(startedAt);
     const scrollTop = scroller.scrollTop;
     const atBottom = scroller.scrollHeight - scroller.clientHeight - scrollTop < 120;
     // 状态刷新会重建消息节点，按消息身份保留正文阅读位置，不抢回顶部。Read once before any change (one layout at most); only
@@ -1523,6 +1527,7 @@ export function createRoomUI({ api, documentPreview, refreshState, openTask, sto
     const previewScroll = new Map();
     for (const node of feed.querySelectorAll('.chat-reply-preview')) if (node.scrollTop || node.scrollLeft) previewScroll.set(node.dataset.previewKey, { top: node.scrollTop, left: node.scrollLeft });
     older.hidden = !history?.hasMore;
+    pageActions.hidden = !history?.nextAfter;
     // Use the saved error time, never refresh time. Older notices follow the same history window as messages.
     const eventTime=value=>Date.parse(value)||0;
     const notices=(data.requests||[]).filter(r=>r.projectId===projectId&&(r.conversationId||r.projectId)===conversationId&&!r.continuationRequestId&&
@@ -1566,7 +1571,8 @@ export function createRoomUI({ api, documentPreview, refreshState, openTask, sto
     for(const run of (data.runs||[]).filter(r=>r.projectId===projectId&&!reportedRunIds.has(r.id)&&r.discussionDeliveryId&&['queued','starting','running','waiting_user','stopping','reconciling'].includes(r.status)))
       entries.push({key:`run:${run.id}`,at:String(run.createdAt||''),rank:2,seq:0,node:()=>renderLiveBubble({id:run.taskId,currentRunId:run.id,roleSnapshot:run.roleSnapshot},messages)});
     // task.currentRunId 可先进入下一轮；上一轮卡片仍按 runId 等待自己的正式回复。
-    for(const [key,old] of previous){
+    // A window response already contains its final replies. Only legacy split reads need a holding card.
+    for(const [key,old] of data.chatPage ? [] : previous){
       if(!key.startsWith('run:')||entries.some(entry=>entry.key===key))continue;
       const id=key.slice(4);if(reportedRunIds.has(id))continue;
       const run=data.runs?.find(item=>item.id===id),task=data.tasks?.find(item=>item.id===run?.taskId);
@@ -1596,6 +1602,11 @@ export function createRoomUI({ api, documentPreview, refreshState, openTask, sto
       if(merged&&entry.at<merged)entry.at=merged;
     }
     entries.sort((a,b)=>a.at.localeCompare(b.at)||a.rank-b.rank||a.seq-b.seq);
+    // A page contains 50 persisted messages. Keep live work and questions reachable even at its boundary.
+    let remaining=50;
+    for(let i=entries.length-1;i>=0;i--){
+      if(entries[i].key.startsWith('m:') && --remaining<0)entries.splice(i,1);
+    }
     const skeleton=!history&&[...pendingReads].some(key=>key.startsWith(`${scopeId}:`));
     if (!messages.length) entries.push({key:'empty',node:()=>skeleton?chatSkeleton():create('div', 'chat-empty', history
       ? data.projects?.find(p=>p.id===projectId)?.supervisorRoleId
@@ -1648,7 +1659,7 @@ export function createRoomUI({ api, documentPreview, refreshState, openTask, sto
   const saveCopiesLater = savedLater(() => {
     for (const id of unsavedCopies) {
       const history = histories.get(id); if (!history?.messages?.length) continue;
-      let messages = history.messages.slice(-80);
+      let messages = history.messages.slice(-50);
       while (messages.length > 10 && JSON.stringify(messages).length > 1500000) messages = messages.slice(Math.ceil(messages.length / 2));
       const trimmed = messages.length < history.messages.length;
       const { fromCopy, copyIds, ...rest } = history;
@@ -1671,6 +1682,22 @@ export function createRoomUI({ api, documentPreview, refreshState, openTask, sto
       liveDrawnAt.clear();
     }
     if (!projectId) return;
+    if(data.chatPage===null)histories.delete(scopeId);
+    const page=data.chatPage;
+    if(page && page.projectId===projectId && page.conversationId===conversationId){
+      const prior=histories.get(scopeId);
+      if(prior!==page){
+        histories.set(scopeId,page);
+        const confirmed=confirmedEchoes.get(scopeId);
+        if(confirmed && page.messages.some(m=>m.id===confirmed.id))confirmedEchoes.delete(scopeId);
+        // Long runs can accumulate thousands of tool events. Retire their buffers after the final card arrives.
+        const active=new Set((data.runs||[]).filter(r=>activeRun.includes(r.status)).map(r=>r.id));
+        for(const id of liveByRun.keys())if(!active.has(id)&&id!==fullscreenView?.runId){
+          liveByRun.delete(id);liveDrawnAt.delete(id);
+          clearTimeout(liveDrawTimers.get(id));liveDrawTimers.delete(id);
+        }
+      }
+    }
     mentionInput.refresh();
     // A newly queued send may cross its 30s display boundary while the server state is unchanged.
     if(!unchanged || draft().pending || waitingSends.size || (data.tasks||[]).some(t=>t.projectId===projectId && t.status==='ready')){
@@ -1682,6 +1709,7 @@ export function createRoomUI({ api, documentPreview, refreshState, openTask, sto
     }
     const viewing=data.runs?.find(r=>r.id===fullscreenView?.runId);
     if(viewing && (liveByRun.get(viewing.id)?.seq || 0)<viewing.lastSeq)void pullLive(viewing.id);
+    if(page!==undefined)return;
     const revision = data.rooms?.find(r => r.id === conversationId)?.revision || 0;
     // A chat this tab has not read yet is drawn first from the copy saved in this browser; Home is then asked for the rest.
     if (!histories.get(scopeId)) {
@@ -1727,8 +1755,23 @@ export function createRoomUI({ api, documentPreview, refreshState, openTask, sto
     finally { pendingReads.delete(key); if (id === scopeId && !histories.get(id)) renderMessages(); }
   }
 
+  async function navigatePage(position) {
+    const owner=scopeId;
+    older.disabled=newer.disabled=latest.disabled=true;
+    try {
+      if(!await showChatPage(position)||owner!==scopeId)return false;
+      scroller.scrollTop=position.after ? 0 : scroller.scrollHeight;
+      return true;
+    } catch(error) {
+      if(owner===scopeId)setError(error.message);
+      return false;
+    } finally {older.disabled=newer.disabled=latest.disabled=false;}
+  }
+  newer.onclick=()=>navigatePage({after:histories.get(scopeId).nextAfter});
+  latest.onclick=()=>navigatePage({});
   older.addEventListener('click', async () => {
     const id = scopeId, targetProjectId=projectId, targetConversationId=conversationId, history = histories.get(id); if (!history?.nextBefore) return;
+    if(data.chatPage)return navigatePage({before:history.nextBefore});
     older.disabled = true;
     try {
       const result = await api(`/api/projects/${encodeURIComponent(targetProjectId)}/messages?conversationId=${encodeURIComponent(targetConversationId)}&before=${encodeURIComponent(history.nextBefore)}`);
@@ -1868,6 +1911,9 @@ export function createRoomUI({ api, documentPreview, refreshState, openTask, sto
     e.preventDefault();
     hideMentionMenu();
     if (!projectId || sendingProject || uploadCounts.get(scopeId) || submitLocks.has(scopeId)) return;
+    if(histories.get(scopeId)?.nextAfter){
+      if(older.disabled || !await navigatePage({}))return;
+    }
     const id = projectId, ownerId=scopeId, targetConversationId=conversationId, d = draft();
     if(d.queueEdit){await finishQueueEdit(ownerId);return;}
     // Click, double click, Enter and redraws all land here: an in-flight or unknown send is only ever looked up, never resent.
@@ -2158,6 +2204,13 @@ export function createRoomUI({ api, documentPreview, refreshState, openTask, sto
   async function jumpMessage(target,id){
     if(target.projectId!==projectId||target.conversationId!==conversationId)return;
     const owner=scopeId;
+    if(data.chatPage){
+      const find=()=>[...feed.querySelectorAll('[data-message-id]')].find(n=>n.dataset.messageId===id);
+      if(!find()&&!await navigatePage({through:id}))return;
+      const node=find();
+      if(node){node.tabIndex=-1;node.focus({preventScroll:true});node.scrollIntoView({block:'center'});return;}
+      throw new Error(t('Message is not in the loaded history. Use Load older messages to continue.'));
+    }
     // Explicit navigation uses the existing paginated history, never a background history scan.
     for(let page=0;page<100;page++){
       if(owner!==scopeId)return;
@@ -2177,7 +2230,7 @@ export function createRoomUI({ api, documentPreview, refreshState, openTask, sto
   function readReceipt(expectedProject, expectedChat) {
     const history = histories.get(scopeId);
     if (!projectId || projectId !== expectedProject || conversationId !== expectedChat ||
-        history?.fromCopy || !Number.isSafeInteger(history?.receiptCursor) || !feed.getClientRects().length) return null;
+        history?.nextAfter || history?.fromCopy || !Number.isSafeInteger(history?.receiptCursor) || !feed.getClientRects().length) return null;
     const runs = new Set((data.runs || []).filter(run => run.projectId === projectId &&
       (run.conversationId || projectId) === conversationId).map(run => run.id));
     const approvalIds = (data.approvals || []).filter(card => card.status === 'pending' && runs.has(card.runId))

@@ -21,9 +21,11 @@ export function createRoleHistoryTabs({getConversationId=()=>getRole()?.projectI
   host.append(panel);
   let active='settings',busy=false,signature='';
   function select(value) {
+    const changed=active!==value;
     active=value;settings.hidden=value!=='settings';panel.hidden=value!=='history';
     for(const [button,name] of [[settingsTab,'settings'],[historyTab,'history']]){button.setAttribute('aria-selected',String(value===name));button.tabIndex=value===name?0:-1;}
     if(value==='history')render();
+    if(changed)void refreshState({quiet:true});
   }
   settingsTab.onclick=()=>select('settings');historyTab.onclick=()=>select('history');
   nav.addEventListener('keydown',event=>{

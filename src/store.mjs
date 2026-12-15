@@ -95,6 +95,7 @@ export class Store {
       CREATE INDEX IF NOT EXISTS records_conflict_runs ON records(json_extract(data,'$.sourceConflictId')) WHERE kind='runs' AND json_extract(data,'$.sourceConflictId') IS NOT NULL;
       CREATE INDEX IF NOT EXISTS records_unresolved_recoveries ON records(id) WHERE kind='cliRecoveries' AND ${unresolvedRecovery};
       CREATE INDEX IF NOT EXISTS records_pending_approvals ON records(id) WHERE kind='approvals' AND json_extract(data,'$.status')='pending';
+      CREATE INDEX IF NOT EXISTS records_launch_run ON records(json_extract(data,'$.runId')) WHERE kind='commands' AND json_extract(data,'$.type')='launch';
       CREATE INDEX IF NOT EXISTS records_pending_commands ON records(id) WHERE kind='commands' AND ${pendingCommand};
       CREATE INDEX IF NOT EXISTS records_native_driver_read ON records(json_extract(data,'$.projectId'),json_extract(data,'$.roleId'),json_extract(data,'$.nativeSession.id')) WHERE kind='runs';`);
   }
@@ -321,6 +322,56 @@ export class Store {
   eventById(id){const row=this.db.prepare('SELECT data FROM events WHERE id=?').get(id);return row?JSON.parse(row.data):null;}
   /** Events after a rowid, in insertion order, for an index following them. */
   eventsAfterRow(rowid,limit=500){return this.db.prepare('SELECT rowid AS row,data FROM events WHERE rowid>? ORDER BY rowid LIMIT ?').all(rowid,limit).map(r=>({row:r.row,event:JSON.parse(r.data)}));}
+  /** Index only display keys, never message bodies. Older replies take their original run's trigger time.
+   * The temporary index follows this Home connection's transactions and is rebuilt after external writes. */
+  chatWindow(projectId, conversationId, {before, after, through} = {}) {
+    const version = this.db.prepare('PRAGMA data_version').get().data_version;
+    if (this.timelineVersion !== version) {
+      this.db.exec(`
+        CREATE TEMP VIEW IF NOT EXISTS visible_chat_keys AS
+          SELECT m.id, json_extract(m.data,'$.projectId') AS project,
+            COALESCE(NULLIF(json_extract(m.data,'$.conversationId'),''),json_extract(m.data,'$.projectId')) AS chat,
+            COALESCE(NULLIF(json_extract(m.data,'$.orderAt'),''),
+              CASE WHEN json_extract(m.data,'$.sender')='agent' AND m.id='result-'||json_extract(m.data,'$.runId')
+                THEN (SELECT json_extract(data,'$.createdAt') FROM records WHERE kind='runs' AND id=json_extract(m.data,'$.runId')) END,
+              json_extract(m.data,'$.createdAt'),'') AS at,
+            COALESCE(r.seq,m.rowid) AS seq, COALESCE(r.seq,0) AS receipt
+          FROM records m LEFT JOIN room_message_receipts r ON r.message_id=m.id
+          WHERE m.kind='roomMessages' AND COALESCE(json_extract(m.data,'$.visibility'),'')!='internal';
+        CREATE TEMP TABLE IF NOT EXISTS chat_keys(id TEXT PRIMARY KEY,project TEXT,chat TEXT,at TEXT,seq INTEGER,receipt INTEGER);
+        CREATE INDEX IF NOT EXISTS temp.chat_order ON chat_keys(project,chat,at,seq,id);
+        CREATE INDEX IF NOT EXISTS temp.chat_receipts ON chat_keys(project,chat,receipt);
+        DELETE FROM chat_keys;
+        INSERT INTO chat_keys SELECT * FROM visible_chat_keys;
+        CREATE TEMP TRIGGER IF NOT EXISTS chat_insert AFTER INSERT ON main.records WHEN NEW.kind='roomMessages' BEGIN
+          INSERT INTO chat_keys SELECT * FROM visible_chat_keys WHERE id=NEW.id;
+        END;
+        CREATE TEMP TRIGGER IF NOT EXISTS chat_update AFTER UPDATE ON main.records WHEN NEW.kind='roomMessages' BEGIN
+          DELETE FROM chat_keys WHERE id=OLD.id;
+          INSERT INTO chat_keys SELECT * FROM visible_chat_keys WHERE id=NEW.id;
+        END;
+        CREATE TEMP TRIGGER IF NOT EXISTS chat_delete AFTER DELETE ON main.records WHEN OLD.kind='roomMessages' BEGIN
+          DELETE FROM chat_keys WHERE id=OLD.id;
+        END;`);
+      this.timelineVersion = version;
+    }
+    const scope = [projectId, conversationId], cursor = before || after || through;
+    const anchor = cursor && this.db.prepare('SELECT at,seq,id FROM chat_keys WHERE project=? AND chat=? AND id=?').get(...scope,cursor);
+    if (cursor && !anchor) throw new Error(tr('rooms.historyCursorNotFound'));
+    const boundary = anchor ? `AND (at,seq,id) ${after ? '>' : through ? '<=' : '<'} (?,?,?)` : '';
+    const direction = after ? 'ASC' : 'DESC';
+    const keys = this.db.prepare(`SELECT id,at,seq FROM chat_keys WHERE project=? AND chat=? ${boundary}
+      ORDER BY at ${direction},seq ${direction},id ${direction} LIMIT 50`).all(...scope,...(anchor ? [anchor.at,anchor.seq,anchor.id] : []));
+    if (!after) keys.reverse();
+    const beyond = (edge,operator) => Boolean(edge && this.db.prepare(
+      `SELECT 1 FROM chat_keys WHERE project=? AND chat=? AND (at,seq,id) ${operator} (?,?,?) LIMIT 1`
+    ).get(...scope,edge.at,edge.seq,edge.id));
+    const receiptCursor = this.db.prepare('SELECT MAX(receipt) AS n FROM chat_keys WHERE project=? AND chat=?').get(...scope).n || 0;
+    const messages = keys.map(({id,at,seq}) => ({...this.get('roomMessages',id),orderAt:at,orderSeq:seq}));
+    return {messages,receiptCursor,hasMore:beyond(keys[0],'<'),nextBefore:keys[0]?.id,
+      nextAfter:beyond(keys.at(-1),'>') ? keys.at(-1).id : null};
+  }
+
   /** A monotonic Home receipt survives edits, imports, deletion and restarts without trusting a device timestamp. */
   /** Home receipt order per message: the tie-breaker for messages created in the same millisecond. */
   receiptSeqs(projectId){return new Map(this.db.prepare('SELECT message_id,seq FROM room_message_receipts WHERE project_id=?').all(projectId).map(r=>[r.message_id,r.seq]));}

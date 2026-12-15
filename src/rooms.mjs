@@ -406,7 +406,24 @@ export class Rooms {
     const receiptCursor=hasMoreUpdates?updatePage.at(-1).orderSeq:Math.max(cursor,0,...all.map(m=>m.orderSeq));
     const start = Math.max(0, end - 60), selected=new Map(all.slice(start,end).map(m=>[m.id,m]));
     for(const message of updatePage)selected.set(message.id,message);
-    const messages = [...selected.values()].sort((a,b)=>String(a.orderAt).localeCompare(String(b.orderAt))||a.orderSeq-b.orderSeq).map(message => {
+    const page = [...selected.values()].sort((a,b)=>String(a.orderAt).localeCompare(String(b.orderAt))||a.orderSeq-b.orderSeq);
+    return this.decoratePage(projectId,conversationId,{messages:page,hasMore:start>0,nextBefore:all[start]?.id||null,receiptCursor,hasMoreUpdates},!before);
+  }
+
+  /** A heartbeat or streamed token does not change a settled message or its quote. */
+  chatPage(projectId,conversationId,cursor) {
+    const revision=this.db.readRevision(['roomMessages','rooms','roles','tasks','coordinationRequests']);
+    const key=JSON.stringify([projectId,conversationId,cursor]);
+    if(revision!=null && this.lastPage?.revision===revision && this.lastPage.key===key)return this.lastPage.page;
+    const window=this.db.chatWindow(projectId,conversationId,cursor);
+    const page={...this.decoratePage(projectId,conversationId,window,!window.nextAfter),projectId,conversationId};
+    if(revision!=null)this.lastPage={key,revision,page};
+    return page;
+  }
+
+  /** Keep quotes and live work accessible independently of the visible history window. */
+  decoratePage(projectId,conversationId,page,includeLive) {
+    const messages = page.messages.map(message => {
       const dialogue = this.messageDialogue(message);
       const run=message.sender==='agent'&&message.runId?this.db.get('runs',message.runId):null;
       // Correct legacy ancestral quotes in the read view only; explicit message replies and stored history remain intact.
@@ -415,9 +432,9 @@ export class Rooms {
       const replySource=source?.projectId===projectId&&conversationIdOf(source)===conversationId&&source.visibility!=='internal'?this.quoteSummary(source):null;
       return {...message,...(derived?{replyToId:replySource?.id||null}:{}),...(dialogue?{dialogue}:{}),...(replySource?{replySource}:{})};
     });
-    // Include only bounded quote excerpts for active cards, even when their call is outside the 60-message page.
+    // Include only bounded quote excerpts for active cards, even when their call is outside the visible page.
     const liveReplySources={};
-    if(!before){
+    if(includeLive){
       const tasks=new Map(this.db.chatTasks().filter(t=>t.projectId===projectId&&conversationIdOf(t)===conversationId).map(t=>[t.id,t]));
       const taskIds=new Set([...messages.flatMap(m=>m.taskIds||[]),...this.db.activeRuns().filter(r=>r.projectId===projectId&&conversationIdOf(r)===conversationId).map(r=>r.taskId)]);
       for(const id of taskIds){const task=this.db.get('tasks',id);if(task?.projectId===projectId&&conversationIdOf(task)===conversationId)tasks.set(id,task);}
@@ -426,7 +443,7 @@ export class Rooms {
         liveReplySources[task.id]=source?this.quoteSummary(source):null;
       }
     }
-    return { messages, liveReplySources, hasMore: start > 0, nextBefore: all[start]?.id || null,receiptCursor,hasMoreUpdates };
+    return { ...page, messages, liveReplySources };
   }
 
   /** Quote metadata carries no private prompt or file contents; the original stays behind the history endpoint. */
