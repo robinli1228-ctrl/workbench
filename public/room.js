@@ -401,7 +401,10 @@ export function createRoomUI({ api, showChatPage, documentPreview, refreshState,
   const feed = document.querySelector('#chat-feed');
   // Configuration, plans and messages share one scroll area so status cards do not permanently crowd out the body.
   const scroller = document.querySelector('#chat-scroll');
-  attachJumpToBottom(scroller, document.querySelector('#content-grid'));
+  const jump = attachJumpToBottom(scroller, document.querySelector('#content-grid'));
+  // Cards drawn in the first frame of a chat being opened; older ones held back follow a frame later.
+  const OPENING_CARDS = 20;
+  let heldBack = null;
   const form = document.querySelector('#chat-form');
   const input = form.elements.text;
   const send = form.querySelector('[type="submit"]');send.innerHTML=UI_ICON.send;
@@ -956,7 +959,7 @@ export function createRoomUI({ api, showChatPage, documentPreview, refreshState,
     const markup=liveMarkup(node);
     if(drawnMarkup.get(old)===markup)return void updateLiveFullscreen();
     // Positions are read only when the card is actually swapped (a tool step often leaves its markup unchanged).
-    const scrollTop=scroller.scrollTop,atBottom=scroller.scrollHeight-scroller.clientHeight-scrollTop<120;
+    const scrollTop=scroller.scrollTop,atBottom=jump?.following()||scroller.scrollHeight-scroller.clientHeight-scrollTop<120;
     const previewScroll=new Map();
     for(const preview of old.querySelectorAll('.chat-reply-preview'))if(preview.scrollTop||preview.scrollLeft)previewScroll.set(preview.dataset.previewKey,{top:preview.scrollTop,left:preview.scrollLeft});
     drawnMarkup.set(node,markup);old.replaceWith(node);
@@ -1522,7 +1525,12 @@ export function createRoomUI({ api, showChatPage, documentPreview, refreshState,
     const history = histories.get(scopeId), stored = history?.messages || [];
     const echo = pendingEcho(scopeId, stored), messages = (echo ? [...stored, echo].slice(-50) : stored).filter(m => !inQueue(m)).map(startedAt);
     const scrollTop = scroller.scrollTop;
-    const atBottom = scroller.scrollHeight - scroller.clientHeight - scrollTop < 120;
+    // A chat just switched to opens at its latest message and follows it until the reader scrolls up.
+    const atBottom = jump?.following() || scroller.scrollHeight - scroller.clientHeight - scrollTop < 120;
+    // Cards held back while this chat was opened go in above the view, so a reader who scrolled up before they came keeps
+    // their place by the oldest card shown (measured in the scroll content, before anything here changes).
+    const contentTop=node=>node.getBoundingClientRect().top-scroller.getBoundingClientRect().top+scroller.scrollTop;
+    const anchor=heldBack?.scope===scopeId&&!atBottom?[...feed.children].find(node=>node.dataset.entryScope===scopeId&&node.dataset.entryKey&&!['empty','queue'].includes(node.dataset.entryKey)):null,anchorTop=anchor&&contentTop(anchor);
     // 状态刷新会重建消息节点，按消息身份保留正文阅读位置，不抢回顶部。Read once before any change (one layout at most); only
     // previews actually scrolled are remembered, and only rebuilt ones get their position back (kept nodes keep it).
     const previewScroll = new Map();
@@ -1557,6 +1565,9 @@ export function createRoomUI({ api, showChatPage, documentPreview, refreshState,
     // Coming back to a chat, its cards from last time are the old nodes, so unchanged ones are reused rather than drawn again.
     // Only message cards come back: a live card that was waiting for its reply is not revived from a chat left earlier.
     const previous=shown.length?new Map(shown.map(node=>[node.dataset.entryKey,node])):new Map([...(leftScopes.get(scopeId)||[])].filter(([key])=>key.startsWith('m:')));
+    // Older cards held back while this chat was opened are reused, not drawn again.
+    if(heldBack?.scope===scopeId)for(const [key,node] of heldBack.nodes)if(!previous.has(key))previous.set(key,node);
+    const leftBehind=heldBack?.scope===scopeId?null:heldBack;heldBack=null;
     leftScopes.delete(scopeId);
     for(const task of liveTasks.values()){
       // The asking message by its task link, or by the task's source id (which is also the id a pending send is drawn under).
@@ -1617,7 +1628,7 @@ export function createRoomUI({ api, showChatPage, documentPreview, refreshState,
     entries.push({key:'queue',node:()=>renderSessionQueue(data.sessionQueues?.[projectId],{create,api,refreshState,projectId,roleName:id=>(data.roles||[]).find(r=>r.id===id)?.name||id})});
     // Keyed update: a node whose freshly drawn markup is unchanged stays in place (no flash, images and selection survive);
     // only changed entries are swapped and nodes are moved only when the order changed.
-    const next=[];
+    let next=[];
     liveEntries.clear();for(const entry of entries)if(entry.key.startsWith('run:'))liveEntries.set(entry.key,entry);
     for(const entry of entries){
       const old=previous.get(entry.key);
@@ -1630,6 +1641,13 @@ export function createRoomUI({ api, showChatPage, documentPreview, refreshState,
       if(old&&drawnMarkup.get(old)===markup){if(signature)drawnSignature.set(old,signature);next.push(old);continue;}
       drawnMarkup.set(node,markup);if(signature)drawnSignature.set(node,signature);next.push(node);
     }
+    // A chat being opened at its latest message shows its newest cards in the first frame; the older ones (laid out above,
+    // out of sight) are added a frame later, so a long chat does not hold up the switch.
+    if(!shown.some(node=>!['empty','queue'].includes(node.dataset.entryKey))&&jump?.following()&&next.length>OPENING_CARDS){
+      const scope=scopeId,later=next.slice(0,next.length-OPENING_CARDS);next=next.slice(-OPENING_CARDS);
+      heldBack={scope,nodes:new Map(later.map(node=>[node.dataset.entryKey,node]))};older.hidden=true;
+      requestAnimationFrame(()=>requestAnimationFrame(()=>{if(heldBack?.scope===scope&&scopeId===scope)renderMessages();}));
+    }
     // Drop what is gone first, then insert or move only what is out of place: a kept node is never taken out, so its
     // animations, playback and selection go on.
     let moved=false;
@@ -1638,6 +1656,8 @@ export function createRoomUI({ api, showChatPage, documentPreview, refreshState,
       if(node.dataset.entryScope&&node.dataset.entryScope!==scopeId){const scope=left.get(node.dataset.entryScope)||new Map();scope.set(node.dataset.entryKey,node);left.set(node.dataset.entryScope,scope);}
       node.remove();moved=true;
     }
+    // Cards still held back from a chat left before they were shown go with its other cards.
+    if(leftBehind){const nodes=left.get(leftBehind.scope)||new Map();for(const [key,node] of leftBehind.nodes)if(!nodes.has(key))nodes.set(key,node);left.set(leftBehind.scope,nodes);}
     for(const [scope,nodes] of left){leftScopes.delete(scope);leftScopes.set(scope,nodes);while(leftScopes.size>4)leftScopes.delete(leftScopes.keys().next().value);}
     let cursor=feed.firstElementChild;
     for(const node of next){if(node===cursor){cursor=cursor.nextElementSibling;continue;}feed.insertBefore(node,cursor);moved=true;}
@@ -1649,7 +1669,9 @@ export function createRoomUI({ api, showChatPage, documentPreview, refreshState,
       if (position) { preview.scrollTop = position.top; preview.scrollLeft = position.left; }
     });
     highlightLatestChatCard(feed);
-    scroller.scrollTop = atBottom ? scroller.scrollHeight : scrollTop;
+    scroller.scrollTop = atBottom ? scroller.scrollHeight : scrollTop + (anchor?.isConnected ? contentTop(anchor) - anchorTop : 0);
+    // Newest cards too short to fill the view would sit at its top until the older ones came, so those come at once.
+    if(heldBack?.scope===scopeId&&scroller.scrollHeight<=scroller.clientHeight)return void renderMessages();
     updateLiveFullscreen();
   }
 
@@ -1678,6 +1700,7 @@ export function createRoomUI({ api, showChatPage, documentPreview, refreshState,
       hideMentionMenu();
       projectId = nextProjectId;
       conversationId=nextConversationId;scopeId=conversationId===projectId?projectId:JSON.stringify([projectId,conversationId]);
+      jump?.follow();
       if (projectId) input.value = draft().pending && !draft().pending.discussion ? '' : draft().text || '';
       sizedFor = null;
       liveDrawnAt.clear();
@@ -1762,6 +1785,7 @@ export function createRoomUI({ api, showChatPage, documentPreview, refreshState,
     older.disabled=newer.disabled=latest.disabled=true;
     try {
       if(!await showChatPage(position)||owner!==scopeId)return false;
+      if (!position.before && !position.after && !position.through) jump?.follow();
       scroller.scrollTop=position.after ? 0 : scroller.scrollHeight;
       return true;
     } catch(error) {
@@ -1769,10 +1793,11 @@ export function createRoomUI({ api, showChatPage, documentPreview, refreshState,
       return false;
     } finally {older.disabled=newer.disabled=latest.disabled=false;}
   }
-  newer.onclick=()=>navigatePage({after:histories.get(scopeId).nextAfter});
+  newer.onclick=()=>{jump?.release();return navigatePage({after:histories.get(scopeId).nextAfter});};
   latest.onclick=()=>navigatePage({});
   older.addEventListener('click', async () => {
     const id = scopeId, targetProjectId=projectId, targetConversationId=conversationId, history = histories.get(id); if (!history?.nextBefore) return;
+    jump?.release();
     if(data.chatPage)return navigatePage({before:history.nextBefore});
     older.disabled = true;
     try {
@@ -2241,6 +2266,8 @@ export function createRoomUI({ api, showChatPage, documentPreview, refreshState,
   });
   async function jumpMessage(target,id){
     if(target.projectId!==projectId||target.conversationId!==conversationId)return;
+    jump?.release();
+    if(heldBack?.scope===scopeId)renderMessages();
     const owner=scopeId;
     if(data.chatPage){
       const find=()=>[...feed.querySelectorAll('[data-message-id]')].find(n=>n.dataset.messageId===id);
@@ -2275,5 +2302,5 @@ export function createRoomUI({ api, showChatPage, documentPreview, refreshState,
       .map(card => card.id).sort();
     return { projectId, conversationId, receiptCursor: history.receiptCursor, approvalIds };
   }
-  return { refresh, openRoleEditor, jumpMessage, readReceipt, liveOutput };
+  return { refresh, openRoleEditor, jumpMessage, readReceipt, liveOutput, showLatest: () => jump?.follow() };
 }

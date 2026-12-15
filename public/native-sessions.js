@@ -592,7 +592,7 @@ export function createNativeSessionUI({api,documentPreview,getData,onModeChange,
   return best;
  }
  async function focusHit(){
-  const state=findState;if(!state||key(selected)!==state.key)return;
+  jump?.release();const state=findState;if(!state||key(selected)!==state.key)return;
   const id=state.ids[state.index];let node=null;
   // Rows of the matched session only (an Agent-switched conversation shows several sessions).
   for(let tries=0;tries<40&&findState===state&&key(selected)===state.key;tries++){node=locateHit(id);if(node||!timeline.canLoadOlder())break;await timeline.loadOlder();}
@@ -668,7 +668,7 @@ export function createNativeSessionUI({api,documentPreview,getData,onModeChange,
  /** History scrolls above a persistent footer, so quiet refreshes never discard a takeover draft. */
  const scroll=el('div','native-session-scroll');
  // The panel's children are replaced as sessions open, so the button lives in the workspace and follows the scroll area.
- attachJumpToBottom(scroll,document.querySelector('main.workspace'));
+ const jump=attachJumpToBottom(scroll,document.querySelector('main.workspace'));
  // With a snapshot the refresh asks only for rows appended since it (`delta`); a Worker that cannot answers with the latest page.
  const readPage=(item,cursor,snapshot)=>api(`${endpoint(item.nodeId)}?${new URLSearchParams({runtime:item.runtime,sessionId:nativeId(item),historyPage:'1',...(toolPreview(item)?{toolPreview:'1'}:{}),...(cursor?{cursor}:{}),...(snapshot?{snapshot,delta:'1'}:{})})}`);
  /** Settings read from appended rows refine the ones already known; a field the new rows do not mention keeps its value. */
@@ -780,7 +780,8 @@ export function createNativeSessionUI({api,documentPreview,getData,onModeChange,
   const ticket=++detailVersion;historyLoading={key:key(item),sessionId:nativeId(item),ticket};selected=item;try{sessionStorage.setItem(SELECTION_KEY,key(item));}catch{}rememberPlace();renderTitle();renderList();
   const group=groupNativeSessions(items).find(g=>[g.latest,...g.history].some(row=>key(row)===key(item))),chain=group?[group.latest,...group.history]:[item];
   const restart=()=>{timeline.reset(item,chain.slice(chain.findIndex(row=>key(row)===key(item))+1));detailSignature=detailMeta='';};
-  if(!quiet){onPreview?.();preview.close();takeover.detach();restart();scroll.replaceChildren(transcriptSkeleton());content.replaceChildren(scroll);}
+  // An opened session shows its latest turn and follows it while its history settles, until the reader scrolls up.
+  if(!quiet){onPreview?.();preview.close();takeover.detach();restart();scroll.replaceChildren(transcriptSkeleton());content.replaceChildren(scroll);jump?.follow();}
   const id=nativeId(item),readable=id&&item.hasHistory!==false,current=()=>ticket===detailVersion&&active()&&key(selected)===key(item)&&nativeId(selected)===id;
   /** Draw a page: a full one (opening, or a fallback) or rows appended since the last read (`delta`). */
   const present=(base,page,{quietly})=>{
@@ -791,7 +792,7 @@ export function createNativeSessionUI({api,documentPreview,getData,onModeChange,
    // (a rename, a new binding), and otherwise leaves everything as it is (only the snapshot moved on).
    const meta=JSON.stringify({...value,messages:undefined,historySnapshot:undefined,nextCursor:undefined,hasMore:undefined,partial:undefined,delta:undefined});
    if(quietly&&delta&&!page.messages?.length&&meta===detailMeta)return;
-   const signature=delta?`${meta}\n${JSON.stringify(page.messages.map(m=>m.id))}`:JSON.stringify(value);if(quietly&&signature===detailSignature)return;detailSignature=signature;detailMeta=meta;const top=scroll.scrollTop,atBottom=scroll.scrollHeight-scroll.scrollTop-scroll.clientHeight<40;
+   const signature=delta?`${meta}\n${JSON.stringify(page.messages.map(m=>m.id))}`:JSON.stringify(value);if(quietly&&signature===detailSignature)return;detailSignature=signature;detailMeta=meta;const top=scroll.scrollTop,atBottom=jump?.following()||scroll.scrollHeight-scroll.scrollTop-scroll.clientHeight<40;
    const history=timeline.update({...value,...(!delta&&!value.messages?.length&&!value.notice?{notice:value.canReopen?'This session has not started. Open it to begin chatting.':!readable?'Native session ID has not been linked yet. Existing history is unchanged.':'No text preview is available for this session.'}:{})});
    const historyAt=Date.now();if(!scroll.contains(timeline.root))scroll.replaceChildren(timeline.root,takeover.feed);renderBranchOrigin(value);if(!content.contains(scroll))content.replaceChildren(scroll);
    takeover.attach(value,{readable,historyAt,history});
@@ -828,7 +829,7 @@ export function createNativeSessionUI({api,documentPreview,getData,onModeChange,
    // history may replace them, since advancing the snapshot would make the next delta silently skip the unread burst.
    // A reader following the live end (at the bottom) gets the newest page in place, as Refresh latest history would do.
    if(quiet&&page.deltaFallback){
-    if(scroll.scrollHeight-scroll.scrollTop-scroll.clientHeight>=80){timeline.showNewer();return;}
+    if(!jump?.following()&&scroll.scrollHeight-scroll.scrollTop-scroll.clientHeight>=80){timeline.showNewer();return;}
     restart();present(item,page,{quietly:false});rememberPage(item,page);return;
    }
    present(item,page,{quietly:quiet});
@@ -1717,7 +1718,7 @@ const hasProcess=turn=>{const rows=processRows(turn);return rows.some(r=>r.kind=
  // Only the visible Sessions page polls; returning from iTerm also refreshes immediately.
  setInterval(()=>{if(Date.now()-lastRefresh>=30000)refresh();},30000);
  list.hidden=filters.hidden=note.hidden=content.hidden=side.hidden=true;
- return {active,// undefined: no session selected; null: the selected session is in no project.
+ return {active,showLatest:()=>jump?.follow(),// undefined: no session selected; null: the selected session is in no project.
   // Back on a phone closes the match bar over the transcript while it shows.
   findShown:()=>Boolean(content.querySelector('.native-find-bar')?.getClientRects().length),closeFind,
   currentProjectId:()=>selected?sessionProject(selected)?.id||null:undefined,openNew:(defaults={})=>openForm(null,defaults),sync(){const changed=populate(),visible=active();list.hidden=filters.hidden=note.hidden=side.hidden=gear.hidden=!visible;document.querySelector('#show-project-settings')?.toggleAttribute('hidden',visible);content.hidden=!visible||document.body.dataset.workspaceView==='settings';if(visible&&document.body.dataset.workspaceView!=='settings'){renderTitle();renderList();document.querySelector('#show-project-form').setAttribute('aria-label',t('New native session'));if(selected){renderSessionControls(selected);renderAgentDetails(selected);retryFailedReads(selected);}if(changed)refresh();takeover.recheck();}else document.querySelector('#show-project-form').setAttribute('aria-label',t('New project'));},refresh};

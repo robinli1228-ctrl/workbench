@@ -130,6 +130,8 @@ const app = {
 // Set once the sessions UI exists; the dot can render before that, while the page is still connecting.
 let sessionProjectId=()=>null;
 app.view = 'workspace';
+// The page last shown in the workspace (groups, sessions or settings): coming back to a chat opens its latest message.
+let shownPage = null;
 app.settingsTab = 'general';
 const groupListNote=create('p','workspace-note');groupListNote.id='group-list-note';groupListNote.hidden=true;dom.projectList.before(groupListNote);
 bindDescriptionNotes(document.querySelector('#inspector-title'),[document.querySelector('#role-refresh-feedback'),document.querySelector('#role-sidebar-note')],{key:'roles',visible:()=>document.body.dataset.navigationMode==='groups',watch:[document.body,document.querySelector('#inspector-roles')]});
@@ -1567,6 +1569,10 @@ function renderWorkspace() {
   dom.settingsPage.hidden = !settingsOpen;
   dom.emptyState.hidden = settingsOpen || hasProjects || !dom.projectFormPanel.hidden;
   dom.contentGrid.hidden = settingsOpen || !project || !dom.projectFormPanel.hidden;
+  // Coming to a chat from another page (Sessions, group chats, Settings) opens it at the latest message, as switching chats
+  // and sessions does.
+  const page = settingsOpen ? 'settings' : nativeSessionUI.active() ? 'sessions' : 'groups';
+  if (page !== shownPage) { shownPage = page; if (page === 'groups') room.showLatest(); else if (page === 'sessions') nativeSessionUI.showLatest(); }
   dom.workspaceTitle.translate = settingsOpen || !project;
   dom.workspaceTitle.textContent = settingsOpen ? settingsView(app.settingsTab).title : (app.data.conversations?.find(c=>c.id===app.selectedConversationId)?.title||project?.name||'Select a project');
   document.querySelector('#project-group-actions').hidden=!project;
