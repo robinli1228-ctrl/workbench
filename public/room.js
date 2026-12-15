@@ -1935,7 +1935,10 @@ export function createRoomUI({ api, showChatPage, documentPreview, refreshState,
     });
   });
   input.addEventListener('click', () => renderMentionMenu());
-  input.addEventListener('blur', () => setTimeout(hideMentionMenu, 120));
+  // A quick return to the composer can open a new menu before the previous blur timer fires.
+  let hideMentionTimer;
+  input.addEventListener('blur', () => { hideMentionTimer = setTimeout(hideMentionMenu, 120); });
+  input.addEventListener('focus', () => clearTimeout(hideMentionTimer));
   input.addEventListener('keydown', e => {
     if(composingMessage||e.isComposing||e.keyCode===229)return;
     if (!mentionMenu?.hidden && mentionChoices.length) {
