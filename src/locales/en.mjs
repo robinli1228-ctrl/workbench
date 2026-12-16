@@ -1584,6 +1584,8 @@ Conclusions only; no process logs (history is available via \`wb history search\
   'wbTools.wbProjectRootNotSet': 'WB_PROJECT_ROOT is not set',
   'wbTools.wbHomeNotSet': 'WB_HOME is not set',
   'wbTools.chatNeedsText': 'chat needs text',
+  'wbTools.noteRoleMissing': '--role needs a role name: wb note --role ROLE TEXT',
+  'wbTools.noteRolesIgnored': 'This Home does not take --role yet: the note was only posted (roles @-mentioned in its text may have been notified; see the answer). Do not post it again; to reach the roles named with --role, use wb call.',
   'wbTools.roleTextStableRequestId': '--role, --text, and a stable --request-id are required',
   'wbTools.callDocumentOutside': 'The document is outside this run\'s bound project/workspace/repositories.',
   'wbTools.callDocumentReviewGuard': `This independent review uses protected document reads. Use the original task attachments; --file cannot bypass unreleased review material.`,
@@ -1638,7 +1640,8 @@ wb call --role ROLE --kind consult|direct|transfer --request-id STABLE_ID --text
                      --kind steer|interrupt: correct a teammate whose turn is running; only the manager and the role that handed out that work may. steer adds the brief to the running turn without stopping it; interrupt stops the turn and the role continues from the brief.
 wb wait "RESUME SUMMARY"  Register which of your calls you are waiting for, then end the turn; the platform wakes you when all results are back, on timeout (30 minutes by default, counted from when the last of them starts; time queued behind the receiver's other work does not count), or when one still cannot start after 10 minutes. Write the summary in full sentences: whom you wait for, for what, and what you do when it is back. Or wb wait '{"summary":"...","requestIds":["ID"],"timeoutSeconds":1800}'
                      You are woken only when every listed request is back; to handle whichever returns first, wait on that one alone (only its ID in requestIds), then wait for the next.
-wb note TEXT         Leave a line in the group chat. Roles you @ in it are notified and answer (as a consult; the answer comes back to you). @ a role only when it must act; just name it otherwise
+wb note [--role ROLE] TEXT
+                     Leave a line in the group chat. Only roles named with --role (repeat it for several) are notified and answer, as a consult whose answer comes back to you; @ or a name in the text notifies no one. Add --role only when the role must act
 wb history [TERMS] [--role ROLE] [--file PATH] [--since TIME] [--until TIME] [--limit N] [--cursor C] [--steps]
                      Without terms, list the latest group-chat records; with terms, search. TIME: 30m, 2h, 3d, today, 2026-10-20
                      --steps also searches what roles said and did during their turns (one line per step, no tool output), e.g. who edited a file: wb history src/home.mjs --steps
@@ -1871,6 +1874,11 @@ You personally do only the simplest things: answer a question directly, check on
   'agentCalls.mentionHint': '{names}, mentioned in the brief, got a copy and will answer separately; do not send it again.',
   'agentCalls.mentionFailed': '{names}, mentioned in the brief, could not be sent a copy: {reason}. The call itself went out; assign them separately if they must act.',
   'agentCalls.noteSentAsCall': '{names}, mentioned in the note, got it as a consultation; the answer comes back to you. Use wb wait if you need it.',
+  'agentCalls.noteSentToRoles': '{names} got the note as a consultation; the answer comes back to you. Use wb wait if you need it.',
+  'agentCalls.noteNobodyNotified': 'Posted to the chat; no role was notified. To have roles act on it, name them with wb note --role ROLE.',
+  'agentCalls.noteMentionNotNotified': 'Posted to the chat, but {names}, written with @ in the text, were not notified: only roles named with --role are. To have them act on it, use wb note --role ROLE or wb call.',
+  'agentCalls.noteSelf': 'A note cannot notify its own writer; drop your own name from --role.',
+  'agentCalls.noteRolesUnavailable': 'This turn cannot notify roles with a note (it is not a role turn with its own call, or it is a discussion or collaboration-batch turn), so nothing was posted. Say it in your reply instead, or post the note without --role.',
   'agentCalls.taskHint': 'This work has no task yet: create one with wb task create, stating the goal and steps, and link later calls to it with --task.',
   'agentCalls.withdrawNotFound': 'No call of yours with the ID {id} was found; you can only take back calls you sent. To stop work someone else handed out, tell the manager.',
   'agentCalls.withdrawTransferReason': 'Transfer taken back',

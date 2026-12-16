@@ -1584,6 +1584,8 @@ mode 为 parallel 或 serial；purpose 为 plan/audit/develop/test/merge/migrati
   'wbTools.wbProjectRootNotSet': '未设置 WB_PROJECT_ROOT',
   'wbTools.wbHomeNotSet': '未设置 WB_HOME',
   'wbTools.chatNeedsText': 'chat 需要文本',
+  'wbTools.noteRoleMissing': '--role 后面要写角色名：wb note --role 角色 文字',
+  'wbTools.noteRolesIgnored': '当前 Home 还不支持 --role：留言只是发到了群里（正文里 @ 的角色可能收到，见返回结果）。不要重发；要通知 --role 指定的角色，改用 wb call。',
   'wbTools.roleTextStableRequestId': '需要 --role、--text 和固定的 --request-id',
   'wbTools.callDocumentOutside': '文档不在本轮绑定的项目、工作区或仓库范围内。',
   'wbTools.callDocumentReviewGuard': `这次独立审核使用受保护的文档读取，请使用原任务附件；--file 不能绕过尚未释放的审核材料。`,
@@ -1638,7 +1640,8 @@ wb call --role 角色 --kind consult|direct|transfer --request-id 稳定编号 -
                      --kind steer|interrupt：纠正正在执行的同事，只有主管和派出这项工作的角色可用。steer 把说明送进它正在执行的这一轮，不打断；interrupt 停下这一轮，让它按说明继续。
 wb wait "续接摘要"   登记你在等哪些派出的结果，然后结束本轮；结果都回来、超时（默认 30 分钟，从最后一个开始执行时算起，排在对方其他工作后面的时间不算）或对方 10 分钟仍无法开始时，平台叫醒你。摘要写完整的句子：在等谁、等什么、回来后做什么。也可 wb wait '{"summary":"...","requestIds":["编号"],"timeoutSeconds":1800}'
                      列出的几个请求要全部返回才叫醒你；想先处理先回来的，就只等那一个（requestIds 只写它的编号），处理完再等下一个。
-wb note 文字         在群里留一句话。文字里 @ 的角色会收到通知并回应（按 consult 处理，回复交回给你）；只在需要对方处理时 @，单纯提到用名字就行
+wb note [--role 角色] 文字
+                     在群里留一句话。只有 --role 指定的角色（多个就重复写）会收到通知并回应，按 consult 处理，回复交回给你；正文里写 @ 或名字都不会通知。只在需要对方处理时加 --role
 wb history [关键词] [--role 角色] [--file 路径] [--since 时间] [--until 时间] [--limit N] [--cursor C] [--steps]
                      不带关键词列出最近的群聊记录；带关键词搜索。时间写法：30m、2h、3d、today、2026-10-20
                      --steps 还搜各角色运行过程中说的话和做过的步骤（每步一行，不含工具输出），比如谁改过某个文件：wb history src/home.mjs --steps
@@ -1871,6 +1874,11 @@ wb 表示这个完整前缀；每次调用都使用本轮前缀，不复用历�
   'agentCalls.mentionHint': '说明里 @ 到的 {names} 另收到一份，各自回复，不用另发。',
   'agentCalls.mentionFailed': '说明里 @ 到的 {names} 没能收到：{reason}。原派活已发出；需要他们处理就另行派活。',
   'agentCalls.noteSentAsCall': '留言里 @ 到的 {names} 已按咨询收到，回复会交回给你；需要等结果就用 wb wait。',
+  'agentCalls.noteSentToRoles': '{names} 已按咨询收到这条留言，回复会交回给你；需要等结果就用 wb wait。',
+  'agentCalls.noteNobodyNotified': '已发到群里，没有通知任何角色。需要角色处理，就用 wb note --role 角色名 指定。',
+  'agentCalls.noteMentionNotNotified': '已发到群里，但正文里 @ 的 {names} 没有收到：只有 --role 指定的角色才会收到。需要对方处理，就用 wb note --role 角色名 或 wb call。',
+  'agentCalls.noteSelf': '留言不能通知自己，把自己的名字从 --role 里去掉。',
+  'agentCalls.noteRolesUnavailable': '这一轮不能用留言通知角色（不是带自己呼叫的角色回合，或者是讨论、协作批次回合），留言没有发出。改在回复里说，或者去掉 --role 只发留言。',
   'agentCalls.taskHint': '这件事还没有任务：建议用 wb task create 建一个，写清目标和步骤，之后派活用 --task 关联它。',
   'agentCalls.withdrawNotFound': '没有找到你发出的编号为 {id} 的指令；只能撤回自己发出的。别人派的活需要停下时，把问题告诉主管。',
   'agentCalls.withdrawTransferReason': '转交已撤回',

@@ -1,10 +1,13 @@
-// A role that @-mentions another role in wb note or wb call notifies it, without ever costing the note or call it rides on.
+// A role that @-mentions another role in wb call (or in wb note from an older wb) notifies it, without ever costing the
+// note or call it rides on. A current wb note names the roles it notifies with --role instead.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Store } from '../src/store.mjs';
 import { Rooms } from '../src/rooms.mjs';
 import { RoleCalls } from '../src/role-calls.mjs';
 import { callWithMentions, noteWithMentions, mentionedRoles } from '../src/agent-calls.mjs';
+import { noteArgs } from '../src/wb-tools.mjs';
+import { tr } from '../src/i18n.mjs';
 
 const P = 'p1';
 function env() {
@@ -69,4 +72,51 @@ test('mentions do not wake the caller, a role sent the same call, or a role alre
   const asked = { ...run(), id: 'r9', requestId: 'asked' };
   assert.deepEqual(mentionedRoles(db, asked, '@Checker @Reviewer 答案是 7').map(r => r.id), []);
   assert.deepEqual(mentionedRoles(db, asked, '@Supervisor 请看').map(r => r.id), ['sup']);
+});
+
+// ---- wb note --role: the roles to notify are a field of their own; @ or a name in the text notifies no one.
+test('a note names the roles it notifies with --role; @ in the text no longer notifies, and the answer says so', () => {
+  const { db, run, targetsOf } = env(), ctx = { db, calls: new RoleCalls(db), rooms: Object.assign(new Rooms(db), { touch: () => {} }) };
+  const note = (text, roles) => noteWithMentions(ctx, run(), text, roles);
+  const sent = note('T54 归我，这些文件先别动', ['Checker', '@Reviewer']);
+  assert.deepEqual(targetsOf(sent.requestIds), ['c', 'r']); assert.deepEqual(sent.notified.sort(), ['Checker', 'Reviewer']);
+  assert.equal(db.get('coordinationRequests', sent.requestId).kind, 'consult');
+  assert.equal(sent.hint, tr('agentCalls.noteSentToRoles', { names: sent.notified.map(name => `@${name}`).join(' ') }));
+  assert.equal(note('T54 归我，这些文件先别动', ['@Reviewer', 'Checker']).requestId, sent.requestId, 'a retried note notifies once, whatever the order of --role');
+  assert.equal(note('T54 归我，这些文件先别动', ['c', 'Reviewer', 'Checker']).requestId, sent.requestId, 'or however it spells the same roles');
+  // The case that started it: the text addresses a role by name only. Posted, nobody notified, and the writer is told.
+  const named = note('Checker：T54 归我，这些文件先别动', []);
+  assert.equal(named.sender, 'agent'); assert.equal(named.requestId, undefined); assert.deepEqual(named.notified, []);
+  assert.equal(named.hint, tr('agentCalls.noteNobodyNotified'));
+  const at = note('进度同步给 @Supervisor', []);
+  assert.equal(at.requestId, undefined); assert.equal(at.hint, tr('agentCalls.noteMentionNotNotified', { names: '@Supervisor' }));
+  assert.equal(db.listProject('coordinationRequests', P).filter(r => r.targetRoleId === 'sup').length, 0, '@ in the text reached no one');
+});
+
+test('a note with --role that cannot reach its roles fails and posts nothing', () => {
+  const { db, run } = env(), ctx = { db, calls: new RoleCalls(db), rooms: Object.assign(new Rooms(db), { touch: () => {} }) };
+  const before = db.listProject('roomMessages', P).length, callsBefore = db.listProject('coordinationRequests', P).length;
+  assert.throws(() => noteWithMentions(ctx, run(), 'hi', ['Nobody']), new RegExp(tr('home.targetRoleNotFoundUse').slice(0, 8)));
+  assert.throws(() => noteWithMentions(ctx, run(), 'hi', ['Builder']), new RegExp(tr('agentCalls.noteSelf').slice(0, 8)));
+  assert.throws(() => noteWithMentions(ctx, run(), 'hi', ['b']), new RegExp(tr('agentCalls.noteSelf').slice(0, 8)), 'its own role ID');
+  const supervisor = { ...run(), roleId: 'sup', roleSnapshot: db.get('roles', 'sup') };
+  assert.throws(() => noteWithMentions(ctx, supervisor, 'hi', ['supervisor']), new RegExp(tr('agentCalls.noteSelf').slice(0, 8)), 'a supervisor alias');
+  // One role could take it and the next cannot: the first notification is taken back with the rest.
+  assert.throws(() => noteWithMentions(ctx, run(), 'hi', ['Checker', 'Offline']));
+  assert.throws(() => noteWithMentions(ctx, run(), 'hi', ['Checker', 'Retired']));
+  assert.equal(db.listProject('coordinationRequests', P).length, callsBefore, 'no call was left behind');
+  assert.throws(() => noteWithMentions(ctx, { ...run(), requestId: null }, 'hi', ['Checker']), new RegExp(tr('agentCalls.noteRolesUnavailable').slice(0, 8)));
+  assert.throws(() => noteWithMentions(ctx, { ...run(), collaborationBatchId: 'batch-1' }, 'hi', ['Checker']), new RegExp(tr('agentCalls.noteRolesUnavailable').slice(0, 8)));
+  assert.equal(db.listProject('roomMessages', P).length, before, 'nothing was posted');
+});
+
+test('wb note reads --role apart from the text', () => {
+  assert.deepEqual(noteArgs(['--role', 'GPT', 'T54', '归我']), { roles: ['GPT'], text: 'T54 归我' });
+  assert.deepEqual(noteArgs(['进度', '--role', 'GPT', '--role', 'Opus', '已完成']), { roles: ['GPT', 'Opus'], text: '进度 已完成' });
+  assert.deepEqual(noteArgs(['GPT：T54 归我']), { roles: [], text: 'GPT：T54 归我' });
+  assert.throws(() => noteArgs(['hi', '--role']), new RegExp(tr('wbTools.noteRoleMissing').slice(0, 8)));
+  assert.throws(() => noteArgs(['--role=', 'hi']), new RegExp(tr('wbTools.noteRoleMissing').slice(0, 8)));
+  // Forms carried over from wb call do not end up in the posted line.
+  assert.deepEqual(noteArgs(['--role=GPT', '--text', 'T54 归我']), { roles: ['GPT'], text: 'T54 归我' });
+  assert.deepEqual(noteArgs(['--text=T54 归我', '--role', 'GPT']), { roles: ['GPT'], text: 'T54 归我' });
 });
