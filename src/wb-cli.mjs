@@ -5,7 +5,7 @@ import { DEVICE_COPY_BYTES, DEVICE_TEXT_BYTES } from './device-access.mjs';
 import { loadTurnContext } from './turn-context.mjs';
 import { agentRequest } from './agent-bridge.mjs';
 import { setupCatalog, setupPropose } from './setup-tools.mjs';
-import { conversationTask, helpText, historySearchInput, memorySearchInput, chatPost, callRole, waitForRole, requestDelivery, parseDeliveryArgs } from './wb-tools.mjs';
+import { conversationTask, helpText, historySearchInput, memorySearchInput, chatPost, noteArgs, callRole, waitForRole, requestDelivery, parseDeliveryArgs } from './wb-tools.mjs';
 import { tr } from './i18n.mjs';
 import { traditionalInput, traditionalRecord } from './input-language.mjs';
 
@@ -172,7 +172,7 @@ export async function main(argv = process.argv.slice(2)) {
       const input=['pause','resume','delete'].includes(sub)&&!rest[0].trim().startsWith('{')?{id:rest[0].trim()}:JSON.parse(rest[0]);
       return out(await agentRequest('/api/agent/timers',{...input,runId:process.env.WB_RUN_ID,action:sub}));
     }
-    if (cmd === 'note') return out(await chatPost(tail.join(' ')));
+    if (cmd === 'note') { const { roles, text } = noteArgs(tail); return out(await chatPost(text, roles)); }
     if (cmd === 'wait') {
       if(tail.length===1&&tail[0].trim().startsWith('{')){const input=JSON.parse(tail[0]);if(Object.keys(input).some(k=>!['summary','requestIds','timeoutSeconds'].includes(k)))throw new Error(tr('minimal.invalidWait'));return out(await waitForRole(input.summary,input));}
       return out(await waitForRole(tail.join(' ')));

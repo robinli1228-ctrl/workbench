@@ -1450,7 +1450,7 @@ const server = http.createServer(async (req, res) => {
         }
         if (pathname === '/api/agent/setup/propose' && run.roleSnapshot?.platformAssistant) return json(res, assistant.propose(run,b));
         if (pathname === '/api/agent/note') {
-          const r = noteWithMentions({db,calls,rooms},run,b.text); change(); return json(res, r, 201);
+          const r = noteWithMentions({db,calls,rooms},run,b.text,b.roles); scheduleChat(); change(); return json(res, r, 201);
         }
         if(pathname==='/api/agent/conversation-tasks'){
           if(Object.keys(b).some(k=>!['runId','action','input'].includes(k)))throw new Error(tr('conversationTasks.invalid'));

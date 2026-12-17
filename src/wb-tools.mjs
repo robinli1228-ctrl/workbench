@@ -104,9 +104,29 @@ async function homeFetch(pathname, payload) {
   return agentRequest(pathname, payload);
 }
 
-export async function chatPost(text) {
+/**
+ * wb note [--role ROLE]... TEXT: the roles to notify are named apart from the text (repeat --role for several).
+ * --role=ROLE and a --text TEXT carried over from wb call are read as such, so neither ends up in the posted line.
+ */
+export function noteArgs(args) {
+  const roles=[],words=[];
+  for(let i=0;i<args.length;i++){
+    const arg=String(args[i]),flag=arg.match(/^--(role|text)(?:=([\s\S]*))?$/);
+    if(!flag){words.push(arg);continue;}
+    const value=flag[2]??args[++i];
+    if(flag[1]==='text'){if(typeof value==='string')words.push(value);continue;}
+    if(typeof value!=='string'||!value.trim())throw new Error(tr('wbTools.noteRoleMissing'));
+    roles.push(value.trim());
+  }
+  return {roles,text:words.join(' ')};
+}
+
+export async function chatPost(text,roles=[]) {
   if (!String(text || '').trim()) throw new Error(tr('wbTools.chatNeedsText'));
-  return homeFetch('/api/agent/note', { runId: context().runId, text: String(text).trim() });
+  // roles always goes, empty too: it tells Home this wb names the roles to notify, so @ in the text notifies no one.
+  const result=await homeFetch('/api/agent/note', { runId: context().runId, text: String(text).trim(), roles });
+  // An older Home ignores roles and answers without `notified`: say so, so the note is not taken as delivered.
+  return roles.length&&result&&typeof result==='object'&&!('notified' in result)?{...result,warning:tr('wbTools.noteRolesIgnored')}:result;
 }
 
 /** The platform handles cross-node communication; local tools neither connect to other CLIs directly nor read their workspaces. */

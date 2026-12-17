@@ -65,7 +65,7 @@ These are example assignments, not fixed vendor roles. Any supported CLI can tak
 
 Keep requirements, assignments, discussion, and final results together. Use direct mentions, manager coordination, role consultations, or whole-task transfers to decide who works next.
 
-In a project with a manager, a message without `@` or a quote replies to the most recent eligible role answer from the last 30 minutes; otherwise it goes to the manager. In a role's `wb note` or `wb call`, mentioning another role with `@` can notify that role and bring its answer back to the sender.
+In a project with a manager, a message without `@` or a quote replies to the most recent eligible role answer from the last 30 minutes; otherwise it goes to the manager. A role's `wb note` notifies only the roles named with `--role`; in a `wb call` brief, mentioning another role with `@` sends it a copy. Either way the answer comes back to the sender.
 
 You can quote a reply to a role on another device without publishing a Git commit. The quote provides conversation context; the recipient works in its own project folder. Use an explicit delivery when the task needs a fixed code version.
 

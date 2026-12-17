@@ -37,10 +37,36 @@ export function callWithMentions(ctx,run,input) {
 }
 
 /**
- * A note that @-mentions roles reaches them as a consultation, so each answers and the answer comes back to the writer.
- * Only a role turn with its own call does this; when the consultation cannot be sent the note is posted as before.
+ * wb note --role ROLE TEXT: the roles to notify are named apart from the text, so a note never reaches a role by accident
+ * and never silently stays a plain note. The named roles get it as one consultation whose answer comes back to the writer;
+ * a turn that cannot send one is told why and nothing is posted. Without roles the note is only posted, and the answer says
+ * that no one was notified (naming any role written with @ in the text, which no longer notifies).
  */
-export function noteWithMentions(ctx,run,text) {
+function noteToRoles(ctx,run,text,roles) {
+  if(!roles.length){
+    const message=ctx.rooms.agentNote(run,text),mentioned=mentionedRoles(ctx.db,run,text);
+    return {...message,notified:[],hint:mentioned.length?tr('agentCalls.noteMentionNotNotified',{names:mentioned.map(role=>`@${role.name}`).join(' ')}):tr('agentCalls.noteNobodyNotified')};
+  }
+  if(roles.length>20||roles.some(name=>typeof name!=='string'||!name.trim()))throw new Error(tr('wbTools.invalidCallTargets'));
+  const targets=callTargets(ctx.db,run,roles);
+  if(targets.some(role=>role.id===run.roleId))throw new Error(tr('agentCalls.noteSelf'));
+  if(typeof text!=='string'||!text.trim()||text.trim().length>8000)throw new Error(tr('rooms.noteMustBe18000'));
+  if(!run.requestId||run.discussionDeliveryId||run.collaborationBatchId||run.continuationBatchId)throw new Error(tr('agentCalls.noteRolesUnavailable'));
+  // The ID comes from the run, the text and the roles it reaches, so a retry, however it spells them, returns its first notification.
+  const ids=targets.map(role=>role.id).sort();
+  const requestId=`${run.id}:note-${createHash('sha256').update(JSON.stringify([text,ids])).digest('hex').slice(0,16)}`;
+  const sent=createAgentCalls(ctx,run,{requestId,roles:ids,kind:'consult',text});
+  const notified=sent.requests.map(request=>ctx.db.get('roles',request.targetRoleId)?.name||request.targetRoleId);
+  return {...sent,notified,hint:tr('agentCalls.noteSentToRoles',{names:notified.map(name=>`@${name}`).join(' ')})};
+}
+
+/**
+ * A note reaches roles as a consultation, so each answers and the answer comes back to the writer. A current wb names them
+ * with --role (`roles`, possibly empty: noteToRoles). An older wb sends only the text: roles @-mentioned in it are reached
+ * as before, only from a role turn with its own call, and when the consultation cannot be sent the note is posted plainly.
+ */
+export function noteWithMentions(ctx,run,text,roles) {
+  if(roles!==undefined){if(!Array.isArray(roles))throw new Error(tr('wbTools.invalidCallTargets'));return noteToRoles(ctx,run,text,roles);}
   const eligible=typeof text==='string'&&text.trim().length<=8000&&run.requestId&&!run.discussionDeliveryId&&!run.collaborationBatchId&&!run.continuationBatchId;
   if(eligible)try{
     const requestId=`${run.id}:note-${createHash('sha256').update(text).digest('hex').slice(0,16)}`,prior=ctx.db.get('roomMessages',`call:${requestId}`);
@@ -132,6 +158,17 @@ function withdrawCalls({db,calls},run,input) {
 }
 
 /** One shared instruction is published atomically; each recipient retains its own queue, request and reply lifecycle. */
+/** The project roles a call names, by ID, name or a supervisor alias, each once. */
+function callTargets(db,run,names) {
+  const projectRoles=db.list('roles').filter(r=>r.projectId===run.projectId);
+  return [...new Map(names.map(name=>{
+    const target=name.trim().replace(/^@/,'');
+    const role=projectRoles.find(r=>r.id===target)||projectRoles.find(r=>r.name===target)||(isSupervisorName(target)?projectRoles.find(r=>r.systemSupervisor&&!r.platformAssistant):undefined);
+    if(!role)throw new Error(tr('home.targetRoleNotFoundUse'));
+    return [role.id,role];
+  })).values()];
+}
+
 export function createAgentCalls({db,calls,rooms,steering,online},run,input) {
   agentConversationInput(run,input);
   const kind=input.kind||'consult';
@@ -145,13 +182,7 @@ export function createAgentCalls({db,calls,rooms,steering,online},run,input) {
   const names=input.roles===undefined?[input.role]:input.roles;
   if(!Array.isArray(names)||!names.length||names.some(name=>typeof name!=='string'||!name.trim()))throw new Error(tr('wbTools.invalidCallTargets'));
   return db.transaction(()=>{
-    const projectRoles=db.list('roles').filter(r=>r.projectId===run.projectId);
-    const targets=[...new Map(names.map(name=>{
-      const target=name.trim().replace(/^@/,'');
-      const role=projectRoles.find(r=>r.id===target)||projectRoles.find(r=>r.name===target)||(isSupervisorName(target)?projectRoles.find(r=>r.systemSupervisor&&!r.platformAssistant):undefined);
-      if(!role)throw new Error(tr('home.targetRoleNotFoundUse'));
-      return [role.id,role];
-    })).values()];
+    const targets=callTargets(db,run,names);
     // Roles @-mentioned in a consultation or delegation are sent the same brief; a transfer or delivery keeps its one recipient.
     if(transfer&&targets.length!==1)throw new Error(tr('wbTools.invalidCallTargets'));
     if(transfer&&targets[0].id===run.roleId)throw new Error(tr('roleCalls.transferToSelf'));
