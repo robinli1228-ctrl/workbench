@@ -158,7 +158,12 @@ for (const [id, name, label] of [
   const el = document.querySelector(`#${id}`);
   if (el) { el.innerHTML = UI_ICON[name]; el.title = label; el.setAttribute('aria-label', label); }
 }
-const roleRefresh=createRoleRefresh({api,refreshState,getData:()=>({...app.data,roles:[...(app.data.supervisorRoles||[]),...app.data.roles]}),getProject:getCurrentProject,
+/** Use the chat's next-turn model without replacing the role ID used for activity and session lookups. */
+function currentChatRole(role) {
+  const choice=chatRoleModel(app.data.conversationRoleModels,role,app.selectedConversationId||role.projectId);
+  return choice ? {...role,model:choice.model,effort:choice.effort??null} : role;
+}
+const roleRefresh=createRoleRefresh({api,refreshState,getData:()=>({...app.data,roles:[...(app.data.supervisorRoles||[]),...app.data.roles]}),getProject:getCurrentProject,getProbeRole:currentChatRole,
   button:document.querySelector('#refresh-role-status'),feedback:document.querySelector('#role-refresh-feedback'),onUpdate:()=>renderRoles()});
 const liveScene=createLiveScene({api,getProjectId:()=>app.selectedProjectId,onNewSession:role=>nativeSessionUI.openNew({nodeId:role.nodeId,runtime:role.runtime}),onResumeSession:role=>openRoleTerminal(role)});
 const runOriginal=createHistoryViewer({api,inline:true});
@@ -989,7 +994,6 @@ function renderRoles() {
   }
   const nextCards=[];
   const project = getCurrentProject();
-  const conversationId=app.selectedConversationId||project?.id;
   const supervisor = project && app.data.supervisorRoles?.find(r => r.id === project.supervisorRoleId && r.projectId === project.id);
   if(project?.initialRoleOrder)roleOrder.seedInitialOrder(project.initialRoleOrder);
   // Home preserves device registration order; include offline devices so reconnects do not renumber clouds.
@@ -1017,10 +1021,10 @@ function renderRoles() {
   for (const role of roles) {
     const worker = app.data.workers.find(w => w.id === role.nodeId);
     const runtime = worker?.runtimes?.find(r => r.type === role.runtime);
-    const override=chatRoleModel(app.data.conversationRoleModels,role,conversationId);
-    const effective=override||role;
+    const effective=currentChatRole(role);
+    const check=roleRefresh.getCheck(effective);
     // Stale probes, expiring warm slots and quota resets can change the card without a new Home cursor.
-    const checked=Date.parse(roleRefresh.getCheck(role)?.report?.checkedAt);
+    const checked=Date.parse(check?.report?.checkedAt);
     for(const stamp of [checked,Date.parse(runtime?.checkedAt)]){
       clockBoundary(stamp+600001);clockBoundary(stamp-60000);
     }
@@ -1031,14 +1035,14 @@ function renderRoles() {
     clockBoundary(weeklyReset-86400000);clockBoundary(weeklyReset+3600001);
     // A warm process belongs to one role session (one chat); another chat's idle process does not let this chat continue warm.
     const warm=worker?.online && worker.warmSessions?.some(s=>s.roleId===role.id && (app.data.roleSessions||[]).some(session=>session.id===s.id) && Date.parse(s.idleUntil)>Date.now());
-    const activity = roleActivity(role, app.data.tasks || [], app.data.runs || [],{requests:app.data.requests||[],warm,worker:worker||null,check:roleRefresh.getCheck(role)});
+    const activity = roleActivity(effective, app.data.tasks || [], app.data.runs || [],{requests:app.data.requests||[],warm,worker:worker||null,check});
     const configured = activity.tone !== 'setup';
     const isSupervisor=role.id===project.supervisorRoleId;
     const displayName=isSupervisor?t('Manager@@roleCard'):role.name;
     const candidates=(app.data.runs||[]).filter(r=>r.roleId===role.id&&!r.switchOperationId).sort((a,b)=>Number(!['succeeded','failed','interrupted'].includes(b.status))-Number(!['succeeded','failed','interrupted'].includes(a.status))||Date.parse(b.createdAt)-Date.parse(a.createdAt));
     const takeover=(app.data.terminalSessions||[]).find(s=>s.projectId===role.projectId&&s.nodeId===role.nodeId);
-    const context=configured?roleContextRing(role,app.data):null;
-    const signature=JSON.stringify([getLanguage(),project.id,isSupervisor,role,override,worker,activity,context?.outerHTML,takeover,candidates[0]?.id,cloudNumbers.get(role.nodeId)]);
+    const context=configured?roleContextRing(effective,app.data):null;
+    const signature=JSON.stringify([getLanguage(),project.id,isSupervisor,effective,worker,activity,context?.outerHTML,takeover,candidates[0]?.id,cloudNumbers.get(role.nodeId)]);
     const previous=roleCards.get(role.id);
     if(!clockExpired&&previous?.signature===signature){nextCards.push(previous.node);continue;}
     const card = create('article', `worker-card role-card is-${activity.tone}${role.enabled ? '' : ' disabled'}${isSupervisor?' is-supervisor':''}`);

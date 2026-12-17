@@ -1,4 +1,4 @@
-const CACHE = 'agent-workbench-static-v242-chat-settings';
+const CACHE = 'agent-workbench-static-v243-chat-role-probe';
 const STATIC = [
   '/render-budget.js', '/device-transport.js',
   '/native-side-ask.js', '/group-side-ask.js', '/source-sync-audit.js',

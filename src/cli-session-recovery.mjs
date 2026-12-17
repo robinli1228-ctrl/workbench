@@ -10,10 +10,20 @@ const hash=value=>createHash('sha256').update(JSON.stringify(value)).digest('hex
 const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 const processRows=()=>execFileSync('ps',['-axo','pid=,ppid=,pgid='],{encoding:'utf8',timeout:3000,maxBuffer:1024*1024}).trim().split('\n').map(line=>line.trim().split(/\s+/).map(Number));
 const exec=promisify(execFile);
+
+/** A retired driver's PGID can be reused. Completion alone never releases a retained driver or a tracked child. */
+function needsGroupCheck(run){
+  const proof=run.processIdentity;
+  if(!proof?.pid||proof.pgid!==proof.pid)return false;
+  const retired=terminal.has(run.status)&&run.driverState==='exited'&&run.processSettled===true
+    &&run.pid===null&&run.previousPid===proof.pid&&run.runtimeRetained===false&&!run.driverStopProcesses?.length;
+  return !retired;
+}
+
 /** One bounded no-argument process snapshot serves Q; Linux startup ticks remain PID-reuse proof. */
 async function driverProcessFacts(records){
   const {stdout}=await exec('ps',['-axo','pid=,ppid=,uid=,pgid=,lstart=,stat='],{encoding:'utf8',timeout:3000,maxBuffer:1024*1024,env:{...process.env,LC_ALL:'C'}});
-  const facts=new Map(),groups=new Set(records.filter(r=>r.processIdentity&&r.processIdentity.pgid===r.processIdentity.pid).map(r=>r.processIdentity.pgid));
+  const facts=new Map(),groups=new Set(records.filter(needsGroupCheck).map(r=>r.processIdentity.pgid));
   const selected=new Set(records.flatMap(r=>[r.pid,...(r.driverStopProcesses||[]).map(p=>p.pid)]).filter(Boolean));
   for(const line of stdout.trim().split('\n')){
     const m=line.trim().match(/^(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s+(\w{3}\s+\w{3}\s+\d{1,2}\s+\d{2}:\d{2}:\d{2}\s+\d{4})\s+(\S+)$/);
@@ -103,7 +113,7 @@ export class CliSessionRecovery {
       const associated=original&&original.projectId===run.projectId&&original.roleId===run.roleId&&original.roleSessionId===(run.roleSessionId||null)
         &&original.nativeSessionId===run.nativeSession?.id&&original.runtime===run.nativeSession?.runtime;
       const keys=[{pid:run.pid,proof:original,child:false},...(run.driverStopProcesses||[]).filter(p=>p.pid!==run.pid).map(proof=>({pid:proof.pid,proof,child:true}))];
-      if(associated&&original.pgid===original.pid){
+      if(associated&&needsGroupCheck(run)){
         const root=identity(original.pid),anchor=keys.some(({proof})=>{const current=identity(proof?.pid);return sameProcessIdentity(current,proof)&&current.pgid===original.pgid;});
         // Without a surviving startup proof, group membership blocks dispatch but does not authorize killing.
         if(!root||root.unknown||sameProcessIdentity(root,original))for(const[pid,,pgid]of rows())if(pgid===original.pgid&&!keys.some(k=>k.pid===pid)){

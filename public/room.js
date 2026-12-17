@@ -38,7 +38,7 @@ export function longTextFileName(text) {
 }
 
 /** Refresh real terminal processes before CLI probes; stale takeover receipts let the original queued work continue. */
-export function createRoleRefresh({api,refreshState,getData,getProject,button,feedback,onUpdate=()=>{}}) {
+export function createRoleRefresh({api,refreshState,getData,getProject,getProbeRole=role=>role,button,feedback,onUpdate=()=>{}}) {
   let busy=false;
   const notices=new Map(),checks=new Map(),terminalChecks=new Map();
   const binding=role=>JSON.stringify([role.nodeId,role.runtime,role.model]);
@@ -65,7 +65,8 @@ export function createRoleRefresh({api,refreshState,getData,getProject,button,fe
   async function refresh() {
     const project=getProject();
     if(busy||!project||!rolesFor(project.id).length)return;
-    const roles=rolesFor(project.id),workers=getData().workers||[],groups=new Map();
+    // Capture the selected model before awaiting device reports. A late result must match the card's current binding.
+    const roles=rolesFor(project.id).map(getProbeRole),workers=getData().workers||[],groups=new Map();
     for(const role of roles){const group=groups.get(role.nodeId)||[];group.push(role);groups.set(role.nodeId,group);}
     busy=true;notices.set(project.id,'Refreshing CLI status and remaining quota…');for(const role of roles)setCheck(role,{state:'checking'});update();onUpdate();
     const warnings=[];let checked=0,retried=0,terminalSummary='';
