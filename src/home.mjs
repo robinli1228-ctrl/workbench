@@ -18,7 +18,7 @@ import { WebSocketServer } from 'ws';
 import { Store, terminal } from './store.mjs';
 import {ProjectTeamCopy,projectCopyView} from './project-team-copy.mjs';
 import {ConversationTasks} from './conversation-tasks.mjs';
-import {GroupConversations,conversationIdOf,conversationView,agentConversationInput,resolveConversationId,assertConversationRecord,groupConversationIdOfSession} from './group-conversations.mjs';
+import {GroupConversations,conversationNotes,conversationIdOf,conversationView,agentConversationInput,resolveConversationId,assertConversationRecord,groupConversationIdOfSession} from './group-conversations.mjs';
 import {assertAgentSender} from './agent-bridge.mjs';
 import {freezeExecutionConfiguration,launchConfiguration,supportsMinimalInstructions,instructionProtocolIssue} from './execution-configuration.mjs';
 import {validateCliCapacity,reservedTerminalSlots,registrationCapacity} from './device-capacity.mjs';
@@ -308,7 +308,7 @@ function nativeTaskList(projects,{project,chat,status}) {
   if(!chosen.length)throw new Error(tr('wbCli.nativeHistoryProject',{projects:projects.map(p=>p.name).join(', ')||'-'}));
   const name=id=>id?db.get('roles',id)?.name||id:null,tasks=[];let chatFound=!chat;
   for(const p of chosen){
-    const chats=new Map(db.listProject('groupConversations',p.id).map(c=>[c.id,c.title]));
+    const chats=new Map(new GroupConversations(db).list(p.id).map(c=>[c.id,c.title]));
     for(const t of db.listProject('conversationTasks',p.id)){
       if(status==='all'?false:status?t.status!==status:['done','cancelled'].includes(t.status))continue;
       const title=chats.get(t.conversationId)||null;if(chat&&t.conversationId!==chat&&title!==chat)continue;chatFound=true;
@@ -317,7 +317,7 @@ function nativeTaskList(projects,{project,chat,status}) {
         ...(steps.length?{step:`${Math.min(t.plan.currentStep+1,steps.length)}/${steps.length}`,stepsDone:steps.filter(s=>s.status==='done').length}:{}),updatedAt:t.updatedAt});
     }
   }
-  if(!chatFound&&!chosen.some(p=>db.listProject('groupConversations',p.id).some(c=>c.id===chat||c.title===chat)))throw new Error(tr('wbCli.nativeHistoryChat',{chats:chosen.flatMap(p=>db.listProject('groupConversations',p.id).map(c=>c.title)).join(', ')||'-'}));
+  if(!chatFound&&!chosen.some(p=>new GroupConversations(db).list(p.id).some(c=>c.id===chat||c.title===chat)))throw new Error(tr('wbCli.nativeHistoryChat',{chats:chosen.flatMap(p=>new GroupConversations(db).list(p.id).map(c=>c.title)).join(', ')||'-'}));
   // The most recently changed 200; count says how many there are.
   return {count:tasks.length,tasks:tasks.sort((a,b)=>String(a.updatedAt).localeCompare(String(b.updatedAt))).slice(-200)};
 }
@@ -919,6 +919,13 @@ const server = http.createServer(async (req, res) => {
         const effective=rooms.setConversationRoleModel(projectId,conversationId,roleId,input);
         change();scheduleChat();return json(res,effective);
       }
+      const chatSettings=pathname.match(/^\/api\/projects\/([^/]+)\/conversations\/([^/]+)\/settings$/);
+      if(chatSettings&&['GET','PUT'].includes(req.method)){
+        const [,projectId,conversationId]=chatSettings,chats=new GroupConversations(db);
+        if(req.method==='GET')return json(res,chats.settings(projectId,conversationId));
+        const saved=chats.updateSettings(projectId,conversationId,await body(req));
+        change();return json(res,saved);
+      }
       const conversationsRoute=pathname.match(/^\/api\/projects\/([^/]+)\/conversations$/);
       const copyPreviewRoute=pathname.match(/^\/api\/projects\/([^/]+)\/team-copy\/preview$/);
       if(copyPreviewRoute&&req.method==='GET')return json(res,projectTeamCopy.preview(copyPreviewRoute[1],{sourceConversationId:url.searchParams.get('sourceConversationId')??undefined,roleOrder:url.searchParams.has('roleOrder')?JSON.parse(url.searchParams.get('roleOrder')):undefined}));
@@ -1375,8 +1382,8 @@ const server = http.createServer(async (req, res) => {
           if(b.action==='tasks')return json(res,nativeTaskList(projects,{project:wanted,chat:typeof b.chat==='string'?b.chat.trim():'',status:b.status}));
           const project=wanted?projects.find(p=>p.id===wanted||p.name===wanted):projects.length===1?projects[0]:null;
           if(!project)throw new Error(tr('wbCli.nativeHistoryProject',{projects:projects.map(p=>p.name).join(', ')||'-'}));
-          const chat=typeof b.chat==='string'&&b.chat.trim()?db.listProject('groupConversations',project.id).find(c=>c.id===b.chat.trim()||c.title===b.chat.trim()):null;
-          if(typeof b.chat==='string'&&b.chat.trim()&&!chat)throw new Error(tr('wbCli.nativeHistoryChat',{chats:db.listProject('groupConversations',project.id).map(c=>c.title).join(', ')||'-'}));
+          const chat=typeof b.chat==='string'&&b.chat.trim()?new GroupConversations(db).list(project.id).find(c=>c.id===b.chat.trim()||c.title===b.chat.trim()):null;
+          if(typeof b.chat==='string'&&b.chat.trim()&&!chat)throw new Error(tr('wbCli.nativeHistoryChat',{chats:new GroupConversations(db).list(project.id).map(c=>c.title).join(', ')||'-'}));
           const {action,project:_project,chat:_chat,caller:_caller,...input}=b,conversationId=chat?.id;
           if(action==='read')return json(res,{project:project.name,...new History(db,{index:historyIndex}).read(project.id,{kind:'auto',id:input.id,offset:input.offset,version:input.version,conversationId,...(input.at!==undefined?{at:input.at}:{})})});
           if(action!=='search')throw new Error(tr('wbCli.nativeHistoryUsage'));
@@ -1424,7 +1431,7 @@ const server = http.createServer(async (req, res) => {
           const chat=conversationIdOf(run);
           peers.otherChats=db.activeRuns().filter(r=>r.projectId===run.projectId&&conversationIdOf(r)!==chat&&!terminal.has(r.status)).map(r=>({roleId:r.roleId,
             roleName:r.roleSnapshot?.name||db.get('roles',r.roleId)?.name||r.roleId,ownRole:r.roleId===run.roleId,
-            chat:db.get('groupConversations',conversationIdOf(r))?.title||db.get('projects',r.projectId)?.name||conversationIdOf(r),nodeId:r.nodeId,status:r.status,updatedAt:r.updatedAt||null}));
+            chat:db.get('groupConversations',conversationIdOf(r))?.title||db.get('projects',r.projectId)?.defaultChatTitle||db.get('projects',r.projectId)?.name||conversationIdOf(r),nodeId:r.nodeId,status:r.status,updatedAt:r.updatedAt||null}));
           return json(res,peers);
         }
         // Independent-review isolation is applied to the data the read tools see, before search, pagination or summaries.
@@ -1833,7 +1840,7 @@ const server = http.createServer(async (req, res) => {
           const info=await workerQuery(claim,'terminal_new',{id:claim.id,projectId,roleId,nodeId:role.nodeId,workspace,
             roleSettings:{runtime:role.runtime,model:role.model,effort:role.effort||null,name:role.name,instructions:role.instructions||'',...(role.permissionScope?{permissionScope:role.permissionScope}:{})},
             platformPrompt:settings.platformPrompt,supervisorPrompt:role.systemSupervisor&&!role.platformAssistant?settings.supervisorPrompt:'',
-            projectNotes:projectNotesText(db.get('projects',projectId)?.description)},30000);
+            projectNotes:projectNotesText(conversationNotes(db,projectId,conversationId).description)},30000);
           const identityFile=b.useLocalSshKey===true&&process.platform==='darwin'&&device?(await credentials.get(device.id))?.keyPath:null;
           const command=terminalCommand(info,device||null,identityFile),value=terminalLaunchView({...claim,...info,status:'prepared',command});
           publishNewTerminal(db,claim,value);change();return json(res,value);

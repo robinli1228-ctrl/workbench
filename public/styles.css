@@ -2011,6 +2011,8 @@ dialog.role-switch-dialog { width: min(640px, calc(100vw - 32px)); }
 #settings-page :is(.workspace-note, .settings-value, .settings-overview-subline):not(dialog *) { color: #656c7d; font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }
 #settings-page .settings-overview-subline { margin: 0; }
 #settings-page :is(.form-grid, .supervisor-defaults):not(dialog *) { gap: 16px 20px; }
+#shared-project-settings > summary { cursor: pointer; padding: 14px 20px; font-size: 14px; font-weight: 600; }
+#settings-page #chat-info-form textarea:read-only { background: var(--surface-muted, #f6f7f8); color: var(--muted); }
 #settings-page #project-settings-form { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 #settings-page label:not(dialog *) { color: #4f5668; font-size: 12px; font-weight: 550; }
 #settings-page :is(input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]), textarea):not(dialog *) { min-width: 0; max-width: 100%; border: 1px solid #dce2ed; border-radius: 10px; color: var(--ink); background: #fff; font-size: 14px; font-weight: 400; box-shadow: none; }

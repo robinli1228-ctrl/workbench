@@ -1,5 +1,6 @@
 import {createHash} from 'node:crypto';
 import {tr} from './i18n.mjs';
+import {PROJECT_NOTES_LIMIT} from './platform-prompts.mjs';
 
 /** Historical records belong to the original project chat without rewriting history. */
 export const conversationIdOf = record => record?.conversationId || record?.projectId;
@@ -13,6 +14,19 @@ export function resolveConversationId(db,projectId,value) {
   if(value===undefined||value===projectId)return projectId;
   if(typeof value!=='string'||!value||db.get('groupConversations',value)?.projectId!==projectId)throw new Error(tr('conversations.invalid'));
   return value;
+}
+
+// An explicit empty description suppresses inherited notes. Never infer a chat from a shared path.
+export function conversationNotes(db,projectId,conversationId=projectId) {
+  const project=db.get('projects',projectId);
+  const saved=db.get('conversationNotes',conversationId);
+  const own=saved?.projectId===projectId?saved:null;
+  return {
+    description:own?.description??project?.description??'',
+    inherit:own?.description===undefined,
+    autoNotes:own?.autoNotes??(project?.autoNotes!==false),
+    notesAutoAt:own?.notesAutoAt??null
+  };
 }
 
 /** Legacy chats inherit the project role until the user selects a model for that chat. */
@@ -76,7 +90,39 @@ export class GroupConversations {
   list(projectId){
     resolveConversationId(this.db,projectId);
     const project=this.db.get('projects',projectId);
-    return [{id:projectId,projectId,title:project.name,createdAt:project.createdAt,isDefault:true},...this.db.listProject('groupConversations',projectId)];
+    return [{id:projectId,projectId,title:project.defaultChatTitle||project.name,createdAt:project.createdAt,isDefault:true},...this.db.listProject('groupConversations',projectId)];
+  }
+  // Read only on demand. Do not add the notes of every chat to the workspace refresh.
+  settings(projectId,conversationId){
+    if(!conversationId)throw new Error(tr('conversations.invalid'));
+    resolveConversationId(this.db,projectId,conversationId);
+    const project=this.db.get('projects',projectId);
+    const title=conversationId===projectId?project.defaultChatTitle||project.name:this.db.get('groupConversations',conversationId).title;
+    const info={projectId,conversationId,title,...conversationNotes(this.db,projectId,conversationId)};
+    const revision=createHash('sha256').update(JSON.stringify(info)).digest('hex');
+    return {...info,revision};
+  }
+  /** Update only the named chat. A stale dialog must not overwrite an edit or automatic update. */
+  updateSettings(projectId,conversationId,input){
+    return this.db.transaction(()=>{
+      const current=this.settings(projectId,conversationId);
+      if(input.revision!==current.revision)throw new Error(tr('conversations.staleSettings'));
+      const title=typeof input.title==='string'?input.title.trim():'';
+      if(!title||title.length>80)throw new Error(tr('conversations.invalidTitle'));
+      if(typeof input.inherit!=='boolean'||typeof input.autoNotes!=='boolean'||(!input.inherit&&
+        (typeof input.description!=='string'||input.description.length>PROJECT_NOTES_LIMIT)))throw new Error(tr('conversations.invalidRequest'));
+      if(title!==current.title){
+        if(conversationId===projectId)this.db.put('projects',{...this.db.get('projects',projectId),defaultChatTitle:title});
+        else this.db.put('groupConversations',{...this.db.get('groupConversations',conversationId),title});
+      }
+      if(input.inherit!==current.inherit||(!input.inherit&&input.description!==current.description)||input.autoNotes!==current.autoNotes){
+        const saved={id:conversationId,projectId,autoNotes:input.autoNotes};
+        if(!input.inherit)saved.description=input.description;
+        if(current.notesAutoAt&&!input.inherit&&current.description===input.description)saved.notesAutoAt=current.notesAutoAt;
+        this.db.put('conversationNotes',saved);
+      }
+      return this.settings(projectId,conversationId);
+    });
   }
   create(projectId,{requestId,sourceConversationId,title}={}){
     return this.db.transaction(()=>{

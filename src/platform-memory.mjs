@@ -1,4 +1,5 @@
 import { randomUUID, createHash } from 'node:crypto';
+import { conversationNotes } from './group-conversations.mjs';
 import { tr, isMessage } from './i18n.mjs';
 import OpenCC from 'opencc-js';
 import { executionText } from './input-language.mjs';
@@ -97,7 +98,7 @@ function sinceValue(value) {
 export class PlatformMemory {
   constructor(db, { clock = () => new Date() } = {}) { this.db = db; this.clock = clock; }
 
-  #chatName(projectId, conversationId) { return conversationId === projectId ? this.db.get('projects', projectId)?.name || null : this.db.get('groupConversations', conversationId)?.title || null; }
+  #chatName(projectId, conversationId) { return conversationId === projectId ? this.db.get('projects', projectId)?.defaultChatTitle || this.db.get('projects', projectId)?.name || null : this.db.get('groupConversations', conversationId)?.title || null; }
   #deviceName(nodeId) { return nodeId ? this.db.get('workers', nodeId)?.name || nodeId : ''; }
   /** Device and project names for a whole pass, read once instead of per entry. */
   #names() {
@@ -364,12 +365,15 @@ export class PlatformMemory {
     known = [...known];let agents = agentsMd ? clipBytes(agentsMd, AGENTS_BYTES) : null;
     // The project notes every role already gets are not organized into memory again. With notes kept automatically (the
     // project's switch, on by default) the organizer also sees what roles already get, so the notes do not repeat it.
-    const project = this.db.get('projects', batch.projectId), projectNotes = projectNotesText(project?.description) || null;
+    const project = this.db.get('projects', batch.projectId);
+    const chatNotes = conversationNotes(this.db, batch.projectId, batch.conversationId);
+    const projectNotes = projectNotesText(chatNotes.description) || null;
     // Notes already over the limit are left to the person: the model would see only their start and drop the rest.
-    const notesAuto = Boolean(project) && project.autoNotes !== false && String(project.description ?? '').trim().length <= PROJECT_NOTES_LIMIT;
+    const notesAuto = Boolean(project) && chatNotes.autoNotes && chatNotes.description.trim().length <= PROJECT_NOTES_LIMIT;
     let platformPrompt = notesAuto ? clipBytes(normalizePlatformSettings(this.db.get('settings', 'main')).platformPrompt || '', PLATFORM_PROMPT_BYTES) || null : null;
     let roles = notesAuto ? this.#roleInstructions(batch.projectId) : null;
-    batch.notesBase = notesAuto ? String(project.description ?? '') : null;
+    batch.notesInherited = chatNotes.inherit;
+    batch.notesBase = notesAuto ? chatNotes.description : null;
     const build = () => executionText('platformMemory.organizerPrompt', { input: JSON.stringify({ types: MEMORY_TYPES, clis: MEMORY_RUNTIMES, devices, project: project?.name || null, chat: batch.conversation, notesAuto, projectNotes, platformPrompt, roles, agentsMd: agents, known, messages: batch.messages }) });
     let prompt = build();
     // JSON escaping can push a full batch past the argument limit; drop context before any message. What is there only to
@@ -451,14 +455,24 @@ export class PlatformMemory {
    */
   #acceptNotes(batch, notes, iso) {
     if (typeof notes !== 'string' || batch.notesBase === null || batch.notesBase === undefined) return false;
-    const project = this.db.get('projects', batch.projectId), next = notes.trim();
+    const {projectId,conversationId}=batch;
+    const owner=this.db.get('projects',projectId);
+    if(!owner||!conversationId||(conversationId!==projectId&&this.db.get('groupConversations',conversationId)?.projectId!==projectId))return false;
+    const project=conversationNotes(this.db,projectId,conversationId), next=notes.trim();
+    if(project.inherit!==batch.notesInherited)return false;
     if (!project || project.autoNotes === false || String(project.description ?? '') !== batch.notesBase) return false;
     if (!next || next.length > PROJECT_NOTES_LIMIT || next === String(project.description ?? '').trim()) return false;
     // The notes are kept, not rewritten: an answer that drops most of their lines is refused.
     const lines = text => String(text).split('\n').map(line => line.trim()).filter(Boolean);
     const before = lines(project.description ?? ''), after = new Set(lines(next));
     if (before.length >= 3 && before.filter(line => after.has(line)).length < before.length / 2) return false;
-    this.db.put('projects', { ...project, description: next, notesAutoAt: iso, updatedAt: iso });
+    // Preserve single-chat project defaults. Once a sibling exists, even the original chat writes only its own notes.
+    const own=this.db.get('conversationNotes',conversationId);
+    if(conversationId===projectId&&!own&&!this.db.listProject('groupConversations',projectId).length){
+      this.db.put('projects',{...owner,description:next,notesAutoAt:iso,updatedAt:iso});
+    }else{
+      this.db.put('conversationNotes',{...own,id:conversationId,projectId,description:next,notesAutoAt:iso});
+    }
     return true;
   }
 

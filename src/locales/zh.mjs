@@ -72,6 +72,7 @@ export default Object.freeze({
   'conversations.recordMismatch': '这条记录属于其他群聊。',
   'conversations.systemProject': '系统配置项目不能新建群聊。',
   'conversations.invalidRequest': '新建请求必须使用独立的 UUID。',
+  'conversations.staleSettings': '群聊设置已更新，请重新打开设置后再保存。',
   'conversations.invalidTitle': '群聊名称须包含 1 至 80 个字符。',
   'conversations.retryConflict': '此新建请求已使用过，重试参数不一致。',
   'sourceSync.cleanupFailed': '清理已不在同步范围内的记录失败',

@@ -1,5 +1,6 @@
 import {createHash} from 'node:crypto';
 import {normalizePlatformSettings,projectNotesText} from './platform-prompts.mjs';
+import {conversationIdOf,conversationNotes} from './group-conversations.mjs';
 import {dependencySnapshot} from './coordination-wait.mjs';
 import {tr} from './i18n.mjs';
 
@@ -56,7 +57,7 @@ export function freezeExecutionConfiguration(db,runId,{refresh=false}={}) {
     // The fixed supervisor's internal role text is maintained setup guidance, not its user-editable prompt.
     const roleInstructions=run.roleSnapshot?.systemSupervisor&&!run.roleSnapshot.platformAssistant?'':role.instructions??'';
     // The project notes every role of the project gets, frozen with the rest for this turn.
-    const project=db.get('projects',run.projectId),projectNotes=projectNotesText(project?.description);
+    const projectNotes=projectNotesText(conversationNotes(db,run.projectId,conversationIdOf(run)).description);
     const snapshot={runId,roleId:run.roleId,roleRevision:role.revision||1,roleInstructions,projectNotes,
       platformPrompt:settings.platformPrompt,supervisorPrompt:run.roleSnapshot?.systemSupervisor&&!run.roleSnapshot.platformAssistant?settings.supervisorPrompt:'',
       platformSavedAt:settings.promptsUpdatedAt||null,versions:{role:version(roleInstructions),platform:version(settings.platformPrompt),project:version(projectNotes),supervisor:version(run.roleSnapshot?.systemSupervisor?settings.supervisorPrompt:'')},
