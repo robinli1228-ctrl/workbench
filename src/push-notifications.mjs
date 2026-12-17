@@ -100,7 +100,8 @@ export class PushNotifications {
   #chatName(projectId, conversationId) {
     const project = this.db.get('projects', projectId);
     const group = conversationId && conversationId !== projectId ? this.db.get('groupConversations', conversationId) : null;
-    return [project?.name, group?.title].filter(Boolean).join(' · ') || tr('push.appName');
+    const title = conversationId === projectId ? project?.defaultChatTitle : group?.title;
+    return [project?.name, title !== project?.name && title].filter(Boolean).join(' · ') || tr('push.appName');
   }
 
   /** Reads what arrived since the cursor and queues the notifications; returns how many were queued. */

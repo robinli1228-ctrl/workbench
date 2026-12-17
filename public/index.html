@@ -149,17 +149,29 @@
             <section class="settings-panel" data-settings-panel="project" id="settings-project-panel" hidden>
               <div class="project-settings-body">
                 <div id="project-panel-basic" data-project-settings-panel="basic" data-layout="list" role="tabpanel" aria-labelledby="project-tab-basic" tabindex="0">
-                <section class="settings-list project-basic-settings" aria-labelledby="project-basic-heading">
-                  <header class="settings-list-head"><div><h3 id="project-basic-heading">Basic information</h3><p>Role and project settings apply to every chat in this project</p></div></header>
+                <section class="settings-list" aria-labelledby="chat-info-heading">
+                  <header class="settings-list-head"><div><h3 id="chat-info-heading">Current group chat</h3><p>Changes here apply only to this chat.</p></div></header>
+                  <form id="chat-info-form" class="form-grid settings-list-form" hidden>
+                    <label class="full-width">Chat title<input name="title" required maxlength="80"></label>
+                    <label class="checkbox-label full-width"><input name="inherit" type="checkbox">Use the project description</label>
+                    <label class="full-width">Chat description<textarea name="description" rows="4" maxlength="4000"></textarea></label>
+                    <label class="checkbox-label full-width"><input name="autoNotes" type="checkbox">Organize this chat’s notes automatically</label>
+                    <div class="form-actions full-width"><button type="submit" class="primary">Save chat settings</button></div>
+                  </form>
+                  <p class="settings-list-note" role="status" id="chat-info-feedback" hidden></p>
+                </section>
+                <details class="settings-list project-basic-settings" id="shared-project-settings">
+                  <summary>Shared project settings</summary>
+                  <p class="settings-list-note">The project description applies to chats without their own notes.</p>
                   <form id="project-settings-form" class="form-grid settings-list-form">
                     <label>Project name<input name="name" required maxlength="80"></label>
                     <label>Project folder name<input id="project-folder-name" readonly></label>
                     <label class="full-width">Project description<textarea name="description" rows="3" maxlength="12000" aria-describedby="project-notes-count"></textarea></label><small id="project-notes-count" class="project-notes-count full-width"></small>
                                       </form>
-                  <div class="settings-row" id="project-notes-auto-row"><span class="settings-row-label">Organize project notes automatically<small id="project-notes-auto-note">Each day, memory organizing adds the rules agreed in group chats</small></span><span class="settings-row-value"></span>
-                    <label class="settings-switch" title="Organize project notes automatically"><input type="checkbox" id="project-notes-auto" aria-label="Organize project notes automatically"><span aria-hidden="true"></span></label></div>
+                  <div class="settings-row" id="project-notes-auto-row"><span class="settings-row-label">Default for automatic note updates<small id="project-notes-auto-note">Applies to chats without a separate setting</small></span><span class="settings-row-value"></span>
+                    <label class="settings-switch" title="Default for automatic note updates"><input type="checkbox" id="project-notes-auto" aria-label="Default for automatic note updates"><span aria-hidden="true"></span></label></div>
                   <p id="project-settings-feedback" class="settings-list-note" role="status" hidden></p>
-                </section>
+                </details>
                 <section class="settings-list" id="project-group-actions" aria-labelledby="project-actions-heading" hidden>
                   <header class="settings-list-head"><div><h3 id="project-actions-heading">Project actions</h3></div></header>
                   <div class="settings-row"><span class="settings-row-label">Branch into new project<small>Choose a name and working folder</small></span><span class="settings-row-value"></span><button id="branch-group-chat" class="secondary" type="button">Branch</button></div>

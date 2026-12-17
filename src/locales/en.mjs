@@ -72,6 +72,7 @@ export default Object.freeze({
   'conversations.recordMismatch': 'This record belongs to a different group conversation.',
   'conversations.systemProject': 'System configuration projects cannot create group conversations.',
   'conversations.invalidRequest': 'A distinct UUID creation request ID is required.',
+  'conversations.staleSettings': 'Chat settings changed. Reopen settings before saving.',
   'conversations.invalidTitle': 'Chat title must contain 1 to 80 characters.',
   'conversations.retryConflict': 'This creation request was already used with different arguments.',
   'sourceSync.cleanupFailed': 'Cleaning up records that left the sync scope failed',

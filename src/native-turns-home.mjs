@@ -9,6 +9,7 @@ import { assertNativeSessionIdle } from './native-sessions.mjs';
 import { nativeTerminalProject, projectTerminalLock } from './terminal-resume.mjs';
 import {folderAccessFor,nativeFolderAccess} from './folder-access.mjs';
 import {createHomeSideAsks} from './native-side-ask-home.mjs';
+import {conversationNotes,groupConversationIdOfSession} from './group-conversations.mjs';
 import { projectNotesText } from './platform-prompts.mjs';
 import {groupSideAskSource,groupSideAskPreviousSource} from './group-side-ask.mjs';
 import {NativeAgentSwitches} from './native-agent-switch.mjs';
@@ -69,7 +70,12 @@ export function createHomeNativeTurns({db,dataDir,send,online,change,busy=()=>fa
     closed(nodeId,m){const s=db.get('terminalSessions',m.leaseId);if(s&&s.nodeId===nodeId){db.put('terminalSessions',{...s,status:'released',processState:'released',releasedAt:new Date().toISOString()});finishTurns(nodeId,m.runtime,m.sessionId);}}
   };
   // A session in a project gets its project notes with the page instructions.
-  const projectNotesFor=identity=>{const id=nativeSessionProjectId(db,sessionRecord?.(identity.nodeId,identity.runtime,identity.sessionId),identity);return id?projectNotesText(db.get('projects',id)?.description):'';};
+  const projectNotesFor=identity=>{
+    const id=nativeSessionProjectId(db,sessionRecord?.(identity.nodeId,identity.runtime,identity.sessionId),identity);
+    if(!id)return '';
+    const owners=new Set(db.listProject('roleSessions',id).filter(s=>!s.historyClearedAt&&s.runtime===identity.runtime&&s.nativeSessionId===identity.sessionId&&s.nodeId===identity.nodeId).map(groupConversationIdOfSession));
+    return projectNotesText(owners.size===1?conversationNotes(db,id,[...owners][0]).description:db.get('projects',id)?.description);
+  };
   const turns=new NativeTurnsHome({db,attachments,send,online,change,leases,gitCredential,fsFenced,projectNotesFor});
   /** User sends and steers refresh live ownership, never infer that a process exited from an old failed turn. */
   async function refresh(nodeId,runtime,sessionId){

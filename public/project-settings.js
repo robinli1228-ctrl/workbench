@@ -212,10 +212,79 @@ export function projectSettings({ api, getData, getProject, getConversationId=()
     projectForm.elements.root.value = path; projectForm.dispatchEvent(new Event('input', { bubbles: true }));
   }));
 
+  // Keep chat edits out of the project auto-save form. A late response belongs only to the dialog that requested it.
+  const chatForm = document.querySelector('#chat-info-form'), chatStatus = document.querySelector('#chat-info-feedback');
+  const chatFields = chatForm.elements;
+  let editingChat;
+  function currentChat(scope) {
+    return scope === editingChat && scope.projectId === getProject()?.id && scope.conversationId === (getConversationId() || scope.projectId);
+  }
+  function chatFeedback(message) {
+    chatStatus.textContent = message;
+    chatStatus.hidden = !message;
+  }
+  function fillChat(scope, info) {
+    scope.info = info;
+    chatFields.title.value = info.title;
+    chatFields.inherit.checked = info.inherit;
+    chatFields.description.readOnly = info.inherit;
+    chatFields.description.value = info.description;
+    chatFields.autoNotes.checked = info.autoNotes;
+    chatForm.hidden = false;
+    chatForm.querySelector('button').disabled = false;
+  }
+  async function openChatInfo(projectId) {
+    const conversationId = getConversationId() || projectId;
+    const scope = editingChat = { projectId, conversationId,
+      path: '/api/projects/' + encodeURIComponent(projectId) + '/conversations/' + encodeURIComponent(conversationId) + '/settings' };
+    chatForm.hidden = true;
+    chatFeedback(t('Loading…'));
+    try {
+      const info = await api(scope.path);
+      if (!currentChat(scope)) return;
+      fillChat(scope, info);
+      chatFeedback('');
+    } catch (error) { if (currentChat(scope)) chatFeedback(error.message); }
+  }
+  chatFields.inherit.onchange = () => {
+    const area = chatFields.description;
+    area.readOnly = chatFields.inherit.checked;
+    if (area.readOnly) {
+      editingChat.draft = area.value;
+      area.value = getProject().description || '';
+    } else {
+      area.value = editingChat.draft ?? area.value;
+      area.focus();
+    }
+  };
+  chatForm.oninput = () => chatFeedback('');
+  chatForm.onsubmit = async event => {
+    event.preventDefault();
+    const scope = editingChat;
+    if (!scope?.info || scope.saving || !currentChat(scope)) return;
+    const json = {revision:scope.info.revision, title:chatFields.title.value.trim(), inherit:chatFields.inherit.checked,
+      description:chatFields.description.value, autoNotes:chatFields.autoNotes.checked};
+    scope.saving = true;
+    chatForm.inert = true;
+    try {
+      const result = await api(scope.path, {method:'PUT',json});
+      if (currentChat(scope)) {
+        delete scope.draft;
+        fillChat(scope, result);
+        chatFeedback(t('Saved'));
+      }
+      await refreshState({quiet:true});
+    } catch (error) { if (currentChat(scope)) chatFeedback(error.message); }
+    finally { scope.saving = false; if (editingChat === scope) chatForm.inert = false; }
+  };
+
   function prepareSettings() {
     const p = getProject(); if (!p) return;
     busy = false;
     settingsId = p.id;
+    document.querySelector('#shared-project-settings').open = false;
+    chatForm.inert = false;
+    void openChatInfo(p.id);
     void loadFollowup();
     concurrentFeedback.hidden=true;showConcurrent();
     form.elements.name.value = p.name || '';
@@ -230,7 +299,7 @@ export function projectSettings({ api, getData, getProject, getConversationId=()
     return true;
   }
   document.querySelector('#show-project-settings').addEventListener('click', () => {
-    if (prepareSettings()) openSettings('project');
+    if (getProject()) openSettings('project');
   });
   form.addEventListener('input', () => { feedback.hidden = true; });
 
@@ -257,7 +326,7 @@ export function projectSettings({ api, getData, getProject, getConversationId=()
   function notesCount() {
     if (!notesNote) return;
     const count = form.elements.description.value.length, over = count > NOTES_LIMIT;
-    notesNote.textContent = t(over ? 'Sent to every role in this project · {count}/{limit}; the part over the limit is not sent' : 'Sent to every role in this project · {count}/{limit}', { count, limit: NOTES_LIMIT });
+    notesNote.textContent = t(over ? 'Project default · {count}/{limit}; the part over the limit is not sent' : 'Project default · {count}/{limit}', { count, limit: NOTES_LIMIT });
     notesNote.classList.toggle('is-over', over);
   }
   form.elements.description.addEventListener('input', notesCount);
@@ -270,7 +339,7 @@ export function projectSettings({ api, getData, getProject, getConversationId=()
     const at = p.notesAutoAt ? new Date(p.notesAutoAt) : null;
     autoNote.textContent = at && !Number.isNaN(at.getTime())
       ? t('Updated automatically {time}', { time: at.toLocaleString(document.documentElement.lang || undefined, { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }) })
-      : t('Each day, memory organizing adds the rules agreed in group chats');
+      : t('Applies to chats without a separate setting');
   }
   onLanguageChange(() => notesAuto());
   autoInput?.addEventListener('change', async () => {

@@ -414,6 +414,8 @@ export class Store {
     if (description === undefined) description = p.description ?? '';
     if (typeof name !== 'string' || !name.trim()) throw new Error(tr('store.projectNameRequired2'));
     if (typeof description !== 'string' || description.length > 12000) throw new Error(tr('store.descriptionMustBeAtMost'));
+    // A legacy main chat used the project name. Keep its current title on the first project rename.
+    if (name.trim() !== p.name && !p.defaultChatTitle) p.defaultChatTitle = p.name;
     // The notes switch keeps its value unless sent.
     const notes = typeof autoNotes === 'boolean' ? { autoNotes } : {};
     // The old single repository link is no longer edited on the page; a save without it keeps what is stored.
@@ -451,6 +453,7 @@ export class Store {
       }
       for (const t of this.list('tasks').filter(t => t.projectId === id)) this.remove('tasks', t.id);
       for (const m of this.list('roomMessages').filter(m => m.projectId === id)) this.remove('roomMessages', m.id);
+      for (const c of this.listProject('conversationNotes',id)) this.remove('conversationNotes',c.id);
       for (const c of this.listProject('groupConversations',id)) this.remove('groupConversations',c.id);
       for (const override of this.listProject('conversationRoleModels',id)) this.remove('conversationRoleModels',override.id);
       if(this.get('memoryProgress',id))this.remove('memoryProgress',id);
