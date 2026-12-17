@@ -143,7 +143,10 @@ const LEGACY_PLATFORM_DEFAULTS = new Set([
   '9719f6c9aba2d0f7fc1783047f7acfee83f09eadde68732731372b88e8059b15',
   // Defaults before roles were told to run long commands in the background with a log and give network calls a timeout.
   'a73d8fa367c420a36283a85e1e06e45c51dafe37bd49bbb9e89d9ffbb1aea9bb',
-  'f000e25d7e7ce41e8bd190405701d9d28f2b7c20211db8aa528ad9829c76802d'
+  'f000e25d7e7ce41e8bd190405701d9d28f2b7c20211db8aa528ad9829c76802d',
+  // Defaults before roles were told to take back, in the same turn, calls that are no longer needed.
+  '0e0951eacabb1d6aa4da9c3d3ab81c46d3f7bb173beca5fa59624e3118a9877e',
+  '710d82c8e5e47c5d8f60a63e5ced83acbf7b924965cd9e8b44129cbae4ca8c8c'
 ]);
 
 /** Text saved while a built-in default was shown in another language still counts as "the default" and follows the current language; customised text is kept verbatim. */
