@@ -2550,6 +2550,10 @@ dialog .dialog-heading h2 { color: var(--text-strong); font-size: var(--fs-xl); 
 .message-queue-item:hover { background: var(--surface-sunken); }
 .message-queue-info strong { color: var(--text-strong); font-size: var(--fs-sm); font-weight: 600; }
 .message-queue-info span { color: var(--text-muted); font-size: var(--fs-xs); }
+.message-queue-info .queue-title { font-variant-numeric: tabular-nums; }
+.message-queue-info .queue-recipient { display: inline-grid; width: 17px; height: 17px; margin: 0 6px 0 2px; vertical-align: -4px; border-radius: 4px; }
+.message-queue-info .queue-recipient:not([data-runtime="codex"]) svg { width: 100%; height: 100%; }
+.message-queue-info .queue-mention { color: #2563eb; font-size: inherit; font-weight: 650; }
 .message-queue-item .icon-button { width: 30px; height: 30px; min-height: 30px; padding: 6px; border: 0; border-radius: var(--r-sm); color: var(--text-muted); background: transparent; }
 .message-queue-item .icon-button:hover:not(:disabled) { color: var(--accent); background: var(--accent-tint); }
 .message-queue-list.is-orderable .message-queue-item[data-order-id] { cursor: grab; }

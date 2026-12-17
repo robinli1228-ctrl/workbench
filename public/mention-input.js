@@ -1,8 +1,8 @@
 /** Match actual role names with the same textual boundaries used by chat routing; ordinary email addresses stay plain. */
-export function roleMentionRanges(text,names) {
+export function roleMentionRanges(text,names,aliases=null) {
   const known=new Set(names),ranges=[];
   for(const m of text.matchAll(/(^|[\s,.!?;:(\u3001\uFF0C\u3002\uFF01\uFF1F\uFF1B\uFF1A\uFF08])@([\p{L}\p{N}_-]+)/gu)){
-    if(known.has(m[2])){const start=m.index+m[1].length;ranges.push({start,end:start+m[2].length+1,name:m[2]});}
+    if(known.has(m[2])||aliases?.test(m[2])){const start=m.index+m[1].length;ranges.push({start,end:start+m[2].length+1,name:m[2]});}
   }
   return ranges;
 }

@@ -23,7 +23,7 @@ import {createListOrder,orderedItems,readListOrder} from './list-order.js';
 import { renderPermissionScope, permissionScopeValue } from './permission-scope.js';
 import {renderModelUsageNotice} from './model-usage.js';
 import {chatRoleModel,saveChatRoleModel,roleConfigured} from './group-conversations.js';
-import {createMentionInput} from './mention-input.js';
+import {createMentionInput,roleMentionRanges} from './mention-input.js';
 import { elapsedEl, formatElapsed } from './elapsed.js';
 import {createLocalBrowser} from './local-browser.js';
 import {classifyStep,toolFilePaths} from './native-transcript.js';
@@ -234,7 +234,29 @@ export function unlinkedLiveTasks(messages, tasks, runs, projectId) {
   }).sort((a,b)=>String(a.createdAt || '').localeCompare(String(b.createdAt || '')));
 }
 
+const supervisorAlias = /^(?:manager|supervisor|\u4e3b\u7ba1|\u603b\u7ba1)$/i;
 const QUEUE_ICON='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6h11M9 12h11M9 17.5h7"/><circle cx="4.5" cy="6" r="1.2"/><circle cx="4.5" cy="12" r="1.2"/><circle cx="4.5" cy="17.5" r="1.2"/></svg>';
+// The icon identifies this queue entry. Only recipients of the same message can make an inline mention active.
+function queueTitle(create,index,targets,text,recipients=targets) {
+  const title=create('strong','queue-title',`${index+1}. `);
+  for(const role of targets){
+    const label='@'+role.name,icon=agentIconEl(role.runtime,label);
+    icon.classList.add('queue-recipient');
+    icon.setAttribute('role','img');
+    icon.setAttribute('aria-label',label);
+    title.append(icon);
+  }
+  title.title=text;
+  const aliases=recipients.some(role=>role.systemSupervisor)?supervisorAlias:null;
+  let offset=0;
+  for(const {start,end} of roleMentionRanges(text,recipients.map(role=>role.name),aliases)){
+    title.append(text.slice(offset,start),create('span','queue-mention',text.slice(start,end)));
+    offset=end;
+  }
+  title.append(text.slice(offset));
+  return title;
+}
+
 /** Show existing dispatches without creating a separate queue; request retries reuse the ID to avoid repeated interruptions. */
 function createMessageQueue({api,refreshState,create,setError,cliRecoveryUI,onUpdate,editQueued,getConversationId,getSending=()=>[]}) {
   const panel=document.querySelector('#message-queue'),summary=panel.querySelector('summary'),list=panel.querySelector('.message-queue-list');
@@ -292,7 +314,6 @@ function createMessageQueue({api,refreshState,create,setError,cliRecoveryUI,onUp
     const conversation=getConversationId()||projectId;
     // Open waits of this chat sit in the queue at the slot their wake will run in; they hold nothing back and can be dragged.
     const waits=(data.queuedWaits||[]).filter(w=>w.projectId===projectId&&w.conversationId===conversation);
-    const roleName=id=>(data.roles||[]).find(r=>r.id===id)?.name||t('Role');
     const items=[...tasks.map(task=>({id:task.id,task,key:queueKey(task)})),...waits.map(wait=>({id:wait.id,wait,key:wait.queueOrder}))]
       .sort((a,b)=>Number(Boolean(b.task?.steering))-Number(Boolean(a.task?.steering))||(rank.size?(rank.get(a.id)??Infinity)-(rank.get(b.id)??Infinity):0)||a.key-b.key);
     // A send that will wait is listed here at once, last, until Home's queued tasks for it arrive.
@@ -325,20 +346,32 @@ function createMessageQueue({api,refreshState,create,setError,cliRecoveryUI,onUp
     summary.replaceChildren(...titleBar(false));
     // Redrawn on every refresh: a focused button in the dialog's title bar keeps the focus (keyboard users stay in place).
     if(fullView){const focused=allHead.contains(document.activeElement)?[...document.activeElement.classList].find(name=>name.startsWith('message-queue-')):null;allHead.replaceChildren(...titleBar(true));if(focused)allHead.querySelector(`.${focused}`)?.focus();}
+    if(!items.length)return;
+    const roles=[...(data.roles||[]),...(data.supervisorRoles||[])].filter(role=>role.projectId===projectId);
+    const byId=new Map(roles.map(role=>[role.id,role]));
+    const target=task=>task.roleSnapshot||byId.get(task.roleId)||{name:t('Role')};
+    // Several tasks may share one user message. Group once, including recipients that started before the others.
+    const recipients=new Map();
+    for(const task of tasks)if(task.sourceMessageId)recipients.set(task.sourceMessageId,[]);
+    for(const task of data.tasks||[]){
+      if(task.projectId===projectId&&inChat(task)&&task.origin==='chat')recipients.get(task.sourceMessageId)?.push(target(task));
+    }
     for(const [i,item] of items.entries()) {
       if(item.wait) {
         const wait=item.wait,row=create('div','message-queue-item is-wait'),info=create('div','message-queue-info');
         if(data.capabilities?.queueOrder){row.dataset.orderId=wait.id;row.title=t('Long press to drag and reorder');}
-        const names=[...new Set(wait.waitingFor.map(w=>w.roleName||roleName(w.roleId)))].join(t(', '));
+        const names=[...new Set(wait.waitingFor.map(w=>w.roleName||byId.get(w.roleId)?.name||t('Role')))].join(t(', '));
         // Without a readable dependency list (or in the moment before the wake exists) say only that it waits.
         const label=wait.waitingFor.length?t('Waiting for results from {names} ({open}/{total} still out); the reply runs here when they are back',{names,open:wait.waitingFor.length,total:wait.total})
           :t('Waiting for results; the reply runs here when they are back');
-        const title=create('strong','',`${i+1}. @${wait.roleName||roleName(wait.roleId)} · ${label}`);title.title=label;
+        const owner=byId.get(wait.roleId)||{name:wait.roleName||t('Role')};
+        const title=queueTitle(create,i,[owner],label,[]);
         info.append(title);row.append(info);list.append(row);continue;
       }
       if(item.sending){
         const sending=item.sending,row=create('div','message-queue-item is-sending'),info=create('div','message-queue-info');
-        const title=create('strong','',`${i+1}. ${sending.roles.map(name=>`@${name}`).join(' ')} · ${sending.text}`);title.title=sending.text;
+        const targets=sending.roles.map(name=>roles.find(role=>role.name===name)||{name});
+        const title=queueTitle(create,i,targets,sending.text);
         info.append(title,create('span','',t(sending.status)));row.append(info);list.append(row);continue;
       }
       const task=item.task;
@@ -346,7 +379,9 @@ function createMessageQueue({api,refreshState,create,setError,cliRecoveryUI,onUp
       const supplementing=Boolean(task.supplementing)&&!['succeeded','failed','interrupted','cancelled'].includes(runs.get(task.supplementing.runId)?.status);
       const row=create('div','message-queue-item'),info=create('div','message-queue-info');
       if(data.capabilities?.queueOrder&&!task.steering&&!supplementing&&!steeringPending.has(task.id)){row.dataset.orderId=task.id;row.title=t('Long press to drag and reorder');}
-      const title=create('strong','',`${i+1}. @${task.roleSnapshot?.name||t('Role')} · ${fullView?fullText.get(task.id)||task.prompt||task.title:task.title||task.prompt}`);title.title=task.prompt||task.title;
+      const text=fullView?fullText.get(task.id)||task.prompt||task.title:task.title||task.prompt;
+      const title=queueTitle(create,i,[target(task)],text||'',recipients.get(task.sourceMessageId));
+      title.title=task.prompt||task.title||'';
       info.append(title);row.append(info);
       // Supervisor plans/consultations are not messages the user just sent and must not pose as a manual steering entry.
       const human=!task.planId&&!task.scheduledJobId&&!task.continuationRunId&&!task.requiresCoordination;
@@ -726,7 +761,6 @@ export function createRoomUI({ api, showChatPage, documentPreview, refreshState,
   const waitingSends = new Map(), queuedMessageIds = new Set();
   for (const d of Object.values(drafts)) if (d?.pending?.clientMessageId && d.waitingFor?.length) waitingSends.set(d.pending.clientMessageId, { names: d.waitingFor, at: Date.now() });
   const activeRun = ['queued','starting','running','waiting_user','stopping','reconciling'];
-  const supervisorAlias = /^(?:manager|supervisor|\u4e3b\u7ba1|\u603b\u7ba1)$/i;
   /** Before Home answers: the names of the roles this send reaches when every one of them would wait (the chat's queue is
    * paused, or each is busy, already has queued work or sits on an offline device), else null. Recipients follow Home: the
    * named roles (the manager's aliases included), else the quoted reply's sender, else the manager; unclear targets are
