@@ -31,25 +31,28 @@ export function syncIndicator(db, projectId, { online = () => true, conflicts = 
   const orange = title => ({ state: 'orange', title });
   const lastSeen = id => Date.parse(worker(id)?.lastSeen || '') || 0;
   const away = nodes.filter(id => !online(id)), offline = away.filter(id => !worker(id) || now - lastSeen(id) > RECONNECT_GRACE_MS);
-  if (offline.length) return red(tr('syncIndicator.offline', { names: names(offline) }));
+  if (offline.length) return red(tr('syncIndicator.offline', { names: names(offline) }), { open: true, action: 'devices' });
   const watchers = db.listProject('sourceSyncWatchStates', projectId).filter(w => w.generation === config.generation);
   const outdated = [...nodes.filter(id => !capable(worker(id), config)), ...watchers.filter(w => w.error === 'worker_unsupported').map(w => w.nodeId)];
   if (outdated.length) return red(tr('syncIndicator.outdated', { names: names(outdated) }));
   const open = (conflicts || db.listProject('sourceSyncConflicts', projectId)).filter(c => !CONFLICT_DONE.has(c.status));
   const decide = open.filter(c => CONFLICT_DECIDE.has(c.status)).length;
-  if (decide) return red(tr('syncIndicator.conflicts', { count: decide }));
+  if (decide) return red(tr('syncIndicator.conflicts', { count: decide }), { open: true, action: 'conflicts' });
   const initialization = db.listProject('sourceSyncInitializations', projectId).filter(j => j.generation === undefined || j.generation === config.generation);
   if (initialization.some(j => j.status === 'paused')) return red(tr('syncIndicator.initializationPaused'));
   const batches = db.listSourceSyncBatches({ projectId }).filter(b => b.kind !== 'preview' && b.generation === config.generation);
   if (batches.length || open.length || initialization.some(j => j.status === 'running') || away.length)
     return orange(away.length ? tr('syncIndicator.reconnecting', { names: names(away) }) : tr('syncIndicator.syncing'));
   const failedWatch = watchers.find(w => w.status === 'blocked');
+  const bindingIssue = () => red(tr('syncIndicator.bindingChanged'), { open: true, action: 'workspace' });
+  if (failedWatch?.error === 'binding_changed') return bindingIssue();
   if (failedWatch) return red(tr('syncIndicator.watchFailed', { name: name(failedWatch.nodeId), reason: failedWatch.error || 'blocked' }));
   // The newest finished batch of this generation; a cancelled batch says nothing about whether the devices match.
   const last = db.lastSourceSyncBatch(projectId, config.generation);
   const left = last?.pendingMetadata?.length || last?.pendingMetadataCount || 0;
   if (left) return red(tr('syncIndicator.filesLeft', { count: left }));
   if (last?.status === 'blocked') {
+    if (last.reason === 'binding_changed') return bindingIssue();
     const reason = last.reason || 'blocked', title = tr('syncIndicator.blocked', { reason });
     // A batch an agent started syncs that run's own copy, and a retry here would sync the project folder instead.
     if (PERMANENT.has(reason) || last.actor?.kind === 'agent' || !nodes.includes(last.sourceNodeId)) return red(title + tr('syncIndicator.openPanel'));

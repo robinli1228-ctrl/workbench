@@ -15,6 +15,18 @@ export class SourceSyncMetadata {
     for(const c of captures)this.db.put('sourceSyncMetadataScopes',{id:`${b.projectId}:${repositoryId}:${b.generation}:${c.nodeId}`,projectId:b.projectId,repositoryId,generation:b.generation,nodeId:c.nodeId,rootIdentity:c.result.manifest.rootIdentity});
     for(const path of new Set([...this.db.metadataBaselines(b.projectId,repositoryId).map(x=>x.path),...Object.keys(old?.entries||{}),...Object.keys(captures[0].result.manifest.entries).filter(p=>captures[1].result.manifest.entries[p])]))this.db.put('sourceSyncMetadataBaselines',{id:key(b,repositoryId,path),projectId:b.projectId,repositoryId,generation:b.generation,path,pending:true,revision:0,endpoints:Object.fromEntries(captures.map(c=>[c.nodeId,c.result.manifest.entries[path]||absent()]))});
   }}
+  /** Preserve the original directory identities and only baselines still within the reviewed roots. */
+  advanceGeneration(config,repositoryId,retained){
+    const {projectId,generation,nodeIds}=config;
+    for(const nodeId of nodeIds){
+      const old=this.db.get('sourceSyncMetadataScopes',`${projectId}:${repositoryId}:${generation-1}:${nodeId}`);
+      if(!old?.rootIdentity)throw syncError('metadata_baseline_required');
+      this.db.put('sourceSyncMetadataScopes',{...old,id:`${projectId}:${repositoryId}:${generation}:${nodeId}`,generation});
+    }
+    for(const base of this.db.metadataBaselines(projectId,repositoryId,generation-1)){
+      if(retained(base.path))this.db.put('sourceSyncMetadataBaselines',{...base,id:key(config,repositoryId,base.path),generation,bindingRevision:config.revision});
+    }
+  }
   validate(c,result){
     if(c.action==='capture'){if(result.status!=='completed')throw syncError('invalid_receipt');for(const s of [result.base,result.manifest])validateMetadataCapture(s,c);return;}
     if(!Array.isArray(result.files)||!['completed','partial_conflict'].includes(result.status))throw syncError('invalid_receipt');
