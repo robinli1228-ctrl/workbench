@@ -1,4 +1,4 @@
-const CACHE = 'agent-workbench-static-v244-queue-mentions';
+const CACHE = 'agent-workbench-static-v245-usage-ranks';
 const STATIC = [
   '/render-budget.js', '/device-transport.js',
   '/native-side-ask.js', '/group-side-ask.js', '/source-sync-audit.js',

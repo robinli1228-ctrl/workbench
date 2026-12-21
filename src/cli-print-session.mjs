@@ -83,6 +83,12 @@ function roleRules(roleName, roleInstructions) {
 }
 
 /** print/stream CLI adapter: tools are auto-approved, with no native per-item approval. */
+const TURN_USAGE_KEYS=['input_tokens','cache_creation_input_tokens','cache_read_input_tokens','output_tokens'];
+/** Claude's per-result usage, summed over the results of one run. */
+function addTurnUsage(total,usage){
+  return {...usage,...Object.fromEntries(TURN_USAGE_KEYS.map(key=>[key,(Number(total?.[key])||0)+(Number(usage[key])||0)]))};
+}
+
 export class CliPrintSession {
   constructor({ cwd, model, mode, emit, roleInstructions = '', roleName = '', effort = null, runtime, env = process.env, resumeSessionId = null, keepAlive = false, inheritInstructions = false, maintenance = false, minimalInstructions=false, instructionMessage='',configurationUpdate='',beforeInput,onProcess,askUser=false }) {
     this.askUser=askUser;this.question=null;this.initialized=false;
@@ -154,7 +160,7 @@ export class CliPrintSession {
     clearTimeout(this.questionWatch?.timer);this.questionWatch=null;this.pendingAnswer=null;this.questionToolIds=new Set();
     this.answer='';this.textBuffer='';this.finalText='';this.bestAnswer='';this.runtimeError='';this.emittedFinal=false;
     this.claudeMessages.clear();this.claudeMessageAliases.clear();this.messageId=null;this.bestAnswerId=null;this.messageSerial=0;
-    this.lastThinkingAt=0;
+    this.lastThinkingAt=0;this.turnUsage=null;
   }
   async start(prompt) {
     this.inputAttempted=false;
@@ -353,8 +359,15 @@ export class CliPrintSession {
     if(this.runtime==='agy'&&ownerMessage&&type==='step_update')agyStep(this.agyTurn,m);
     const historicalError=ownerMessage&&type==='result'&&historicalAgyResult(this,m);
     if(this.runtime==='claude'&&ownerMessage&&type==='message_start')this.beginClaudeMessage(m.message?.id);
-    const usage = m.usage || m.tokenUsage || raw.usage;
-    if (usage && typeof usage === 'object') this.emit('usage', { ...usage, source: 'runtime' });
+    // Only the turn's own stream counts. Claude's result carries its whole turn, and one run can hold several (an answer sent on,
+    // a queued supplement, a background summary), so they add up; a streamed sample in between shows the sum so far plus that
+    // call, so a run stopped before its result keeps what is known. Samples without token counts (a subagent's progress) are not usage.
+    const usage = ownerMessage && (m.usage || m.tokenUsage || raw.usage);
+    if (usage && typeof usage === 'object') {
+      if (this.runtime !== 'claude') this.emit('usage', { ...usage, source: 'runtime' });
+      else if (type === 'result') this.emit('usage', { ...(this.turnUsage = addTurnUsage(this.turnUsage, usage)), source: 'runtime' });
+      else if (TURN_USAGE_KEYS.some(key => key in usage)) this.emit('usage', { ...addTurnUsage(this.turnUsage, usage), source: 'runtime' });
+    }
     // The native thinking stream is also evidence of activity; only a throttled signal is reported, and private reasoning content is not recorded and tokens are not estimated.
     if(type==='content_block_delta'&&m.delta?.type==='thinking_delta'&&(!this.lastThinkingAt||Date.now()-this.lastThinkingAt>=15000)) {
       this.lastThinkingAt=Date.now();this.emit('log',{text:tr('cliPrintSession.modelThinkingNativeProgressEvent')});

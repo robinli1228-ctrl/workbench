@@ -13,6 +13,7 @@ const AGENTS=[
   {name:'Agy',color:'#6645ed',match:/gemini/},
   {name:'Grok',color:'#b07f00',match:/grok/}
 ];
+const RUNTIME_AGENTS={claude:'Claude',codex:'Codex',agy:'Agy',grok:'Grok'},TOP_RANKS=8;
 const OTHER_COLOR='#94a3b8',UNCLASSIFIED_COLOR='#cbd5e1',DEVICE_COLORS=['#475569','#a8b3c4','#64748b','#cbd5e1','#334155','#94a3b8'],TOP_MODELS=5;
 const tokens=value=>Number.isFinite(Number(value))&&Number(value)>0?Number(value):0;
 const sum=items=>items.reduce((total,item)=>total+item.value,0);
@@ -67,6 +68,15 @@ export function usageShares(model){
   const shown=named.length>TOP_MODELS+1?TOP_MODELS:named.length,rest=named.slice(shown),unclassified=model.models.find(item=>item.modelName==='Unclassified');
   const models=[...named.slice(0,shown),...(rest.length?[{name:'Other',count:rest.length,value:sum(rest),color:OTHER_COLOR}]:[]),...(unclassified?[{name:'Unclassified',value:unclassified.totalTokens,color:UNCLASSIFIED_COLOR}]:[])];
   return {devices,agents,models,modelCount:named.length};
+}
+
+/** The largest roles or chats by name, the rest folded into one row (a single leftover keeps its own row). */
+export function usageRanks(items,top=TOP_RANKS){
+  const list=Array.isArray(items)?items.filter(item=>tokens(item.totalTokens)):[];
+  if(list.length<=top+1)return {rows:list,rest:null,total:list.reduce((sum,item)=>sum+tokens(item.totalTokens),0)};
+  const rest=list.slice(top),fold={count:rest.length,runs:0,inputTokens:0,outputTokens:0,cacheCreationTokens:0,cacheReadTokens:0,totalTokens:0};
+  for(const item of rest)for(const key of ['runs','inputTokens','outputTokens','cacheCreationTokens','cacheReadTokens','totalTokens'])fold[key]+=tokens(item[key]);
+  return {rows:list.slice(0,top),rest:fold,total:list.reduce((sum,item)=>sum+tokens(item.totalTokens),0)};
 }
 
 export function refreshMessage(report){
@@ -134,6 +144,33 @@ export function tokenUsageUI({api,getData,create}){
     }
     return list;
   }
+  // Roles and chats ranked by tokens: one bar per row against the largest, the share of the listed total beside it.
+  function rankCard(title,items,{label,detail,otherLabel,ariaLabel}){
+    const card=create('article','usage-chart-card usage-rank-card'),{rows,rest,total}=usageRanks(items);
+    card.append(create('h4','',title));
+    if(!rows.length){card.append(create('p','workspace-note','No role turns with usage in this range.'));return card;}
+    const list=create('ol','usage-rank-list');list.setAttribute('aria-label',ariaLabel);
+    const max=Math.max(...rows.map(item=>item.totalTokens),rest?.totalTokens||0,1);
+    for(const item of [...rows,...(rest?[{...rest,other:true}]:[])]){
+      const row=create('li','usage-rank-row'),name=create('span','usage-rank-name',item.other?otherLabel(item.count):label(item));
+      // Role, project and chat names are the user's own words: the page translator must not turn "Tester" into Chinese.
+      name.translate=false;
+      const sub=item.other?'':detail(item);if(sub)name.append(create('small','',sub));
+      const track=create('span','usage-rank-track'),bar=create('span','usage-rank-bar');bar.style.width=`${Math.max(1,item.totalTokens/max*100)}%`;track.append(bar);
+      row.title=t('{name}: {total} tokens in {runs} turns. Input {input} · Output {output} · Cache write {write} · Cache read {read}',{name:item.other?otherLabel(item.count):label(item),total:format(item.totalTokens),runs:format(item.runs),input:format(item.inputTokens),output:format(item.outputTokens),write:format(item.cacheCreationTokens),read:format(item.cacheReadTokens)});
+      row.append(name,create('span','usage-rank-value',`${compact(item.totalTokens)} · ${percent(item.totalTokens,total)}`),track);list.append(row);
+    }
+    card.append(list);return card;
+  }
+  function renderRanks(data){
+    const host=document.querySelector('#token-usage-ranks'),note=document.querySelector('#token-usage-ranks-note');
+    host.replaceChildren(
+      rankCard(t('By role'),data.byRole||[],{label:item=>item.name,detail:item=>[item.projectName,RUNTIME_AGENTS[item.runtime]||item.runtime].filter(Boolean).join(' · '),otherLabel:n=>t('Other {n} roles',{n}),ariaLabel:t('Tokens by role')}),
+      rankCard(t('By chat'),data.byChat||[],{label:item=>item.title||item.projectName,detail:item=>item.title&&item.title!==item.projectName?item.projectName:'',otherLabel:n=>t('Other {n} chats',{n}),ariaLabel:t('Tokens by chat')}));
+    const measured=Number(data.runsMeasured||0),unmeasured=Number(data.runsUnmeasured||0);
+    note.hidden=!measured&&!unmeasured;
+    note.textContent=[t('Counted from {n} role turns in group chats, as each CLI reported them. Sessions-page chats and side questions are not included, so these sums can be lower than the total above.',{n:format(measured)}),unmeasured?t('{n} more turns reported no usage.',{n:format(unmeasured)}):''].filter(Boolean).join(' ');
+  }
   function chartCard(title,chart,list){const card=create('article','usage-chart-card'),body=create('div','usage-chart-body');body.append(chart,list);card.append(create('h4','',title),body);return card;}
   function render(data){
     report=data;chartLanguage=getLanguage();
@@ -158,6 +195,7 @@ export function tokenUsageUI({api,getData,create}){
       for(const segment of day.segments){const bar=create('span','usage-bar');bar.style.height=`${segment.value/day.totalTokens*100}%`;bar.style.background=segment.color;bar.title=`${t(segment.modelName)} · ${day.date} · ${format(segment.value)} tokens`;bar.setAttribute('role','img');bar.setAttribute('aria-label',bar.title);stack.append(bar);}
       bars.append(stack);group.append(bars,create('time','',day.date.slice(5)));chart.append(group);
     }
+    renderRanks(data);
     showLatest();
   }
   let pending=0;
