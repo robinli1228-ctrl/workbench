@@ -8,7 +8,7 @@ import { randomUUID } from 'node:crypto';
 import { terminal } from './store.mjs';
 import {reservedTerminalSlots} from './device-capacity.mjs';
 import { runtimeIssue } from './runtime-probe.mjs';
-import { cliUnavailable, cliFailureText } from './cli-availability.mjs';
+import { cliUnavailable, cliFailureText, shortTime } from './cli-availability.mjs';
 import { listRoleTemplates } from './role-templates.mjs';
 import { isRoleConfigured, isSupervisorName, isBroadcastName } from './default-roles.mjs';
 import { roleWorkspace } from './project-repositories.mjs';
@@ -684,10 +684,12 @@ export class Rooms {
       if(quiet&&!question)return;
       const text = quiet||(run.explicitPublish||run.handoffWait&&question)&&run.status==='succeeded'?question:run.status === 'succeeded' ? (run.result || question || tr('rooms.runHasEndedRuntimeReturned'))
         : tr('rooms.text', { p1: run.status === 'interrupted' ? tr('rooms.runStopped') : tr('rooms.runFailed'), p2: cliFailureText(run.error) || tr('rooms.seeRunDetails'), p3: !run.explicitPublish && run.result ? tr('rooms.existingOutput', { result: run.result }) : '' });
+      // A turn stopped by a used-up quota that will carry on after the reset says when, and how to call it off.
+      const resume=run.status==='failed'&&this.db.list('scheduledJobs').find(job=>job.autoContinue?.runId===run.id);
       const source=this.replySourceFor(run);
       this.db.put('roomMessages', { id, projectId: run.projectId, conversationId:conversationIdOf(run), sender: 'agent', senderName: run.roleSnapshot.name,
         ...(run.explicitPublish?{kind:question?'user_question':'technical_notice'}:{}),
-        roleId: run.roleId, text, replyToId: source?.id||null,
+        roleId: run.roleId, text:resume?.nextRunAt?`${text}\n\n${tr('rooms.quotaContinueAt',{time:shortTime(resume.nextRunAt)})}`:text, replyToId: source?.id||null,
         runId: run.id, taskIds: [], createdAt: now() });
       this.touch(run.projectId,conversationIdOf(run));
     });

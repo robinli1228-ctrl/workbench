@@ -1238,6 +1238,7 @@ mode 为 parallel 或 serial；purpose 为 plan/audit/develop/test/merge/migrati
   'rooms.runHasEndedRuntimeReturned': '执行已结束，Runtime 未返回文字结果。',
   'rooms.runStopped': '执行已停止',
   'rooms.runFailed': '执行失败',
+  'rooms.quotaContinueAt': '额度恢复后，这个角色会在 {time} 自动接着做。不需要的话，在定时任务里删掉「额度恢复后继续」。',
   'rooms.seeRunDetails': '请查看执行详情',
   'rooms.existingOutput': `
 
@@ -2100,6 +2101,9 @@ wb setup propose '<JSON>'  提交配置卡片，等用户确认`,
   'roleCalls.transferNotOwner': `只有任务负责人能转交：你是被请教、被派子任务或在执行计划的某一段里，结果要交回派活的人。需要别人帮忙就用 --kind consult 或 direct。`,
   'timerAgent.tooManyReminders': `你已经有 {count} 个启用的提醒，先删掉或暂停不用的再建。`,
   'scheduledJobs.reminderText': `定时提醒「{name}」：{text}`,
+  'scheduledJobs.quotaContinueName': '额度恢复后继续',
+  'scheduledJobs.quotaContinueText': '额度已经恢复。接着完成刚才因额度用完而中断的工作，已经做完的部分不要重做；如果这件事已经不需要了，用一句话说明。',
+  'scheduledJobs.quotaContinueFailed': '无法设置额度恢复后的续跑：',
   'scheduledJobs.reminderTextRepeating': `定时提醒「{name}」（不再需要时用 wb timer delete {id} 关掉）：{text}`,
   'scheduledJobs.reminderSender': `定时提醒`,
   'scheduledJobs.conditionRolesOnly': `条件定时（type when）只能由正在工作的角色用 wb timer 设置：检查在该角色的设备和项目文件夹里执行。`,

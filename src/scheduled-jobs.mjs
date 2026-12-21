@@ -2,6 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { progressFindings } from './timer-monitor.mjs';
 import {conversationIdOf,resolveConversationId,assertConversationRecord,conversationView,conversationRole} from './group-conversations.mjs';
 import { tr } from './i18n.mjs';
+import { terminal } from './store.mjs';
+import { quotaFailure, quotaResetAt } from './cli-availability.mjs';
 import { CONDITION_LIMITS, CONDITION_UNTIL, conditionOutcome, fullDeviceRole } from './timer-check.mjs';
 
 const SYSTEM_TIME_ZONE = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
@@ -176,12 +178,53 @@ export class ScheduledJobs {
       activeFindingKeys: old?.activeFindingKeys || [], lastCheckAt: old?.lastCheckAt || null, lastCheckResult: old?.lastCheckResult || null,
       createdAt: old?.createdAt || iso(now), updatedAt: iso(now),
       autoPausedAt: enabling ? null : old?.autoPausedAt || null, resumedAt: enabling ? iso(now) : old?.resumedAt || null,
+      ...(old?.autoContinue ? { autoContinue: old.autoContinue } : {}),
       nextRunAt: scheduleChanged ? (schedule.type === 'when' ? iso(now) : nextRun(schedule, now)?.toISOString() || null) : old.nextRunAt,
       ...(schedule.type === 'when' ? { lastCheck: null, baselineHash: null, checking: null } : {})
     };
     this.db.put('scheduledJobs', job);
     if (!enabled) this.#cancelPending(job.id);
     return job;
+  }
+
+  /**
+   * A chat turn that stopped because its CLI's quota ran out carries on by itself after the reset: a one-time job, listed
+   * with the others (deleting it drops the continuation), asks the same role in the same chat to finish the work. Only when
+   * the device's quota (or the CLI's own message) says when; one per role and chat. Calls, discussions and background
+   * supervisor turns are left to whoever started them.
+   */
+  continueAfterQuota(run, { previous = null, failedAt = NaN } = {}) {
+    try {
+      if (run?.status !== 'failed' || terminal.has(previous?.status) || !run.roleId || run.discussionDeliveryId || run.switchOperationId || !quotaFailure(run.error)) return null;
+      const task = this.db.get('tasks', run.taskId || '');
+      if (task?.origin !== 'chat' || task.backgroundFollowup || task.proactiveFollowup || !this.#userWork(task)) return null;
+      if (this.db.get('roomMessages', task.sourceMessageId || '')?.visibility === 'internal') return null;
+      const conversationId = conversationIdOf(run), role = this.db.get('roles', run.roleId);
+      if (!role || role.archivedAt || !role.enabled) return null;
+      if (this.db.list('scheduledJobs').some(job => job.autoContinue && (job.autoContinue.runId === run.id || job.roleId === run.roleId && conversationIdOf(job) === conversationId))) return null;
+      // A continuation that went out in the last ten minutes and stopped at the quota again waits for a person: no loop.
+      const recent = this.#now().getTime() - 600000;
+      if (this.db.list('scheduledOccurrences').some(item => item.autoContinue && item.roleId === run.roleId && conversationIdOf(item) === conversationId && Date.parse(item.createdAt) > recent)) return null;
+      // The stated reset is read as of the failure on the device, so an event that reached Home late is not put off a day.
+      const now = this.#now().getTime(), at = Number.isFinite(failedAt) && failedAt <= now ? failedAt : now;
+      const reset = quotaResetAt(this.db.get('workers', run.nodeId), run.roleSnapshot?.runtime || role.runtime, run.error, at);
+      if (!reset) return null;
+      // A reset already past by the time Home heard of the failure: carry on shortly.
+      const job = this.save(run.projectId, { conversationId, roleId: run.roleId, name: tr('scheduledJobs.quotaContinueName'), description: tr('scheduledJobs.quotaContinueText'),
+        schedule: { type: 'once', onceAt: new Date(Math.max(reset + 120000, now + 60000)).toISOString() } });
+      return this.db.put('scheduledJobs', { ...job, autoContinue: { runId: run.id } });
+    } catch (error) {
+      console.error(tr('scheduledJobs.quotaContinueFailed'), error instanceof Error ? error.message : String(error));
+      return null;
+    }
+  }
+
+  /** A chat message's own work: its call ID, if any, is `task:<id>`, also after resuming from a wait; a role's wb call is not. */
+  #userWork(task) {
+    if (!task.requestId || task.requestId === `task:${task.id}`) return true;
+    let request = this.db.get('coordinationRequests', task.requestId);
+    for (let i = 0; request?.continuationOf && i < 50; i++) request = this.db.get('coordinationRequests', request.continuationOf);
+    return Boolean(request?.id?.startsWith('task:'));
   }
 
   /** enabled=false pauses and enabled=true resumes; resuming does not generate multiple backlogged runs from the offline period. */
@@ -301,6 +344,7 @@ export class ScheduledJobs {
     const occurrence = this.db.put('scheduledOccurrences', {
       id, projectId: job.projectId, conversationId:conversationIdOf(job), jobId: job.id, jobRevision: job.revision, jobName: job.name,
       dueAt: extra.dueAt || iso(now), kind: extra.kind || (extra.manualNumber ? 'manual' : 'scheduled'), ...occurrenceExtra,
+      ...(job.autoContinue ? { autoContinue: job.autoContinue } : {}),
       roleId: role.id, roleSnapshot: role, messageId, status: 'dispatching', createdAt: iso(now)
     });
     const message = this.rooms.post(job.projectId, {

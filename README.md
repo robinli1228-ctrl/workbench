@@ -71,6 +71,8 @@ You can quote a reply to a role on another device without publishing a Git commi
 
 Each group has its own task list with descriptions, steps, owners, status, and change history. When the whole group has been quiet for its follow-up window, the oldest todo task that nobody works on is started with its owner automatically (once per task change); only an unanswered question to you holds it. Task records describe the work; execution queues and run records show what is actually running or waiting. Scheduled reminders are shown as platform messages rather than as your own words. A successful process exit does not by itself mean the task passed review. When the last turn on a task ends without closing it or handing it on, the task goes back to its owner once to close it or decide the next step. A Claude or Codex role that needs your decision asks with its question card above the chat composer and waits for your answer in the same turn.
 
+When a role's turn in a group chat stops because its CLI's quota ran out, the platform adds a one-time scheduled job at the reset time so the role carries on by itself; delete it under Scheduled Jobs to call that off.
+
 ### Continue native conversations
 
 When Codex delegates work to subagents, Workbench tracks the main turn through their reviews and shows the main agent’s final reply when it finishes.
