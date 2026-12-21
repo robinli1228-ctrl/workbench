@@ -1436,6 +1436,7 @@ export default {
   'Retry transfer': '重试传输',
   'Target folder: {localRoot}/.workbench/tmp/attachments/. Files only; no model is started.': '目标目录：{localRoot}/.workbench/tmp/attachments/。仅传文件，不启动模型。',
   'No device can receive files right now. Prepare a folder in Project Settings and confirm the device is online in Basic Settings.': '当前没有可接收的设备，请先在项目设置准备目录，并在基础设置确认设备在线。',
+  'The copied file could not be read. Copy it again, or save it locally and attach it.': '无法读取剪贴板中的文件。请重新复制，或先另存到本机再添加附件。',
   'At most 6 attachments per message': '每条消息最多 6 个附件',
   'Attachments cannot be empty; each file is limited to 20 MB': '附件不能为空，单个文件最多 20 MB',
   'Uploading…': '上传中…',

@@ -1,3 +1,15 @@
+/**
+ * A paste can give Edge a file backed by another app's private temporary directory.
+ * Read it while handling the paste, after size checks, so fetch never needs to reopen that path.
+ */
+export async function readPastedFile(file){
+  try{
+    const bytes=await file.arrayBuffer();
+    if(bytes.byteLength===file.size)return bytes;
+  }catch{ /* Report local read failures separately from a failed network request. */ }
+  throw new Error("The copied file could not be read. Copy it again, or save it locally and attach it.");
+}
+
 /** Pasted text over this many characters goes in as a text attachment, so the input box stays short. */
 export const PASTE_TEXT_LIMIT=200;
 
