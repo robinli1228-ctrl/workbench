@@ -2119,6 +2119,7 @@ wss.on('connection', ws => {
         if (db.get('runs', m.event?.runId)?.nodeId !== nodeId) throw new Error(tr('home.runDoesNotBelongCurrent'));
         let stateChanged=false;
         db.transaction(()=>{
+          const before=db.get('runs',m.event.runId);
           const current=db.event(m.event);
           roleSwitchRuntime.onRunSettled(current);
           if(m.event.type==='source_provenance')acceptSourceProvenance(db,current,m.event.payload);
@@ -2126,6 +2127,9 @@ wss.on('connection', ws => {
           // The first step after a reconnect can move a discussion delivery on (accepted again): that is a state change.
           const discussion=discussions.finishRun(current.id);stateChanged=discussion.changed;
           if(!discussion.handled)calls.finish(current.id);
+          // A chat turn stopped by a used-up quota is set to carry on after the reset, before its failure is posted: once, on the
+          // event that ends it (as the Worker recorded it), never on a later process exit or a resent event.
+          if(m.event.type==='status'&&terminal.has(current.status))scheduledJobs.continueAfterQuota(current,{previous:before,failedAt:Date.parse(m.event.createdAt)});
           rooms.complete(current);
           // A role whose work has ended with a large context is marked for compaction in its retained process once it stays idle.
           if(m.event.type==='status')noteRoleCompaction(db,db.get('runs',current.id),{online});
