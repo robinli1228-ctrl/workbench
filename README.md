@@ -103,7 +103,7 @@ Open run details to inspect inputs, CLI output, tool calls, and results. Media r
 
 Bare filenames in replies use explicit file paths from the same turn's tool records when the match is unique. Group-chat history loads those records on a file click; ambiguous names remain unresolved. Completed session replies stay visible while native history catches up, then return to the history view without duplicating the final answer.
 
-Device availability, queues, failures, and supported Token or quota information help you decide where to assign the next task. Usage figures are observations from the CLI environment, not provider billing statements.
+Device availability, queues, failures, and supported Token or quota information help you decide where to assign the next task. Usage figures are observations from the CLI environment, not provider billing statements. The token page also ranks roles and group chats by the tokens their turns used, from what each CLI reported for the turn.
 
 ### Keep your existing CLI environment
 

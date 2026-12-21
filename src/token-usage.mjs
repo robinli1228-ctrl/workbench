@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { tr } from './i18n.mjs';
+import { conversationIdOf } from './group-conversations.mjs';
 
 const SYSTEM_TIME_ZONE = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
 const exec=promisify(execFile);
@@ -72,6 +73,79 @@ function dates(from,to){
   return out;
 }
 
+const PARTS=['inputTokens','outputTokens','cacheCreationTokens','cacheReadTokens'];
+/** One usage sample in common terms. Claude's input excludes its cache; Codex's input includes the cached part. */
+function usageParts(usage){
+  if(!usage||typeof usage!=='object')return null;
+  if(['input_tokens','output_tokens','cache_read_input_tokens'].some(key=>key in usage))
+    return {inputTokens:number(usage.input_tokens),outputTokens:number(usage.output_tokens),cacheCreationTokens:number(usage.cache_creation_input_tokens),cacheReadTokens:number(usage.cache_read_input_tokens)};
+  if(['inputTokens','outputTokens'].some(key=>key in usage)){const cached=number(usage.cachedInputTokens);return {inputTokens:Math.max(0,number(usage.inputTokens)-cached),outputTokens:number(usage.outputTokens),cacheCreationTokens:0,cacheReadTokens:cached};}
+  return null;
+}
+const runtimeOf=run=>run.roleSnapshot?.runtime||run.nativeSession?.runtime||run.runtime||'';
+
+/**
+ * What each role turn used, from the usage its CLI reported (`run.usage`, the last sample). Claude reports the turn itself;
+ * Codex reports its thread's running total, so a turn is the rise since the thread's previous turn, or the whole total
+ * when the count started over (a lower number in any part).
+ */
+export function runTokenUsage(runs){
+  const out=new Map(),threads=new Map();
+  for(const run of runs){
+    const parts=usageParts(run.usage);if(!parts)continue;
+    const thread=runtimeOf(run)==='codex'?run.nativeSessionId||run.threadId:null;
+    if(!thread){out.set(run.id,parts);continue;}
+    const key=`${run.nodeId}:${thread}`;if(!threads.has(key))threads.set(key,[]);threads.get(key).push({run,parts});
+  }
+  for(const list of threads.values()){
+    list.sort((a,b)=>String(a.run.createdAt).localeCompare(String(b.run.createdAt)));
+    let previous=null;
+    for(const {run,parts} of list){
+      const restarted=!previous||PARTS.some(key=>parts[key]<previous[key]);
+      out.set(run.id,restarted?parts:Object.fromEntries(PARTS.map(key=>[key,parts[key]-previous[key]])));
+      previous=parts;
+    }
+  }
+  for(const parts of out.values())parts.totalTokens=PARTS.reduce((sum,key)=>sum+parts[key],0);
+  return out;
+}
+
+const RUN_FIELDS=[['roleId','roleId'],['projectId','projectId'],['conversationId','conversationId'],['nodeId','nodeId'],['usage','usage'],['nativeSessionId','nativeSessionId'],
+  ['threadId','threadId'],['createdAt','createdAt'],['finishedAt','finishedAt'],['updatedAt','updatedAt'],['roleSnapshot.runtime','runtime'],['nativeSession.runtime','nativeRuntime'],['roleSnapshot.name','roleName']];
+/** Role runs with only the fields the ranking needs, read in SQL: a run's frozen context and instructions are never decoded. */
+function roleRuns(db){
+  const columns=RUN_FIELDS.map(([path],i)=>`json_extract(data,'$.${path}') AS f${i}`).join(',');
+  return db.db.prepare(`SELECT id,${columns} FROM records WHERE kind='runs' AND json_extract(data,'$.roleId') IS NOT NULL ORDER BY rowid`).all().map(row=>{
+    const run={id:row.id};RUN_FIELDS.forEach(([,name],i)=>{run[name]=row[`f${i}`];});
+    if(typeof run.usage==='string')try{run.usage=JSON.parse(run.usage);}catch{run.usage=null;}
+    run.runtime=run.runtime||run.nativeRuntime||'';return run;
+  });
+}
+
+/** Group-chat role turns in the range (by the day they ended), per role and per chat, largest first. */
+export function usageByRoleAndChat(db,{from,to,nodeIds,timezone=SYSTEM_TIME_ZONE}){
+  const wanted=new Set(nodeIds),runs=roleRuns(db).filter(run=>wanted.has(run.nodeId));
+  const usage=runTokenUsage(runs),roles=new Map(),chats=new Map(),records=new Map();
+  // Each project, role and chat is read once; the day is formatted only for runs that can fall in the range.
+  const record=(kind,id)=>{const key=`${kind}:${id}`;if(!records.has(key))records.set(key,db.get(kind,id));return records.get(key);};
+  const day=new Intl.DateTimeFormat('en-CA',{year:'numeric',month:'2-digit',day:'2-digit',timeZone:timezone});
+  const earliest=Date.parse(`${from}T00:00:00Z`)-86400000,latest=Date.parse(`${to}T00:00:00Z`)+2*86400000;
+  const add=(map,key,base,parts)=>{const item=map.get(key)||{...base,runs:0,...Object.fromEntries([...PARTS,'totalTokens'].map(part=>[part,0]))};item.runs++;for(const part of [...PARTS,'totalTokens'])item[part]+=parts[part];map.set(key,item);};
+  let measured=0,unmeasured=0;
+  for(const run of runs){
+    const at=Date.parse(run.finishedAt||run.updatedAt||run.createdAt);if(!Number.isFinite(at)||at<earliest||at>latest)continue;
+    const date=day.format(at);if(date<from||date>to)continue;
+    const parts=usage.get(run.id);if(!parts){unmeasured++;continue;}measured++;
+    const project=record('projects',run.projectId),role=record('roles',run.roleId),conversationId=conversationIdOf(run);
+    // The role's current Agent names it: one that switched CLI within the range is shown once, as it is now.
+    add(roles,run.roleId,{roleId:run.roleId,name:role?.name||run.roleName||run.roleId,projectId:run.projectId,projectName:project?.name||'',runtime:role?.runtime||run.runtime},parts);
+    const title=conversationId===run.projectId?project?.defaultChatTitle||project?.name||'':record('groupConversations',conversationId)?.title||'';
+    add(chats,conversationId,{conversationId,projectId:run.projectId,projectName:project?.name||'',title},parts);
+  }
+  const ranked=map=>[...map.values()].sort((a,b)=>b.totalTokens-a.totalTokens);
+  return {byRole:ranked(roles),byChat:ranked(chats),runsMeasured:measured,runsUnmeasured:unmeasured};
+}
+
 /** After collection from an online device, the snapshot for that day is overwritten per device and date; after a disconnect and reconnect, collection resumes from the last scanned day (inclusive). */
 export class TokenUsage{
   constructor(db,query,online,change=()=>{},clock=()=>new Date(),timezone=process.env.TOKEN_USAGE_TIMEZONE||SYSTEM_TIME_ZONE){Object.assign(this,{db,query,online,change,clock,timezone});this.running=new Map();}
@@ -102,7 +176,7 @@ export class TokenUsage{
       const daily=range.map(date=>rows.find(row=>row.nodeId===id&&row.date===date)||{id:`${id}:${date}`,nodeId:id,date,inputTokens:0,outputTokens:0,cacheCreationTokens:0,cacheReadTokens:0,totalTokens:0,costUSD:0,agents:[],models:[]});
       return {id,name:worker.name,nodeKind:worker.nodeKind,online:this.online(id),state:this.db.get('tokenUsageStates',id)||null,total:total(daily),daily};
     });
-    return {from,to,devices,total:total(devices.map(device=>device.total)),generatedAt:this.clock().toISOString()};
+    return {from,to,devices,total:total(devices.map(device=>device.total)),...usageByRoleAndChat(this.db,{from,to,nodeIds:wanted,timezone:this.timezone}),generatedAt:this.clock().toISOString()};
   }
 }
 
