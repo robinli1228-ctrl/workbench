@@ -2,6 +2,7 @@ import {checkInventorySize,splitSourceItems} from './source-sync-batching.mjs';
 import {SourceSyncAudit} from './source-sync-audit.mjs';
 import {SourceSyncMetadata} from './source-sync-metadata-home.mjs';
 import {randomBytes} from 'node:crypto';
+import {isDeepStrictEqual} from 'node:util';
 import {SOURCE_SYNC_CAPTURE_POLICY,SOURCE_SYNC_LIMITS,validateSourceCapture,contentHash,manifestDigest,sortedEntries,compareEntry,entryEqual,linkSourceMoves,syncError,excludedSourcePath} from './source-sync-manifest.mjs';
 
 import {buildSourceBindings,sourceScopeBinding} from './source-sync-scopes.mjs';
@@ -121,7 +122,59 @@ export class SourceSync {
     if(!this.db.get('projects',projectId))throw syncError('project_missing');
     if(!Array.isArray(repositoryIds)||!repositoryIds.length||repositoryIds.length>30||new Set(repositoryIds).size!==repositoryIds.length
       ||!Array.isArray(nodeIds)||nodeIds.length<2||nodeIds.length>16||new Set(nodeIds).size!==nodeIds.length)throw syncError('invalid_scope');
+    // A repository-only request still shares the parent directory's exclusions. A subset must
+    // never send another contract for the same generation (also checked again before dispatch).
+    if(options.scopeKind==='directory'&&options.kind!=='preview'&&options.bindings?.length){
+      const config=this.config(projectId);
+      if(config.enabled&&(repositoryIds.length<config.repositoryIds.length||nodeIds.length<config.nodeIds.length)){
+        const all=buildSourceBindings(this.db,projectId,config.repositoryIds,config.nodeIds,config);
+        const selected=all.filter(b=>repositoryIds.includes(b.repositoryId)&&nodeIds.includes(b.nodeId));
+        if(selected.length!==repositoryIds.length*nodeIds.length)throw syncError('invalid_scope');
+        return selected;
+      }
+    }
     return buildSourceBindings(this.db,projectId,repositoryIds,nodeIds,options);
+  }
+  /**
+   * Nested repository registrations change the directory exclusion list even when no one edits sync settings.
+   * Advance the whole configuration together, but never authorize a different root or carry a removed path
+   * forward as a deletion. Re-entering paths have no common ancestor, so different copies become conflicts.
+   */
+  refreshDirectoryBindings(config){
+    const {projectId,repositoryIds,nodeIds,generation}=config;
+    if(!config.enabled||config.scopeKind!=='directory'||!config.bindings?.length)return config;
+    const bindings=this.bindings(projectId,repositoryIds,nodeIds,config);
+    if(isDeepStrictEqual(bindings,config.bindings))return config;
+    const fixed=items=>items.map(({scopePolicy,...b})=>({...b,scopePolicy:{...scopePolicy,excludeRoots:[]}}));
+    if(!isDeepStrictEqual(fixed(bindings),fixed(config.bindings)))throw syncError('binding_changed');
+    this.sharedFolderGuard(projectId,nodeIds);
+    return this.db.transaction(()=>{
+      const old=this.config(projectId);
+      if(!old.enabled||old.paused||old.generation!==generation||old.revision!==config.revision)throw syncError('configuration_changed');
+      if(this.db.listSourceSyncBatches({projectId}).length||this.db.listSourceSyncCommands({projectId,pending:true}).length
+        ||this.records('sourceSyncInitializations',projectId).some(j=>j.generation===generation&&['running','paused'].includes(j.status)))throw syncError('sync_busy');
+      if(this.records('sourceSyncConflicts',projectId).some(c=>!['resolved','cancelled'].includes(c.status)))throw syncError('unresolved_conflicts');
+      const next={...old,bindings,generation:generation+1,revision:old.revision+1,updatedAt:stamp()};
+      for(const repositoryId of repositoryIds){
+        const id=`${projectId}:${repositoryId}`,manifest=this.db.get('sourceSyncManifests',id);
+        if(manifest?.generation!==generation)throw syncError('baseline_missing');
+        const scopePolicy=bindings.find(b=>b.repositoryId===repositoryId).scopePolicy;
+        const previous=config.bindings.find(b=>b.repositoryId===repositoryId).scopePolicy;
+        const retained=path=>!excludedSourcePath(path,previous)&&!excludedSourcePath(path,scopePolicy);
+        const filter=entries=>Object.fromEntries(Object.entries(entries).filter(([path])=>retained(path)));
+        const entries=filter(manifest.entries);
+        this.db.put('sourceSyncManifests',{...manifest,scopePolicy,entries,origins:filter(manifest.origins||{}),
+          generation:next.generation,revision:0,digest:manifestDigest(entries,scopePolicy)});
+        if(config.detection==='metadata'){this.metadata.advanceGeneration(next,repositoryId,retained);continue;}
+        for(const nodeId of nodeIds){
+          const ack=this.db.get('sourceSyncDevices',`${id}:${nodeId}`);
+          if(ack?.generation!==generation)throw syncError('baseline_missing');
+          this.db.put('sourceSyncDevices',{...ack,generation:next.generation,revision:0,entries:filter(ack.entries)});
+        }
+      }
+      this.db.put('sourceSyncConfigs',next);
+      this.change();return next;
+    });
   }
   /** Preview scans without touching project files; activation references this exact reviewed scope. */
   preview(projectId,input){this.sharedFolderGuard(projectId,input?.nodeIds);return this.createBatch(projectId,input,'preview');}
@@ -190,8 +243,14 @@ export class SourceSync {
     }
     const fingerprint=identity({kind,input,actor}),id=identity(projectId,kind,input.requestId),old=this.db.get('sourceSyncBatches',id);
     if(old){if(old.fingerprint!==fingerprint)throw syncError('request_conflict');return old;}
-    const generation=kind==='preview'?config.generation+1:config.generation;
-    const batch={id,projectId,kind,fingerprint,generation,configRevision:config.revision,revision:1,status:'queued',sourceNodeId:input.sourceNodeId||input.nodeIds[0],
+    // A manual request can arrive before the next watcher tick. Keep duplicate requests side-effect free.
+    const changed=kind!=='preview'&&config.scopeKind==='directory'&&config.bindings?.length&&bindings.some(b=>{
+      const stored=config.bindings.find(x=>x.repositoryId===b.repositoryId&&x.nodeId===b.nodeId);
+      return !isDeepStrictEqual(stored,b);
+    });
+    const current=changed?this.refreshDirectoryBindings(config):config;
+    const generation=kind==='preview'?config.generation+1:current.generation;
+    const batch={id,projectId,kind,fingerprint,generation,configRevision:current.revision,revision:1,status:'queued',sourceNodeId:input.sourceNodeId||input.nodeIds[0],
       nodeIds:input.nodeIds,repositoryIds:input.repositoryIds,bindings,actor,...(this.supportsBatching(input.nodeIds)?{boundedTransfers:true}:{}),...(options.scopeKind==='directory'?{scopeKind:'directory',mode:options.mode||'manual',displayNodeId:input.displayNodeId||config.displayNodeId,...(options.detection?{detection:options.detection}:{}),...(options.contentMode?{contentMode:options.contentMode}:{})}:{}),createdAt:stamp(),conflictIds:[]};
     batch.sourceInputNodeIds=input.nodeIds.filter(nodeId=>!bindings.some(b=>b.nodeId===nodeId&&b.readOnlyExport));
     this.db.put('sourceSyncBatches',batch);this.change();return batch;
@@ -473,5 +532,5 @@ export class SourceSync {
   cancel(projectId,id,revision){const b=this.db.get('sourceSyncBatches',id);if(b?.projectId!==projectId||b.revision!==revision)throw syncError('batch_changed');
     const pending=this.db.listSourceSyncCommands({projectId,batchId:id,pending:true}).length>0;
     const next=this.db.put('sourceSyncBatches',{...b,status:pending?'cancelling':'cancelled',revision:b.revision+1});this.audit.observe(next);this.change();return next;}
-  status(projectId){const config=this.config(projectId);return {config,watchers:this.records('sourceSyncWatchStates',projectId),batches:this.records('sourceSyncBatches',projectId).slice(-50).map(({fingerprint,bindings,metadataOperations,...b})=>({...b,...(b.pendingMetadata?{pendingMetadataCount:b.pendingMetadata.length,pendingMetadata:b.pendingMetadata.slice(0,20)}:{})})),conflicts:this.records('sourceSyncConflicts',projectId).slice(-100)};}
+  status(projectId){const config=this.config(projectId);return {config,watchers:this.records('sourceSyncWatchStates',projectId),batches:this.records('sourceSyncBatches',projectId).slice(-50).map(({fingerprint,bindings,metadataOperations,...b})=>({...b,...(b.pendingMetadata?{pendingMetadataCount:b.pendingMetadata.length,pendingMetadata:b.pendingMetadata.slice(0,20)}:{})})),conflicts:this.records('sourceSyncConflicts',projectId).filter((c,i,all)=>i>=all.length-100||!['resolved','cancelled'].includes(c.status))};}
 }

@@ -156,7 +156,7 @@ export function createWorkspaceInspector({api,documentPreview,getProject,getData
   }
   tabs.forEach((tab,i)=>{tab.addEventListener('click',()=>select(names[i]));tab.addEventListener('keydown',event=>{if(['ArrowLeft','ArrowRight','Home','End'].includes(event.key)){event.preventDefault();const next=event.key==='Home'?0:event.key==='End'?names.length-1:(i+(event.key==='ArrowRight'?1:-1)+names.length)%names.length;select(names[next]);tabs[next].focus();}});});
   refresh.addEventListener('click',()=>void load(true));
-  return {artifactRow,openSideAsk:message=>sideAsk.open(message),render(){
+  return {artifactRow,showSyncConflicts:sourceSync.showConflicts,openSideAsk:message=>sideAsk.open(message),render(){
     sourceSync.render();sideAsk.syncScope();
     syncConcurrent();void loadSync();
     const next=getProject()?.id||null;

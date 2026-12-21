@@ -439,7 +439,13 @@ function renderSyncDot(){
 async function syncDotClick(){
   const projectId=syncDotProjectId();if(!projectId||!app.lastStateAt||app.connection?.state!=='connected'||syncRetrying.has(projectId))return;
   const indicator=(app.data?.sourceSyncSummaries||[]).find(s=>s.projectId===projectId)?.indicator;if(indicator?.state!=='red')return;
-  if(!indicator.retry){openSettings('project');document.querySelector('#project-tab-sync')?.click();return;}
+  if(indicator.action==='devices'){openSettings('devices');return;}
+  if(!indicator.retry){
+    openSettings('project');
+    document.querySelector(indicator.action==='workspace'?'#project-tab-workspace':'#project-tab-sync')?.click();
+    if(indicator.action==='conflicts')inspector.showSyncConflicts();
+    return;
+  }
   syncRetrying.add(projectId);renderSyncDot();
   try{await api(`/api/projects/${encodeURIComponent(projectId)}/source-sync/batches`,{method:'POST',json:{requestId:crypto.randomUUID(),...indicator.retry}});await refreshState({quiet:true});}
   catch(error){setError(error.message);}

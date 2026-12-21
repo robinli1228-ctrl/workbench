@@ -8,7 +8,7 @@ const labels={running:'Initializing',paused:'Paused',initializing:'Saving initia
 const watchLabels={reconciling:'Too many folders to watch; checked every 30 seconds',blocked:'Blocked'};
 const terminal=new Set(['completed','partial_conflict','blocked','cancelled','preview_ready','evidence_ready']);
 const limitCodes=new Set(['file_too_large','batch_too_large','manifest_too_large','storage_full']);
-const reasons={metadata_two_devices:'Simple mode requires exactly two devices and a directory scope.',metadata_baseline_required:'Pending sync baseline',metadata_conflict:'Both devices changed this file.',worker_unsupported:'Worker update required'};
+const reasons={binding_changed:'The folder or repository scope changed. Check repositories and workspaces.',metadata_two_devices:'Simple mode requires exactly two devices and a directory scope.',metadata_baseline_required:'Pending sync baseline',metadata_conflict:'Both devices changed this file.',worker_unsupported:'Worker update required'};
 const issue=(reason,limit)=>limitCodes.has(reason)?`${t('Over sync limit')}${limit?.path?' · '+limit.path:''}${limit?' · '+limit.actual.toLocaleString()+' / '+limit.maximum.toLocaleString()+' '+t(['files','scan_entries'].includes(limit.kind)?'entries':'bytes'):''}`:t(reasons[reason]||reason||'');
 const button=(text,fn,cls='secondary')=>{const b=el('button',cls,t(text));b.type='button';b.addEventListener('click',()=>void fn(b));return b;};
 
@@ -25,9 +25,12 @@ export function sourceSyncPanel({api:request,getData,getProject,refreshState=()=
   const stamp=value=>value?new Date(value).toLocaleString(dateLocale(),{month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false}):'—';
   /** Files waiting to sync, fetched only while the panel is visible; nothing is kept beyond this page. */
   async function loadChanges(){
-    if(!projectId||changesLoading||Date.now()-changesAt<5000||state?.config?.scopeKind!=='directory'||!state.config.enabled)return;const id=projectId,e=epoch;changesLoading=true;
-    try{const result=await api(endpoint(id)+'/changes',undefined,'GET');if(e!==epoch)return;changes={...result,at:Date.now()};}catch(error){if(e===epoch)changes={error:error.message,at:Date.now()};}
-    finally{if(e===epoch){changesLoading=false;changesAt=Date.now();drawChanges();}}
+    if(!projectId||changesLoading||Date.now()-changesAt<5000||state?.config?.scopeKind!=='directory'||!state.config.enabled)return;
+    const id=projectId,e=epoch,generation=state.config.generation;changesLoading=true;
+    try{const result=await api(endpoint(id)+'/changes',undefined,'GET');if(e!==epoch||generation!==state?.config.generation)return;
+      if(result.generation!=null&&result.generation!==generation){changes=null;loadedAt=0;return;}
+      changes={...result,at:Date.now()};}catch(error){if(e===epoch&&generation===state?.config.generation)changes={error:error.message,at:Date.now()};}
+    finally{if(e===epoch){changesLoading=false;if(generation===state?.config.generation){changesAt=Date.now();drawChanges();}else void loadChanges();}}
   }
   function changeRow({path,repositoryId,change,size,previousSize,modifiedAt},direction,{when=stamp(modifiedAt),warning=''}={}){
     const row=el('div','source-sync-change'),file=el('span','source-sync-change-file');
@@ -44,14 +47,26 @@ export function sourceSyncPanel({api:request,getData,getProject,refreshState=()=
    */
   let filter='all',strategy='',drawnChanges='',lastResult=[];const picked=new Set();
   const keyOf=(repositoryId,path)=>`${repositoryId}\n${path}`;
+  const latestBatch=()=>state.batches.findLast(b=>b.kind!=='preview'&&b.generation===state.config.generation&&b.status!=='cancelled');
   function drawChanges(force=false){
     const box=changesBox;if(!box?.isConnected)return;
     const signature=JSON.stringify([changes&&{...changes,at:0},filter,(state.conflicts||[]).map(c=>[c.id,c.status,c.generation])]);
     if(!force&&signature===drawnChanges&&box.childElementCount){box.querySelector('.source-sync-updated')?.replaceChildren(t('Updated {time}',{time:stamp(changes?.at)}));return;}
     drawnChanges=signature;box.replaceChildren();
     if(!changes){box.append(el('h4','',t('Files waiting to sync')),el('p','workspace-note',t('Loading…')));return;}
-    if(changes.error){box.append(el('h4','',t('Files waiting to sync')),el('p','workspace-note',changes.error));return;}
+    if(changes.error)box.append(el('p','workspace-note',changes.error));
     const rows=[],notes=[],nodes=state.config.nodeIds||[],files=new Map();
+    // A failed, missing or truncated observation is not evidence of an empty folder.
+    const last=latestBatch();
+    const incomplete=Boolean(changes.error)||changes.mode!=='continuous'||changes.detection==='metadata'
+      ||(last?.status==='blocked'&&last.reason==='binding_changed')||changes.applyingTotal>changes.applying?.length||nodes.some(id=>{
+      const device=changes.devices?.find(d=>d.nodeId===id);
+      if(device?.status!=='ok')return true;
+      return !device.scopes?.length||state.config.repositoryIds.some(repositoryId=>{
+        const scope=device.scopes?.find(s=>s.repositoryId===repositoryId);
+        return scope?.status!=='ok'||scope.total>scope.items.length;
+      });
+    });
     if(changes.applying?.length){
       for(const item of changes.applying)rows.push({at:Infinity,row:changeRow(item,`${name(item.from)} → ${name(item.to)}`,{when:t(item.done?'Written':'Writing…')})});
       if(changes.applyingTotal>changes.applying.length)notes.push(t('This sync writes {total} files; the first {shown} are shown',{total:changes.applyingTotal,shown:changes.applying.length}));
@@ -74,23 +89,30 @@ export function sourceSyncPanel({api:request,getData,getProject,refreshState=()=
         if(scope.total>scope.items.length)notes.push(t('{name} · {scope}: {total} changed files; the first {shown} are shown',{name:name(device.nodeId),scope:scopeName(scope.repositoryId),total:scope.total,shown:scope.items.length}));
       }
     }
+    // A persisted conflict may outlive the observations that produced it. Keep it visible in both tabs.
+    for(const {file,record} of conflicts)if(!file&&record){
+      const row=el('div','source-sync-change'),path=el('strong','',record.path);
+      path.setAttribute('translate','no');row.append(path,el('span','source-sync-change-note',t('Conflicts')));
+      rows.push({at:Infinity,row});
+    }
     if(changes.detection==='metadata')notes.push(t('Simple mode does not list waiting files; they are compared when a sync runs.'));
-    else if(changes.mode!=='continuous')notes.push(t('Manual sync scans files only when you start a sync.'));
+    else if(!changes.error&&changes.mode!=='continuous')notes.push(t('Manual sync scans files only when you start a sync.'));
     // Title and the filter: all files, or only the conflicts.
     const head=el('div','source-sync-changes-head'),tabs=el('div','source-sync-filter');tabs.setAttribute('role','group');tabs.setAttribute('aria-label',t('Show'));
-    for(const [value,label,count] of [['all','All',rows.length],['conflict','Conflicts',conflicts.length]]){const b=el('button',`source-sync-filter-option${filter===value?' is-active':''}`,`${t(label)} ${count}`);b.type='button';b.setAttribute('aria-pressed',String(filter===value));
+    const countLabel=n=>!incomplete?n:n?t('{count} listed · check pending',{count:n}):t('Check pending');
+    for(const [value,label,count] of [['all','All',countLabel(rows.length)],['conflict','Conflicts',countLabel(conflicts.length)]]){const b=el('button',`source-sync-filter-option${filter===value?' is-active':''}`,`${t(label)} ${count}`);b.type='button';b.setAttribute('aria-pressed',String(filter===value));
       b.addEventListener('click',()=>{filter=value;lastResult=[];drawChanges(true);});tabs.append(b);}
     head.append(el('h4','',t('Files waiting to sync')),tabs);box.append(head);
-    if(filter==='conflict')drawConflicts(box,conflicts);
+    if(filter==='conflict')drawConflicts(box,conflicts,incomplete);
     else if(rows.length){const top=el('div','source-sync-change source-sync-change-head');for(const label of ['File','Direction','Size','Time'])top.append(el('span','',t(label)));box.append(top,...rows.sort((a,b)=>b.at-a.at).map(r=>r.row));}
-    else box.append(el('p','workspace-note',t('No files waiting to sync')));
+    else box.append(el('p','workspace-note',t(incomplete?'Waiting for a complete file comparison':'No files waiting to sync')));
     for(const note of notes)box.append(el('p','workspace-note',note));
     const foot=el('div','source-sync-foot');foot.append(el('small','workspace-note source-sync-updated',t('Updated {time}',{time:stamp(changes.at)})),button('Sync records',auditRecords,'link-button'));box.append(foot);
   }
   /** Each conflicting file once: a tick box, every device's time, then one way to sync the ticked ones. */
-  function drawConflicts(box,conflicts){
+  function drawConflicts(box,conflicts,incomplete){
     const keys=new Set(conflicts.map(c=>c.key));for(const k of [...picked])if(!keys.has(k))picked.delete(k);
-    if(!conflicts.length){if(lastResult.length)box.append(el('p','workspace-note source-sync-result',lastResult.join('\n')));box.append(el('p','workspace-note',t('No conflicts')));return;}
+    if(!conflicts.length){if(lastResult.length)box.append(el('p','workspace-note source-sync-result',lastResult.join('\n')));box.append(el('p','workspace-note',t(incomplete?'Waiting for a complete file comparison':'No conflicts')));return;}
     const nodes=state.config.nodeIds||[],choices=[...nodes.map(id=>[`device:${id}`,t('Keep the version on {name}',{name:name(id)})]),['newer',t('Keep the newer version')]];
     if(!choices.some(([value])=>value===strategy))strategy=choices[0][0];
     const bar=el('div','source-sync-resolve'),allLabel=el('label','source-sync-choice'),all=el('input');all.type='checkbox';all.checked=conflicts.every(c=>picked.has(c.key));all.indeterminate=!all.checked&&conflicts.some(c=>picked.has(c.key));
@@ -134,7 +156,9 @@ export function sourceSyncPanel({api:request,getData,getProject,refreshState=()=
   dialog.addEventListener('close',()=>view++);
   async function load(force=false){
     if(!projectId||loading||(!force&&Date.now()-loadedAt<2000))return;const id=projectId,e=epoch;loading=true;
-    try{const result=await api(endpoint(id));if(e!==epoch)return;state=result;loadedAt=Date.now();draw();}catch(error){if(e===epoch){drawnState='';panel.replaceChildren(el('p','workspace-note',error.message));}}finally{if(e===epoch)loading=false;}
+    try{const result=await api(endpoint(id));if(e!==epoch)return;
+      if(state?.config.generation!==result.config.generation){changes=null;changesAt=0;picked.clear();lastResult=[];}
+      state=result;loadedAt=Date.now();draw();void loadChanges();}catch(error){if(e===epoch){drawnState='';panel.replaceChildren(el('p','workspace-note',error.message));}}finally{if(e===epoch)loading=false;}
   }
   async function act(fn,b){if(action)return;action=true;if(b)b.disabled=true;const e=epoch;try{await fn();if(e===epoch){await load(true);await refreshState();}}catch(error){if(e===epoch){const note=el('p','workspace-note source-sync-error',error.message);note.setAttribute('role','alert');panel.querySelector('.source-sync-error')?.remove();(panel.querySelector('.source-sync-heading')||panel.firstChild)?.after(note);}}finally{action=false;if(b?.isConnected)b.disabled=false;}}
   /**
@@ -146,7 +170,8 @@ export function sourceSyncPanel({api:request,getData,getProject,refreshState=()=
     if(!state)return;
     const active=state.batches.filter(b=>!terminal.has(b.status)),waiting=active.map(b=>[b.id,b.revision,b.nodeIds.filter(id=>!device(id)?.online)]).filter(([, ,offline])=>offline.length);
     // Only what the panel shows: watcher scans and batch progress would otherwise redraw it (closing an open menu) every few seconds.
-    const signature=JSON.stringify([state.config,state.batches.at(-1)?.status,state.batches.at(-1)?.reason,active.length,waiting,(state.conflicts||[]).map(c=>[c.id,c.status,c.generation,c.path]),action]);
+    const last=latestBatch();
+    const signature=JSON.stringify([state.config,last?.status,last?.reason,active.length,waiting,(state.conflicts||[]).map(c=>[c.id,c.status,c.generation,c.path]),action]);
     if(!force&&signature===drawnState&&panel.childElementCount)return;drawnState=signature;
     panel.replaceChildren();
     const h=el('div','source-sync-heading'),toggle=el('label','settings-switch'),input=el('input');input.type='checkbox';input.checked=Boolean(state.config.enabled);input.disabled=action;
@@ -157,7 +182,10 @@ export function sourceSyncPanel({api:request,getData,getProject,refreshState=()=
       void act(()=>api(endpoint()+'/config',{enabled:false,revision:state.config.revision},'PUT'));});
     h.append(el('h3','',t('Project file sync')),toggle);panel.append(h);
     if(state.config.enabled&&state.config.paused)panel.append(el('p','workspace-note',t('File sync is paused: nothing is synchronized until it is resumed from Device Management.')));
-    const last=state.batches.at(-1);if(state.config.enabled&&last?.status==='blocked')panel.append(el('p','workspace-note source-sync-problem',`${status(last.status)}${last.reason?' · '+issue(last.reason,last.limit):''}`));
+    if(state.config.enabled&&last?.status==='blocked'){
+      panel.append(el('p','workspace-note source-sync-problem',`${status(last.status)}${last.reason?' · '+issue(last.reason,last.limit):''}`));
+      if(last.reason==='binding_changed')panel.append(button('Check repositories and workspaces',()=>document.querySelector('#project-tab-workspace')?.click()));
+    }
     // A sync waiting for an offline device would otherwise hold everything (even switching sync off) with no reason shown.
     for(const [id,revision,offline] of waiting){const row=el('div','source-sync-problem-row');row.append(el('span','workspace-note source-sync-problem',t('Waiting for devices: {names}',{names:offline.map(name).join(', ')})),button('Cancel sync',btn=>act(()=>api(endpoint()+'/batches/'+id+'/cancel',{revision}),btn)));panel.append(row);}
     if(state.config.enabled&&state.config.mode!=='continuous'){
@@ -277,5 +305,5 @@ export function sourceSyncPanel({api:request,getData,getProject,refreshState=()=
   document.querySelector('#configure-project-source-sync')?.addEventListener('click',()=>void configure());
   onLanguageChange(()=>{draw(true);if(dialog.open)dialog.close();});
   const render=()=>{const id=getProject()?.id||null;if(id!==projectId){projectId=id;epoch++;view++;state=null;loading=false;loadedAt=0;selectedSource=null;changes=null;changesLoading=false;changesAt=0;filter='all';strategy='';lastResult=[];picked.clear();drawnState='';drawnChanges='';if(dialog.open)dialog.close();panel.replaceChildren();}panel.hidden=!id;if(id&&panel.getClientRects().length){void load();void loadChanges();}};
-  setInterval(()=>{if(!document.hidden)render();},2000);return {render,configure};
+  setInterval(()=>{if(!document.hidden)render();},2000);return {render,configure,showConflicts(){render();filter='conflict';lastResult=[];drawChanges(true);}};
 }

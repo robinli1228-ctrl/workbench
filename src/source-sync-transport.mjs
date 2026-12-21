@@ -70,6 +70,14 @@ export class SourceSyncHome {
     this.conflicts=new SourceSyncConflicts({db,rooms,sync:this.sync,reachability:role=>online(role.nodeId)&&db.get('workers',role.nodeId)?.capabilities?.sourceSyncTools===1&&!runtimeIssue(db.get('workers',role.nodeId),role.runtime,role.model)});
     this.agent=new SourceSyncAgent({db,sync:this.sync,conflicts:this.conflicts,storage:this.storage,query});
     this.query=query;this.sentLists=new Map();
+    // Repository bindings may change in several transactions. Check the committed layout at the
+    // next tick, not on each individual put, and never walk all project bindings on an idle tick.
+    this.checkBindings=true;
+    this.deferredBindings=false;
+    db.addRecordListener?.(kind=>{
+      if(['repositoryWorkspaces','workspaces','sourceSyncConfigs'].includes(kind)
+        ||this.deferredBindings&&['sourceSyncConflicts','sourceSyncInitializations','sourceSyncBatches','sourceSyncCommands'].includes(kind))this.checkBindings=true;
+    });
   }
   /** Files waiting to be synchronized, for the open panel only: each online device lists what it changed since it last
    *  synchronized, and a running batch lists what it is writing where. Nothing is stored; Home only remembers in memory
@@ -97,7 +105,7 @@ export class SourceSyncHome {
     return [...(chosen.length?this.conflicts.choose(projectId,chosen):[]),...unknown];
   }
   async changes(projectId){
-    const config=this.sync.config(projectId),result={mode:config?.mode||null,detection:config?.detection||null,devices:[],applying:[],applyingTotal:0};
+    const config=this.sync.config(projectId),result={generation:config.generation,mode:config?.mode||null,detection:config?.detection||null,devices:[],applying:[],applyingTotal:0};
     if(!config?.enabled||config.scopeKind!=='directory')return result;
     const batch=this.sync.records('sourceSyncBatches',projectId).filter(b=>!CHANGE_BATCH_DONE.has(b.status)).at(-1);
     if(batch) {
@@ -220,7 +228,19 @@ export class SourceSyncHome {
   /** Persist each observation once and coalesce later saves; file notifications never invoke a model. */
   watchTick(){
     // A paused project is left out: its devices stop watching and no batch is made from their notices until it resumes.
-    const configs=this.db.list('sourceSyncConfigs').filter(c=>c.enabled&&!c.paused&&c.scopeKind==='directory'&&c.mode==='continuous');
+    const enabled=this.db.list('sourceSyncConfigs').filter(c=>c.enabled&&!c.paused&&c.scopeKind==='directory');
+    if(this.checkBindings){
+      this.checkBindings=false;this.deferredBindings=false;
+      for(const [i,config] of enabled.entries()){
+        try{enabled[i]=this.sync.refreshDirectoryBindings(config);}
+        catch(error){
+          // Wait for outstanding writes and decisions. Do not let one project's stale roots stall the other projects.
+          if(['sync_busy','unresolved_conflicts'].includes(error.code))this.deferredBindings=true;
+          else if(!error.code||error.code.startsWith('ERR_'))throw error;
+        }
+      }
+    }
+    const configs=enabled.filter(c=>c.mode==='continuous');
     for(const worker of this.db.list('workers').filter(w=>w.capabilities?.sourceSyncDirectory===1)){
       const socket=this.socket(worker.id);if(!socket?.workerReady||socket.readyState!==1||['stalled','restart_pending'].includes(socket.fsHealth?.state))continue;
       // A device that (re)connected may have missed changes: its projects' next watch batch covers every directory.
