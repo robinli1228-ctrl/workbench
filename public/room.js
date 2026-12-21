@@ -28,7 +28,7 @@ import { elapsedEl, formatElapsed } from './elapsed.js';
 import {createLocalBrowser} from './local-browser.js';
 import {classifyStep,toolFilePaths} from './native-transcript.js';
 import { SEND_LABELS, uncertainSend, sendStateOf, sendLocked, lookupFailureState, sameSend, createSendRecovery } from './send-state.js';
-import { pastesAsFile, pastedTextName } from './pasted-text.js';
+import { pastesAsFile, pastedTextName, readPastedFile } from './pasted-text.js';
 import {answerContent,answerPlainText,questionsContent,questionsPlainText} from './question-answer.js';
 
 /** Typed text that grows this long moves into an attachment too; pasted text moves at a much lower limit (pasted-text.js). The file keeps the original line breaks, whitespace and trailing characters. */
@@ -608,7 +608,7 @@ export function createRoomUI({ api, showChatPage, documentPreview, refreshState,
     transferDialog.append(header,create('p','',item.name),select,status,paths,action);
     targetChanged();transferDialog.showModal();
   }
-  async function uploadFiles(files) {
+  async function uploadFiles(files, { pasted = false } = {}) {
     if (!projectId || draft().pending || draft().queueEdit || sendingProject === scopeId) return;
     const id = scopeId, targetProjectId=projectId, d = draft(), incoming = [...files];
     if ((d.attachments?.length || 0) + (d.textFiles?.length || 0) + (uploadCounts.get(id) || 0) + incoming.length > 6) { setError('At most 6 attachments per message'); return; }
@@ -616,9 +616,9 @@ export function createRoomUI({ api, showChatPage, documentPreview, refreshState,
     uploadCounts.set(id,(uploadCounts.get(id)||0)+incoming.length); composer();
     for (const file of incoming) {
       try {
-        const item = await api(`/api/projects/${encodeURIComponent(targetProjectId)}/attachments`, {method:'POST',body:file,headers:{'Content-Type':'application/octet-stream','X-File-Name':encodeURIComponent(file.name || 'pasted-image.png')}});
+        const item = await api(`/api/projects/${encodeURIComponent(targetProjectId)}/attachments`, {method:'POST',body:pasted ? await readPastedFile(file) : file,headers:{'Content-Type':'application/octet-stream','X-File-Name':encodeURIComponent(file.name || 'pasted-image.png')}});
         (d.attachments ||= []).push(item);
-      } catch(e) { setError(e.message); }
+      } catch(e) { setError(t(e.message)); }
       finally { uploadCounts.set(id,Math.max(0,(uploadCounts.get(id)||0)-1)); if (id===scopeId) composer(); }
     }
   }
@@ -676,7 +676,7 @@ export function createRoomUI({ api, showChatPage, documentPreview, refreshState,
   input.addEventListener('paste',e=>{
     const items=[...(e.clipboardData?.items||[])].filter(i=>i.kind==='file').map(i=>i.getAsFile()).filter(Boolean);
     const files=items.length?items:[...(e.clipboardData?.files||[])];
-    if(files.length){e.preventDefault();void uploadFiles(files);return;}
+    if(files.length){e.preventDefault();void uploadFiles(files,{pasted:true});return;}
     const text = e.clipboardData?.getData('text/plain') || '';
     // Pasted text over 200 characters becomes a text attachment; the rest of what was typed stays in the box.
     if (pastesAsFile(text)) {

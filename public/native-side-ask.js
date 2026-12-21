@@ -1,3 +1,4 @@
+import {readPastedFile} from './pasted-text.js';
 import {copyText,bindCopyFeedback} from './role-icons.js';
 import {t as globalT,getLanguage,dateLocale} from './i18n.js';
 import pageZh from './locales/native-takeover-zh.js';
@@ -118,13 +119,15 @@ export function createSideAsk({api,getData,getModel=()=>null}){
    catch(error){if(current())setNote(error.message);}
    finally{if(current()){pending=false;input.disabled=false;model.disabled=false;render();}}
   }
-  async function upload(list){
+  async function upload(list,{pasted=false}={}){
    if(!session)return;const list2=[...list],owner=session,ticket=generation,current=()=>ticket===generation&&sessionKey(session)===sessionKey(owner);
    if(files.length+uploads+list2.length>6){setNote('At most 6 attachments per message');return;}
    if(list2.some(f=>!f.size||f.size>20*1024*1024)){setNote('Attachments cannot be empty; each file is limited to 20 MB');return;}
    uploads+=list2.length;render();
    for(const file of list2){if(!current())break;
-    try{const item=await api(`${endpoint(owner.nodeId)}/attachments`,{method:'POST',body:file,headers:{'Content-Type':'application/octet-stream','X-File-Name':encodeURIComponent(file.name||'pasted-image.png')}});
+    try{const body=pasted?await readPastedFile(file):file;
+     if(!current())break;
+     const item=await api(`${endpoint(owner.nodeId)}/attachments`,{method:'POST',body,headers:{'Content-Type':'application/octet-stream','X-File-Name':encodeURIComponent(file.name||'pasted-image.png')}});
      if(!current()){void api(`${endpoint(owner.nodeId)}/attachments/${encodeURIComponent(item.id)}`,{method:'DELETE'}).catch(()=>{});return;}
      files.push({id:item.id,name:item.name,mime:item.mime,size:item.size});}
     catch(error){if(current())setNote(error.message);}finally{if(current()){uploads--;render();}}}
@@ -132,7 +135,7 @@ export function createSideAsk({api,getData,getModel=()=>null}){
   form.addEventListener('submit',e=>{e.preventDefault();void ask();});
   input.addEventListener('input',()=>{input.style.height='auto';input.style.height=`${Math.min(150,Math.max(70,input.scrollHeight))}px`;render();});
   input.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing&&!send.disabled){e.preventDefault();void ask();}});
-  input.addEventListener('paste',e=>{const list=[...(e.clipboardData?.files||[])];if(list.length){e.preventDefault();void upload(list);}});
+  input.addEventListener('paste',e=>{const list=[...(e.clipboardData?.files||[])];if(list.length){e.preventDefault();void upload(list,{pasted:true});}});
   attach.addEventListener('click',()=>fileInput.click());fileInput.addEventListener('change',()=>{void upload(fileInput.files);fileInput.value='';});
   return {root,clear,available,
    setSourceLoading(value){sourceLoading=value;input.disabled=value;model.disabled=value;attach.disabled=value;send.disabled=value;clear.disabled=value;render();},
