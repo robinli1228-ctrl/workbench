@@ -1246,7 +1246,7 @@ const hasProcess=turn=>{const rows=processRows(turn);return rows.some(r=>r.kind=
   const returnedKey='agent-workbench.native-returned-chat',returned=new Set(stored(returnedKey,[]));
   const saveConsent=()=>{try{sessionStorage.setItem(consentKey,JSON.stringify([...on]));sessionStorage.setItem(returnedKey,JSON.stringify([...returned]));}catch{}};
   const feed=el('div','native-takeover-feed'),shell=el('div','chat-composer-shell native-session-footer'),urls=new Map(),historyAnchors=new Map();
-  let current=null,turns=[],poll=null,historyAt=0,historyEl=null,supported=true,fetchTicket=0,refreshRequest=null,residentState='closed',settings={model:null,effort:null,fast:null},controls=false;
+  let current=null,turns=[],poll=null,historyAt=0,historyEl=null,supported=true,fetchTicket=0,refreshRequest=null,residentState='closed',settings={model:null,effort:null},controls=false;
   const sessionKey=value=>value?`${value.nodeId}/${value.runtime}/${value.sessionId}`:'';
   const k=()=>sessionKey(current);
   /** Draft identity follows the conversation; execution receipts continue using exact native segment identities. */
@@ -1329,7 +1329,7 @@ const hasProcess=turn=>{const rows=processRows(turn);return rows.some(r=>r.kind=
   // 切换导航只暂停读取，保留底部和历史布局，返回时不必等异步刷新才能显示。
   function suspend(){fetchTicket++;refreshRequest=null;clearInterval(poll);poll=null;}
   function resume(){if(current)void refresh();}
-  function attach(value,{readable,historyAt:at,history}){bindConversation(value);const same=current&&k()===`${value.nodeId}/${value.runtime}/${value.sessionId}`;current=value;historyAt=at;historyEl=history;if(!same){suspend();turns=[];historyAnchors.clear();feed.replaceChildren();}
+  function attach(value,{readable,historyAt:at,history}){bindConversation(value);const same=current&&k()===`${value.nodeId}/${value.runtime}/${value.sessionId}`;current=value;historyAt=at;historyEl=history;if(!same){suspend();turns=[];settings={model:null,effort:null};historyAnchors.clear();feed.replaceChildren();}
    const worker=getData().workers?.find(w=>w.id===value.nodeId);supported=worker?.capabilities?.nativeTurns===3;
    const eligible=readable&&value.canResume!==false&&!value.canReopen&&Boolean(value.workspace);
    if(!eligible){shell.remove();clearFeedMarks(historyEl);feedSignature='';markLatestDuration();return;}
@@ -1620,7 +1620,7 @@ const hasProcess=turn=>{const rows=processRows(turn);return rows.some(r=>r.kind=
   async function stop(turn){const op=operation();try{const next=await api(`${turnsUrl()}/${encodeURIComponent(turn.id)}/stop`,{method:'POST',json:{}});turns=turns.map(x=>x.id===next.id?next:x);render();}catch(error){op.message=t(error.message);render();}}
   /** 同一会话代次只保留一个在途读取，慢请求完成前的轮询不再作废它。 */
   async function refresh(){if(!current||!active())return;const id=k();if(refreshRequest?.id===id&&refreshRequest.ticket===fetchTicket)return;
-   const ticket=++fetchTicket,request=refreshRequest={id,ticket},op=operation(id);try{const result=await api(`${turnsUrl()}?${new URLSearchParams({runtime:current.runtime,sessionId:current.sessionId})}`);if(ticket!==fetchTicket||k()!==id)return;const wasActive=Boolean(activeTurn()),bottom=scroll.scrollHeight-scroll.scrollTop-scroll.clientHeight<80;supported=result.supported!==false;controls=result.controls===true;settings=result.settings||{model:null,effort:null,fast:null};residentState=result.process||'closed';turns=result.items||[];queueState=result.queue||null;{const d=drafts[draftId(id)];if(d?.pending&&!op.sending&&turns.some(x=>x.clientTurnId===d.pending.clientTurnId))settleTurn(id,d.pending);}if(op.releasing&&result.process==='closed'){op.releasing=false;on.delete(id);returned.add(id);saveConsent();await onStateRefresh();if(ticket!==fetchTicket||k()!==id)return;}render();renderSide(current,current.sessionId,true);if(wasActive&&!activeTurn()&&selected)void read(selected,{quiet:true});if(bottom)scroll.scrollTop=scroll.scrollHeight;}catch(error){if(ticket!==fetchTicket||k()!==id)return;op.message=t(error.message);render();}
+   const ticket=++fetchTicket,request=refreshRequest={id,ticket},op=operation(id);try{const result=await api(`${turnsUrl()}?${new URLSearchParams({runtime:current.runtime,sessionId:current.sessionId})}`);if(ticket!==fetchTicket||k()!==id)return;const wasActive=Boolean(activeTurn()),bottom=scroll.scrollHeight-scroll.scrollTop-scroll.clientHeight<80;supported=result.supported!==false;controls=result.controls===true;settings=result.settings||{model:null,effort:null};residentState=result.process||'closed';turns=result.items||[];queueState=result.queue||null;{const d=drafts[draftId(id)];if(d?.pending&&!op.sending&&turns.some(x=>x.clientTurnId===d.pending.clientTurnId))settleTurn(id,d.pending);}if(op.releasing&&result.process==='closed'){op.releasing=false;on.delete(id);returned.add(id);saveConsent();await onStateRefresh();if(ticket!==fetchTicket||k()!==id)return;}render();renderSide(current,current.sessionId,true);if(wasActive&&!activeTurn()&&selected)void read(selected,{quiet:true});if(bottom)scroll.scrollTop=scroll.scrollHeight;}catch(error){if(ticket!==fetchTicket||k()!==id)return;op.message=t(error.message);render();}
    finally{if(refreshRequest===request){refreshRequest=null;if(ticket===fetchTicket&&k()===id)schedule();}}}
   function schedule(){clearInterval(poll);poll=null;if(active()&&current&&(activeTurn()||turns.some(x=>x.status==='waiting')||operation().releasing||confirmedSends.has(draftId(k()))))poll=setInterval(()=>{if(!document.hidden)void refresh();},1000);}
   /** Start chatting here without an extra permission prompt; terminal handover keeps its separate ownership checks. */
@@ -1630,19 +1630,27 @@ const hasProcess=turn=>{const rows=processRows(turn);return rows.some(r=>r.kind=
   /** Latest context snapshot of the current session from its page turns. */
   function contextSample(){for(const turn of [...turns].reverse())if(turn.contextUsage)return turn.contextUsage;return null;}
   async function saveSetting(field,value,extra={}){if(!current)return null;const id=k(),op=operation(id);op.message='';op.notice='';try{const result=await api(`${endpoint(current.nodeId)}/settings`,{method:'POST',json:{runtime:current.runtime,sessionId:current.sessionId,[field]:value||null,...extra}});settings={...settings,model:result.model||null,effort:result.effort||null,hostingAccountId:result.hostingAccountId||null,repoUrl:result.repoUrl||null};await refresh();return result;}catch(error){op.message=t(error.message);render();renderSide(current,current.sessionId,true);return null;}}
-  const currentFast=()=>{const model=settings.model||current.sessionConfiguration?.model||null;return {model,option:fastOption(getData().workers?.find(w=>w.id===current.nodeId),current.runtime,model)};};
-  function renderFast(){const {option}=currentFast();drawFastButton(fastButton,{state:option.state,on:settings.fast===true&&option.state==='ready',note:fastNote(option)});fastButton.disabled=Boolean(operation().fast);}
+  /**
+   * Home's state carries every session's choice, so another page's switch shows here and a late read cannot undo a click.
+   * A session whose model is not known yet is still on: Home leaves that to the CLI.
+   */
+  function currentFast(){
+   const model=settings.model||current.sessionConfiguration?.model||null,option=fastOption(getData().workers?.find(w=>w.id===current.nodeId),current.runtime,model),chosen=getData().nativeFast?.[k()]===true;
+   return {model,option,chosen,on:chosen&&!option.issue&&['ready','unknown'].includes(option.state)};
+  }
+  function renderFast(){const {option,chosen,on}=currentFast();drawFastButton(fastButton,{state:on?'ready':option.state,on,chosen,note:fastNote(option)});fastButton.setAttribute('aria-busy',String(Boolean(operation().fast)));}
   /** From the next message on, also while a reply runs. What it costs shows above the box for a moment: a phone has no tooltip. */
   async function toggleFast(){
-   if(!current)return;const id=k(),op=operation(id),{model,option}=currentFast(),fast=!(settings.fast===true),say=text=>{clearTimeout(op.noticeTimer);op.notice=text;if(text)op.noticeTimer=setTimeout(()=>{op.notice='';if(k()===id)render();},6000);};
-   op.message='';if(option.state!=='ready'){say(fastNote(option));return render();}
+   if(!current||operation().fast)return;const value=current,id=k(),op=operation(id),{model,option,chosen}=currentFast(),fast=!chosen,say=text=>{clearTimeout(op.noticeTimer);op.notice=text;if(text)op.noticeTimer=setTimeout(()=>{op.notice='';if(current&&k()===id)render();},6000);};
+   op.message='';if(fast&&option.state!=='ready'){say(fastNote(option));return render();}
    op.fast=true;render();
-   try{const saved=await api(`${endpoint(current.nodeId)}/settings`,{method:'POST',json:{runtime:current.runtime,sessionId:current.sessionId,fast,model}});if(k()===id)settings={...settings,model:saved.model||null,fast:saved.fast};say(fast?`${t('Fast replies on')} · ${fastNote(option)}`:'');}
-   catch(error){op.message=t(error.message);}finally{op.fast=false;if(k()===id)render();}
+   try{const saved=await api(`${endpoint(value.nodeId)}/settings`,{method:'POST',json:{runtime:value.runtime,sessionId:value.sessionId,fast,model}});
+    const data=getData();data.nativeFast={...data.nativeFast,[id]:saved.fast};if(current&&k()===id&&saved.model)settings={...settings,model:saved.model};say(fast?`${t('Fast replies on')} · ${fastNote(option)}`:'');}
+   catch(error){op.message=t(error.message);}finally{op.fast=false;if(current&&k()===id)render();}
   }
   async function compact(){if(!current||activeTurn())return;const id=k(),op=operation(id);op.message='';try{const turn=await api(`${turnsUrl()}`,{method:'POST',json:{runtime:current.runtime,sessionId:current.sessionId,allowAll:true,clientTurnId:crypto.randomUUID(),control:'compact'}});turns=[...turns.filter(x=>x.id!==turn.id),turn];render();schedule();}catch(error){op.message=t(error.message);render();}}
   return {feed,attach,detach,suspend,resume,isOn,enable,bindConversation,render,switchBusy:value=>{const id=sessionKey(value),op=operation(id);return releaseDisabled(value)||Boolean(drafts[draftId(id)]?.pending)||Boolean(op.verifying)||Boolean(id===k()&&turns.some(x=>x.status==='waiting'));},adopt:value=>{if(!value?.sessionId)return;on.add(sessionKey(value));saveConsent();},canChat,renderFeed,returned:markReturned,isReleasing,releaseDisabled,feedback:value=>operation(sessionKey(value)).message,release:endTakeover,refresh,recheck,
-   files,contextSample,settings:()=>settings,controls:()=>controls,busy:()=>Boolean(activeTurn()),saveSetting,compact,turns:()=>turns};
+   files,contextSample,renderFast:()=>{if(current)renderFast();},settings:()=>settings,controls:()=>controls,busy:()=>Boolean(activeTurn()),saveSetting,compact,turns:()=>turns};
  }
  const dialog=el('dialog','settings-edit-dialog native-session-dialog');dialog.id='native-session-dialog';document.body.append(dialog);
  const picker=el('dialog','settings-edit-dialog native-file-picker');picker.id='native-file-picker';document.body.append(picker);let pickerVersion=0;
@@ -1733,5 +1741,5 @@ const hasProcess=turn=>{const rows=processRows(turn);return rows.some(r=>r.kind=
  return {active,showLatest:()=>jump?.follow(),// undefined: no session selected; null: the selected session is in no project.
   // Back on a phone closes the match bar over the transcript while it shows.
   findShown:()=>Boolean(content.querySelector('.native-find-bar')?.getClientRects().length),closeFind,
-  currentProjectId:()=>selected?sessionProject(selected)?.id||null:undefined,openNew:(defaults={})=>openForm(null,defaults),sync(){const changed=populate(),visible=active();list.hidden=filters.hidden=note.hidden=side.hidden=gear.hidden=!visible;document.querySelector('#show-project-settings')?.toggleAttribute('hidden',visible);content.hidden=!visible||document.body.dataset.workspaceView==='settings';if(visible&&document.body.dataset.workspaceView!=='settings'){renderTitle();renderList();document.querySelector('#show-project-form').setAttribute('aria-label',t('New native session'));if(selected){renderSessionControls(selected);renderAgentDetails(selected);retryFailedReads(selected);}if(changed)refresh();takeover.recheck();}else document.querySelector('#show-project-form').setAttribute('aria-label',t('New project'));},refresh};
+  currentProjectId:()=>selected?sessionProject(selected)?.id||null:undefined,openNew:(defaults={})=>openForm(null,defaults),sync(){const changed=populate(),visible=active();list.hidden=filters.hidden=note.hidden=side.hidden=gear.hidden=!visible;document.querySelector('#show-project-settings')?.toggleAttribute('hidden',visible);content.hidden=!visible||document.body.dataset.workspaceView==='settings';if(visible&&document.body.dataset.workspaceView!=='settings'){renderTitle();renderList();document.querySelector('#show-project-form').setAttribute('aria-label',t('New native session'));if(selected){renderSessionControls(selected);renderAgentDetails(selected);retryFailedReads(selected);}if(changed)refresh();takeover.recheck();takeover.renderFast();}else document.querySelector('#show-project-form').setAttribute('aria-label',t('New project'));},refresh};
 }

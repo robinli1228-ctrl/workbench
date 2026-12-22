@@ -436,11 +436,13 @@ export async function readNativeSession(runtime,id,{env=process.env,record=null,
 }
 
 /** Native defaults stay intact unless the user explicitly opts into unrestricted execution. */
-export function nativeTuiArgs(runtime,{id,freshId=null,allowAll=false}={}){
+export function nativeTuiArgs(runtime,{id,freshId=null,allowAll=false,model=null}={}){
  if(!runtimes.has(runtime)||typeof allowAll!=='boolean')throw Error('Invalid CLI or permission mode');
  if(id&&freshId)throw Error('A native session cannot resume and create at the same time');
  if(freshId&&!idPattern.test(freshId))throw Error('Invalid exact fresh session ID');
  const fresh=freshId?{claude:['--session-id',freshId],grok:['--session-id',freshId]}[runtime]:[];
  if(freshId&&!fresh)throw Error('This CLI does not support an exact fresh session ID');
- return [...(id?resumeArgs(runtime,id):fresh),...(allowAll?{codex:['--dangerously-bypass-approvals-and-sandbox'],claude:['--dangerously-skip-permissions'],grok:['--always-approve','--permission-mode','bypassPermissions'],agy:['--dangerously-skip-permissions']}[runtime]:[])];
+ // Grok resumes with the model it used last, which may be the dearer fast variant; a terminal goes back to the session's own.
+ if(model!==null&&(runtime!=='grok'||!/^[A-Za-z0-9][\w.:\/-]{0,79}$/.test(model)))throw Error('Invalid model');
+ return [...(id?resumeArgs(runtime,id):fresh),...(model?['-m',model]:[]),...(allowAll?{codex:['--dangerously-bypass-approvals-and-sandbox'],claude:['--dangerously-skip-permissions'],grok:['--always-approve','--permission-mode','bypassPermissions'],agy:['--dangerously-skip-permissions']}[runtime]:[])];
 }

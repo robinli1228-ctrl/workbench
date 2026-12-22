@@ -909,7 +909,7 @@ export function createRoomUI({ api, showChatPage, documentPreview, refreshState,
     input.disabled = busy || !!d.pending || !!d.queueEdit;
     send.disabled = !!sendingProject || Boolean(uploadCounts.get(scopeId)) || Boolean(d.textFiles?.length) || sendLocked(state) || verifying.has(scopeId);
     attachButton.disabled = busy || !!d.pending || !!d.queueEdit;
-    fastMenu.update();
+    fastMenu.update(scopeId);
     sendLabel(SEND_LABELS[state] || 'Send');
     if(d.queueEdit){sendLabel(queueEditing.has(scopeId)?'Retrieving queued message…':'Retry editing queued message');send.disabled=queueEditing.has(scopeId)||!!sendingProject;}
     attachTray.replaceChildren();
@@ -1867,7 +1867,8 @@ export function createRoomUI({ api, showChatPage, documentPreview, refreshState,
       const chat = conversationId || projectId, saved = await api(`/api/projects/${encodeURIComponent(projectId)}/conversations/${encodeURIComponent(chat)}/fast`, { method: 'PUT', json: { roleIds, fast } });
       data.conversationRoleFast = [...(data.conversationRoleFast || []).filter(old => !saved.some(item => item.id === old.id)), ...saved];
       void refreshState({ quiet: true });
-    }
+    },
+    onError: message => setError(message)
   });
 
   function mentionQuery() {

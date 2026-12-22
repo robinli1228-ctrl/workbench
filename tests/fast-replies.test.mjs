@@ -7,12 +7,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Store } from '../src/store.mjs';
 import { Rooms } from '../src/rooms.mjs';
-import { fastTurn, chatRoleFast } from '../src/fast-replies.mjs';
+import { fastTurn, chatRoleFast, grokOwnModel, applyFastState } from '../src/fast-replies.mjs';
 import { CliPrintSession } from '../src/cli-print-session.mjs';
 import { CodexSession } from '../src/codex.mjs';
 import { nativeTurnArgs, NativeCliSession } from '../src/native-turn-sessions.mjs';
-import { NativeTurnsHome } from '../src/native-turns.mjs';
-import { inspectClaude, inspectCodex, inspectGrok } from '../src/runtime-probe.mjs';
+import { NativeTurnsHome, NativeTurnRunner } from '../src/native-turns.mjs';
+import { nativeTuiArgs } from '../src/native-sessions.mjs';
+import { inspectClaude, inspectCodex, inspectGrok, mergeRuntimeReports } from '../src/runtime-probe.mjs';
 import { fastOption, fastNote } from '../public/fast-replies.js';
 
 const SID = '00000000-1111-4222-8333-444444444444', P = 'p1', X = 'chat-x';
@@ -86,6 +87,62 @@ for (const [name, Session] of [['group chat', CliPrintSession], ['Sessions page'
   if (Session !== NativeCliSession) return;
   turn(true); turn(true, 'model');
   assert.deepEqual(turn(true), [{ fastMode: true }, 'user'], 'a /model turn can make Claude drop it, so it is stated again');
+  session.done = true; session.reuse({ emit() {}, fast: true }); session.sendTurn('/model fable');
+  assert.deepEqual(turn(true), [{ fastMode: true }, 'user'], 'also when it was typed');
+});
+
+for (const [name, Session] of [['group chat', CliPrintSession], ['Sessions page', NativeCliSession]]) test(`a switch Claude refuses (${name}) is logged and tried again with the next message`, () => {
+  const events = [], written = [], emit = (type, p) => events.push([type, p]);
+  const session = new Session({ cwd: '/w', model: 'fable', runtime: 'claude', emit, keepAlive: true, resumeSessionId: SID });
+  session.proc = { stdin: { writable: true, write: line => { written.push(JSON.parse(line)); } }, killed: false, exitCode: null, signalCode: null };
+  const turn = fast => { written.length = 0; session.done = true; session.reuse({ emit, fast }); session.sendTurn('hi'); return written.find(m => m.request?.subtype === 'apply_flag_settings'); };
+  const answer = (sent, response) => session.receive({ type: 'control_response', response: { request_id: sent.request_id, ...response } });
+  answer(turn(true), { subtype: 'error', error: 'not now' });
+  assert.match(events.find(([type]) => type === 'log')[1].text, /did not turn fast replies on: not now/);
+  const again = turn(true); assert.equal(again.request.settings.fastMode, true); answer(again, { subtype: 'success', response: {} });
+  assert.equal(turn(true), undefined, 'accepted, so it is not repeated');
+  answer(turn(false), { subtype: 'error', error: 'not now' }); assert.equal(turn(false).request.settings.fastMode, false, 'turning it off is tried again too: it costs money');
+});
+
+test('a fast turn Claude served at standard speed says why; a turn that did not ask says nothing', () => {
+  const ask = (fast, result) => {
+    const issues = [], session = new CliPrintSession({ cwd: '/w', model: 'fable', runtime: 'claude', keepAlive: true, resumeSessionId: SID, emit: (type, p) => { if (type === 'fast_state') issues.push(p.issue); } });
+    session.proc = { stdin: { writable: true, write() {} }, killed: false, exitCode: null, signalCode: null };
+    session.done = true; session.reuse({ emit: session.emit, fast }); session.sendTurn('hi'); session.receive({ type: 'user', isReplay: true, uuid: session.echoUuid, session_id: SID });
+    session.receive({ type: 'result', subtype: 'success', session_id: SID, result: 'ok', ...result }); return issues;
+  };
+  assert.deepEqual(ask(true, { fast_mode_state: 'off', fast_mode_disabled_reason: 'extra_usage_disabled' }), ['extra_usage_disabled']);
+  assert.deepEqual(ask(true, { fast_mode_state: 'cooldown' }), ['cooldown']);
+  assert.deepEqual(ask(true, { fast_mode_state: 'on' }), [null]);
+  assert.deepEqual(ask(true, {}), [], 'an older Claude reports nothing');
+  assert.deepEqual(ask(false, { fast_mode_state: 'off', fast_mode_disabled_reason: 'sdk_opt_in_required' }), []);
+});
+
+test('a page turn hands its fast state to the Worker, and a probe of the same account keeps it', async () => {
+  const seen = []; let finish;
+  const runner = new NativeTurnRunner({ send() {}, resolveSession: async () => ({ workspace: '/tmp/demo' }), canStart: () => true, onFastState: (...a) => seen.push(a),
+    createSession: ({ emit }) => ({ keepAlive: false, start: async () => { emit('fast_state', { issue: 'cooldown' }); emit('status', { status: 'succeeded', processSettled: true }); finish(); }, stop() {}, shutdown() {} }) });
+  const done = new Promise(resolve => { finish = resolve; });
+  void runner.start({ id: 't1', runtime: 'claude', sessionId: SID, prompt: 'hi', fast: true }); await done; runner.close?.();
+  assert.deepEqual(seen, [['claude', { issue: 'cooldown' }, undefined]]);
+  const state = (sample, identity, from = runtimes) => applyFastState(from.map(r => r.type === 'claude' ? { ...r, quotaIdentity: 'a' } : r), 'claude', sample, identity).find(r => r.type === 'claude').fastIssue;
+  assert.equal(state({ issue: 'cooldown', model: 'claude-fable-5-2' }, 'a'), 'cooldown');
+  assert.equal(state({ issue: 'off', model: 'claude-opus-5-6' }, 'a'), undefined, 'a typed /model without the option says nothing about the account');
+  assert.equal(state({ issue: 'cooldown' }, 'b'), undefined, 'a process still on the account the device left');
+  assert.equal(state({ issue: null }, 'a', runtimes.map(r => ({ ...r, fastIssue: 'cooldown' }))), undefined, 'served again');
+  const report = extra => ({ type: 'claude', available: true, authReady: true, quotaIdentity: 'a', models: [], ...extra });
+  const kept = next => mergeRuntimeReports([report({ fastIssue: 'cooldown' })], [report(next)], {}).runtimes[0].fastIssue;
+  assert.equal(kept({}), 'cooldown'); assert.equal(kept({ quotaIdentity: 'b' }), undefined, 'another account is judged by its own turns');
+});
+
+test('a Grok terminal goes back to the session\'s own model after fast replies; other terminals keep their arguments', () => {
+  const saved = { model: 'grok-4.7', fast: false };
+  assert.deepEqual(grokOwnModel('grok', saved), { model: 'grok-4.7' });
+  assert.deepEqual([grokOwnModel('grok', { ...saved, fast: null }), grokOwnModel('claude', saved), grokOwnModel('grok', null)], [{}, {}, {}]);
+  assert.deepEqual(nativeTuiArgs('grok', { id: SID, model: 'grok-4.7' }), ['--resume', SID, '-m', 'grok-4.7']);
+  assert.equal(nativeTuiArgs('grok', { id: SID, model: 'x/y' })[3], 'x/y');
+  assert.throws(() => nativeTuiArgs('grok', { id: SID, model: '--yolo' }), /Invalid model/);
+  assert.throws(() => nativeTuiArgs('claude', { id: SID, model: 'fable' }), /Invalid model/);
 });
 
 test('Codex gets the tier on each turn, standard speed when turned off, and nothing before a choice', async () => {
@@ -98,6 +155,9 @@ test('Codex gets the tier on each turn, standard speed when turned off, and noth
   assert.equal((await tier(true)).serviceTierForTurn, 'priority');
   assert.equal((await tier(false)).serviceTierForTurn, 'default');
   assert.equal('serviceTierForTurn' in await tier(null), false);
+  // A resident Codex is reused for the next turn: the choice comes with that turn, not from the process.
+  const session = new CodexSession({ cwd: '/w', model: 'sol', emit() {}, fast: true, keepAlive: true });
+  session.done = true; session.proc = { killed: false, exitCode: null, signalCode: null }; session.reuse({ emit() {}, fast: false }); assert.equal(session.fast, false);
 });
 
 function sessions() {
@@ -169,5 +229,10 @@ test('the page says what fast replies cost, or why they are not available', () =
   assert.deepEqual(say('grok', 'grok-4.7'), ['ready', 'Uses grok-4.7-build-fast, at a higher price']);
   assert.equal(say('grok', 'grok-4.7-build-fast')[0], 'variant');
   assert.equal(say('agy', 'gemini')[0], 'none');
+  assert.equal(say('claude', null)[0], 'unknown', 'a session that has not named its model yet');
+  const refused = issue => say('claude', 'fable', { ...worker(), runtimes: runtimes.map(r => ({ ...r, fastIssue: r.type === 'claude' ? issue : undefined })) });
+  assert.match(refused('extra_usage_disabled')[1], /usage credits turned off/);
+  assert.match(refused('cooldown')[1], /limiting fast replies/);
+  assert.deepEqual(refused('preference'), ['ready', 'Last reply was not sped up: Claude cannot serve it now'], 'it can still be turned on or off');
   assert.equal(say('codex', 'sol', worker('w1', { fastReplies: undefined }))[0], 'upgrade');
 });

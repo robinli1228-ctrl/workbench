@@ -66,6 +66,7 @@ export class NativeCliSession extends CliPrintSession {
     if(message?.type==='rate_limit_event')return super.receive(message);
     if(this.questionsSupported&&message&&typeof message==='object'){
       if(message.type==='control_response'){
+        this.fastAnswered(message);
         // Claude could not withdraw the input (it already started, or this build cannot): stop the running turn instead.
         if(this.withdrawing&&message.response?.request_id===this.withdrawing&&!(message.response.subtype==='success'&&message.response.response?.cancelled===true)){this.withdrawing=null;this.interrupt();}
         return;
@@ -121,8 +122,8 @@ export class NativeCliSession extends CliPrintSession {
   }
   sendTurn(prompt) {
     this.initializeQuestions();
-    // A /model turn can make Claude drop fast mode by itself, so the message after it states the choice again.
-    if(this.controlTurn!=='model')this.applyFast();else if(this.fastApplied)this.fastApplied=null;
+    // A /model turn (the page's or typed) can make Claude drop fast mode by itself, so the message after it states the choice again.
+    if(this.controlTurn!=='model'&&!/^\s*\/model(?:\s|$)/.test(String(prompt)))this.applyFast();else if(this.fastApplied)this.fastApplied=null;
     const content=this.runtime==='claude'&&this.inputImages?.length?[{type:'text',text:prompt},...this.inputImages.map(image=>({type:'image',source:{type:'base64',media_type:image.mime,data:image.data}}))]:prompt;
     const message=this.runtime==='agy'?{event:'user',message:{role:'user',content}}:{type:'user',session_id:this.nativeSessionId||this.resumeSessionId||'',message:{role:'user',content},parent_tool_use_id:null};
     this.inputAttempted=true;

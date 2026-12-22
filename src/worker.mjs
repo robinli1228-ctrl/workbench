@@ -33,6 +33,7 @@ import { browseFolders, createFolder, prepareNativeSessionFolder } from './folde
 import {FolderAccess} from './folder-access.mjs';
 import {createWorkerNativeTurns,receiveTurnFiles} from './native-turns-worker.mjs';
 import {SideAsks} from './native-side-ask.mjs';
+import {applyFastState} from './fast-replies.mjs';
 import {dataStats,cleanupData,normalizeRetention,compactAcknowledgedCommands} from './data-retention.mjs';
 import {listNativeSessions,readNativeSession,readNativeToolDetail,registeredNativeSession,nativeTuiArgs,assertNativeSessionIdle} from './native-sessions.mjs';
 import {createWorkerNativeAgentSwitch,assertNativeSwitchAccess,nativeAgentSourceBusy} from './native-agent-switch-worker.mjs';
@@ -157,6 +158,11 @@ function receiveRuntimeQuota(type,sample,quotaIdentity) {
   quotaSentAt[type]=Date.now();
   if(!quotaReportTimer){quotaReportTimer=setTimeout(()=>{quotaReportTimer=null;send({type:'runtime_report',runtimes});},1000);quotaReportTimer.unref();}
 }
+/** Why the CLI did not serve the last fast turn (Claude: no usage credits, a rate limit), for both pages; null once it did. */
+function receiveFastState(type,sample,quotaIdentity) {
+  const next=applyFastState(runtimes,type,sample,quotaIdentity);
+  if(next!==runtimes){runtimes=next;send({type:'runtime_report',runtimes});}
+}
 const configurationQueries=new Map();
 /** This control-channel query is not an agent tool: Home resolves the sender from the registered Worker and Run. */
 /** Asks for the latest: Home replaces a snapshot it shipped with the launch but no Worker used. */
@@ -204,7 +210,7 @@ function compactRoleSession(m) {
       try {
         // The role's own thread: a Codex process whose last Run started the thread holds it as threadId, not resumeSessionId.
         session.reuse({emit:(type,p={})=>{if(type==='context_usage')usage=p;if(type==='status'&&['succeeded','failed','interrupted','reconciling'].includes(p.status))done(p);},
-          beforeInput:null,onProcess:null,control:'compact',maintenance:true,attachments:[],inputImages:[],configurationUpdate:null,
+          beforeInput:null,onProcess:null,control:'compact',maintenance:true,fast:false,fastModel:null,attachments:[],inputImages:[],configurationUpdate:null,
           resumeSessionId:session.threadId||session.nativeSessionId||session.resumeSessionId});
         void Promise.resolve(session.start('/compact')).catch(error=>done({status:'failed',error:error.message}));
       } catch(error) {done({status:'failed',error:error.message});}
@@ -218,7 +224,7 @@ function compactRoleSession(m) {
 }
 /** Session-page takeover hook (src/native-turns-worker.mjs); idle unless a native session is taken over. */
 nativeTurns=createWorkerNativeTurns({db,send:m=>send(m),data,homeHttp:homeUrl.replace(/^ws/i,'http').replace(/\/worker\/?$/,''),token,projectRoot:path=>projectRoot(path),
-  fsBlocked,isDisconnected:()=>homeDisconnected||quitting,runtimes:()=>runtimes,capacity:()=>capacity,occupiedSlots:()=>occupiedSlots(),nodeId:identity.nodeId,changed:()=>reportCapacity(),trim:()=>warmSessions.trim(occupiedSlots()),onQuota:receiveRuntimeQuota});
+  fsBlocked,isDisconnected:()=>homeDisconnected||quitting,runtimes:()=>runtimes,capacity:()=>capacity,occupiedSlots:()=>occupiedSlots(),nodeId:identity.nodeId,changed:()=>reportCapacity(),trim:()=>warmSessions.trim(occupiedSlots()),onQuota:receiveRuntimeQuota,onFastState:receiveFastState});
 const nativeAgentSwitches=createWorkerNativeAgentSwitch({db,nodeId:identity.nodeId,data,projectRoot,runtimes:()=>runtimes,isDisconnected:()=>homeDisconnected||quitting,
  // Only a side question about this session holds its switch; one about another session on the device does not.
  sourceBusy:source=>nativeAgentSourceBusy({db,runner:nativeTurns,source,sideBusy:Boolean(sideAsks?.busyFor(source.runtime,source.sessionId))}),
@@ -335,6 +341,8 @@ async function command(m) {
       ...(m.run.permissionScope!==undefined?{permissionScope:m.run.permissionScope,permissionContract:m.run.permissionContract}:{}),
       collaborationBatchId:m.run.collaborationBatchId||null,collaborationBatch:m.run.collaborationBatch||null,
       collaborationCycleId:m.run.collaborationCycleId||null,propagationBudget:m.run.propagationBudget||null,
+      // A Grok session keeps its last model: a terminal that resumes this fast run is given the role's own model back.
+      resumeModel:typeof m.fastModel==='string'?m.task.model:undefined,
       switchOperationId:m.run.switchOperationId,switchPhase:m.run.switchPhase,switchHandoffHash:m.run.switchHandoffHash });
     // Clearing only the Worker record leaves Home retrying the accepted launch and preserving a false terminal wait.
     // Send an ordered transition for this recovery retry; later guards may report a fresh wait, failure or cancellation.
@@ -536,6 +544,7 @@ async function command(m) {
         roleInstructions,
         roleName: m.run.roleSnapshot?.name, env: wbEnv, emit: (type, p) => {
         if(type==='quota')return receiveRuntimeQuota(runtimeType,p,session?.quotaIdentity);
+        if(type==='fast_state')return receiveFastState(runtimeType,p,session?.quotaIdentity);
         if(type==='status'&&p.nativeSessionId&&m.run.resumeNativeSessionId&&p.nativeSessionId!==m.run.resumeNativeSessionId) {
           p={status:'failed',error:tr('worker.afterResumingRuntimeReturnedDifferent')};
           void session.stop();
@@ -1106,7 +1115,7 @@ async function query(m,emit=send) {
         if(priorEntry&&(priorEntry.runtime!==runtime||priorEntry.workspace!==workspace||priorEntry.status!=='draft'))throw Error('Native catalog entry cannot be reused for a different or active session');
       }
       if(input.sessionId&&priorEntry&&(priorEntry.runtime!==runtime||priorEntry.sessionId!==input.sessionId))throw Error('Native catalog entry does not match this history');
-      db.transaction(()=>{if(!input.sessionId)db.put('nativeCatalogEntries',{...priorEntry,id:catalogEntryId,runtime,title:input.title.trim(),workspace,origin:'dialog',status:'prepared',sessionId:freshId,createdAt:priorEntry?.createdAt||now,modifiedAt:now,exactLastScan:priorEntry?.exactLastScan||null});db.put('terminalSessions',{id:input.id,kind:'native',catalogEntryId,projectId,nodeId:identity.nodeId,status:'prepared',workspace,nativeSession,nativeOptions:{allowAll:input.allowAll===true,freshId},privateEnv:resumeEnvironment(terminalEnv),createdAt:now});});
+      db.transaction(()=>{if(!input.sessionId)db.put('nativeCatalogEntries',{...priorEntry,id:catalogEntryId,runtime,title:input.title.trim(),workspace,origin:'dialog',status:'prepared',sessionId:freshId,createdAt:priorEntry?.createdAt||now,modifiedAt:now,exactLastScan:priorEntry?.exactLastScan||null});db.put('terminalSessions',{id:input.id,kind:'native',catalogEntryId,projectId,nodeId:identity.nodeId,status:'prepared',workspace,nativeSession,nativeOptions:{allowAll:input.allowAll===true,freshId,...(input.sessionId&&runtime==='grok'&&typeof input.model==='string'?{model:input.model}:{})},privateEnv:resumeEnvironment(terminalEnv),createdAt:now});});
       reportCapacity();send({type:'reply',id:m.id,result:{id:input.id,entryId:catalogEntryId,kind:'native',workspace,user:nativeSession.user,runtime,sessionId:nativeSession.id||freshId,launcher:[process.execPath,join(base,'src','terminal-resume.mjs'),join(data,'worker.sqlite'),input.id]}});return;
     }
     if(m.action==='terminal_check') {
@@ -1173,7 +1182,7 @@ async function query(m,emit=send) {
       const historyFile=await findSessionHistory(nativeSession,workspace);
       // The resumed terminal keeps the scope frozen on the original run; refuse here rather than after the terminal opens.
       if(r.permissionScope)scopedTerminalArgs(nativeSession.runtime,r.permissionScope,[base]);
-      const info={id,projectId:r.projectId,nodeId:identity.nodeId,runId:r.id,status:'prepared',workspace,nativeSession,privateEnv,historyFile,...(r.permissionScope?{permissionScope:r.permissionScope,toolRoots:[base]}:{}),createdAt:new Date().toISOString()};
+      const info={id,projectId:r.projectId,nodeId:identity.nodeId,runId:r.id,status:'prepared',workspace,nativeSession,privateEnv,historyFile,...(nativeSession.runtime==='grok'&&r.resumeModel?{resumeModel:r.resumeModel}:{}),...(r.permissionScope?{permissionScope:r.permissionScope,toolRoots:[base]}:{}),createdAt:new Date().toISOString()};
       // A dispatch/revocation that occurred during the file check must be rejected again.
       if(db.get('terminalSessions',id) || projectTerminalLock(db,r.projectId,identity.nodeId) || db.activeRuns().some(other=>other.projectId===r.projectId))throw new Error(tr('worker.executionStateHasChangedCheck'));
       if(occupiedSlots()>=capacity)throw new Error(tr('capacity.full'));

@@ -458,7 +458,11 @@ export function mergeRuntimeReports(previous, next, failures = {}) {
     const last = (Array.isArray(previous) ? previous : []).find(item => item?.type === report.type);
     if (count < RUNTIME_TRANSIENT_LIMIT && last?.available && !last.probeWarning && last.version === report.version) return { ...last, probeWarning: warning };
     return { ...report, probeWarning: warning };
-  }).map(report=>mergeRuntimeQuota((previous||[]).find(r=>r.type===report.type),report));
+  }).map(report => {
+    const before = (Array.isArray(previous) ? previous : []).find(r => r?.type === report?.type), merged = mergeRuntimeQuota(before, report);
+    // Only a fast turn shows whether the account can be served fast, so a probe of the same account keeps what the last one said.
+    return before?.fastIssue && before.quotaIdentity === report.quotaIdentity ? { ...merged, fastIssue: before.fastIssue } : merged;
+  });
   const worst = Math.max(0, ...Object.values(counts));
   return { runtimes, failures: counts, retryMs: worst ? RUNTIME_RETRY_MS[Math.min(worst, RUNTIME_RETRY_MS.length) - 1] : null };
 }

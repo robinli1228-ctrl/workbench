@@ -95,7 +95,7 @@ const dom = {
 dom.settingsHomeVersion = document.querySelector('#settings-home-version');
 
 const app = {
-  data: { projects: [], roles: [], roleTemplates: [], conversationRoleModels: [], conversationRoleFast: [], tasks: [], runs: [], workers: [], approvals: [], settings: {}, promptDefaults: {}, version: '' },
+  data: { projects: [], roles: [], roleTemplates: [], conversationRoleModels: [], conversationRoleFast: [], nativeFast: {}, tasks: [], runs: [], workers: [], approvals: [], settings: {}, promptDefaults: {}, version: '' },
   selectedProjectId: sessionStorage.getItem('agent-workbench.project') || null,
   selectedConversationId:sessionStorage.getItem('agent-workbench.conversation')||sessionStorage.getItem('agent-workbench.project')||null,
   selectedTaskId: sessionStorage.getItem('agent-workbench.task') || null,
@@ -735,6 +735,7 @@ function adoptState() {
       supervisorRoles: Array.isArray(data.supervisorRoles) ? data.supervisorRoles : [],
       conversationRoleModels:Array.isArray(data.conversationRoleModels)?data.conversationRoleModels:[],
       conversationRoleFast:Array.isArray(data.conversationRoleFast)?data.conversationRoleFast:[],
+      nativeFast:data.nativeFast||{},
       roleSessions:Array.isArray(data.roleSessions)?data.roleSessions:[],
       roleSwitches:Array.isArray(data.roleSwitches)?data.roleSwitches:[],
       cliRecoveries:Array.isArray(data.cliRecoveries)?data.cliRecoveries:[],

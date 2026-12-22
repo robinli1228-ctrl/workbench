@@ -328,6 +328,7 @@ export class CliPrintSession {
     this.receive(m);
   }
   receive(raw) {
+    if(raw?.type==='control_response')this.fastAnswered(raw);
     if(this.questionsSupported&&['control_request','control_cancel_request','control_response'].includes(raw?.type))return this.receiveControl(raw);
     if(this.keepAlive&&this.runtime==='claude'&&this.receiveSupplement(raw))return;
     if(this.runtime==='claude'&&raw?.type==='rate_limit_event') {
@@ -363,6 +364,8 @@ export class CliPrintSession {
     const ownerMessage=!raw.parent_tool_use_id&&!m.parent_tool_use_id;
     const type = m.type || m.event || m.sessionUpdate || '';
     if(this.runtime==='agy'&&ownerMessage&&type==='step_update')agyStep(this.agyTurn,m);
+    // Claude answers at standard speed when it cannot serve fast mode (no usage credits, a rate limit) and says why only here.
+    if(this.fastApplied===true&&this.runtime==='claude'&&ownerMessage&&type==='result'&&typeof raw.fast_mode_state==='string')this.emit('fast_state',{model:this.contextTracker?.current?.model,issue:raw.fast_mode_state==='on'?null:raw.fast_mode_disabled_reason||raw.fast_mode_state});
     const historicalError=ownerMessage&&type==='result'&&historicalAgyResult(this,m);
     if(this.runtime==='claude'&&ownerMessage&&type==='message_start')this.beginClaudeMessage(m.message?.id);
     // Only the turn's own stream counts. Claude's result carries its whole turn, and one run can hold several (an answer sent on,
@@ -501,7 +504,14 @@ export class CliPrintSession {
   /** A resident Claude switches fast mode in place, ahead of the input it is meant for; its context and process stay. */
   applyFast(){
     const fast=this.fast===true;if(this.runtime!=='claude'||!this.keepAlive||fast===this.fastApplied)return;
-    this.fastApplied=fast;this.write({type:'control_request',request_id:`fast-${Date.now()}`,request:{subtype:'apply_flag_settings',settings:{fastMode:fast}}});
+    this.fastSwitch={id:`fast-${randomUUID()}`,before:this.fastApplied,fast};this.fastApplied=fast;
+    this.write({type:'control_request',request_id:this.fastSwitch.id,request:{subtype:'apply_flag_settings',settings:{fastMode:fast}}});
+  }
+  /** A refused switch did not happen: it is said in the run's log and tried again with the next message. */
+  fastAnswered({response}={}){
+    if(!this.fastSwitch||response?.request_id!==this.fastSwitch.id)return;
+    if(response.subtype!=='success'){this.fastApplied=this.fastSwitch.before;this.emit('log',{text:`Claude did not turn fast replies ${this.fastSwitch.fast?'on':'off'}: ${response.error||'request refused'}`});}
+    this.fastSwitch=null;
   }
   initializeQuestions(){if(this.questionsSupported&&!this.initialized){this.initialized=true;this.write({type:'control_request',request_id:`init-${Date.now()}`,request:{subtype:'initialize'}});}}
   receiveControl(message){
