@@ -2495,7 +2495,7 @@ export default {
   'Fast replies off': '加速已关',
   '{speed}× speed': '{speed} 倍速',
   'uses more quota': '额度消耗更多',
-  'Up to {speed}× speed, charged to usage credits on top of your plan': '最高 {speed} 倍速，另扣 usage credits',
+  'Up to {speed}× speed, charged to usage credits on top of your plan': '最高 {speed} 倍速，不含在套餐里，另外收费',
   'Uses {model}, at a higher price': '改用 {model}，价格更高',
   'This model is already the fast version': '当前模型本身就是加速版',
   'This model has no fast replies': '当前模型不支持加速',
