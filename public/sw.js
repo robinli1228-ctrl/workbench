@@ -1,4 +1,4 @@
-const CACHE = 'agent-workbench-static-v245-usage-ranks';
+const CACHE = 'agent-workbench-static-v246-send-fold';
 const STATIC = [
   '/render-budget.js', '/device-transport.js',
   '/native-side-ask.js', '/group-side-ask.js', '/source-sync-audit.js',

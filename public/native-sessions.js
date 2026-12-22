@@ -1568,7 +1568,7 @@ const hasProcess=turn=>{const rows=processRows(turn);return rows.some(r=>r.kind=
   /** Send and Stop are one icon button inside the field; the label lives in the tooltip and accessible name. */
   let sendKind;
   function setSend(kind,label){
-   if(sendKind!==kind){sendKind=kind;sendButton.className=`${kind==='stop'?'danger':'primary'} chat-send`;sendButton.innerHTML=UI_ICON[kind];}
+   if(sendKind!==kind){sendKind=kind;sendButton.className=`${kind==='stop'?'danger':'primary'} chat-send`;sendButton.innerHTML=UI_ICON[kind==='send'?'sendSolid':kind];}
    const title=t(label);if(sendButton.title!==title){sendButton.title=title;sendButton.setAttribute('aria-label',title);}
   }
   setSend('send','Send');

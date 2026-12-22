@@ -443,7 +443,7 @@ export function createRoomUI({ api, showChatPage, documentPreview, refreshState,
   let heldBack = null;
   const form = document.querySelector('#chat-form');
   const input = form.elements.text;
-  const send = form.querySelector('[type="submit"]');send.innerHTML=UI_ICON.send;
+  const send = form.querySelector('[type="submit"]');send.innerHTML=UI_ICON.sendSolid;
   // Send is an icon inside the field; its state reads through the tooltip and accessible name.
   const sendLabel=label=>{send.title=t(label);send.setAttribute('aria-label',t(label));};
   const quoteBar = document.querySelector('#chat-quote');
