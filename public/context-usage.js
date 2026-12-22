@@ -1,4 +1,5 @@
 import {t,dateLocale} from './i18n.js';
+import {fullTimeText} from './time-text.js';
 import {bindQuotaDetails} from './role-icons.js';
 
 const valid=value=>typeof value==='number'&&Number.isFinite(value)&&value>=0;
@@ -51,8 +52,8 @@ export function roleContextRing(role,data) {
     const remaining=known?t('Context used: {pct}%',{pct}):t('Context usage unknown');
     const values=sample.usedTokens===null?t(sample.state==='compacted'?'Compacted; awaiting the next context measurement.':'No current-session measurement. Updates after a supported CLI reports usage.'):
       sample.limitTokens===null?t('Last input: {used} tokens; context limit unavailable.',{used:number(sample.usedTokens)}):t('Last input: {used} / {limit} tokens',{used:number(sample.usedTokens),limit:number(sample.limitTokens)});
-    const time=sample.observedAt&&Number.isFinite(Date.parse(sample.observedAt))?t('Measured at: {time}',{time:new Date(sample.observedAt).toLocaleString(dateLocale())}):'';
-    const at=value=>value&&Number.isFinite(Date.parse(value))?new Date(value).toLocaleString(dateLocale()):'-';
+    const time=sample.observedAt&&Number.isFinite(Date.parse(sample.observedAt))?t('Measured at: {time}',{time:fullTimeText(sample.observedAt)}):'';
+    const at=value=>fullTimeText(value)||'-';
     return {remaining,reset:[values,time,compactionLine(sample.compaction,at,number),t('Latest native request snapshot, not cumulative usage or remaining account quota.')].filter(Boolean).join('\n')};
   };
   mark.setAttribute('aria-label',details().remaining);bindQuotaDetails(mark,details,'Context usage');return mark;

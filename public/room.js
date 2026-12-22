@@ -4,7 +4,8 @@ import {copyText,pendingAction,bindCopyFeedback,bindPendingAction} from './role-
 import {renderRetiredCommandWarning} from './retired-commands.js';
 import {sideButton} from './side-preview.js';
 import {renderSessionQueue} from './session-queue.js';
-import { t, dateLocale, getLanguage } from './i18n.js';
+import { t, getLanguage } from './i18n.js';
+import { fullTimeText, timeText } from './time-text.js';
 import { trackLoading } from './load-bar.js';
 import {shareGuestName} from './share-mode.js';
 import { agentIconEl, UI_ICON, workerDisplayName, closeIcon, noticeIcon } from './role-icons.js';
@@ -98,7 +99,7 @@ export function createRoleRefresh({api,refreshState,getData,getProject,getProbeR
       }));
       await refreshState({quiet:true});
       const devices = t(checked===1?'{count} device':'{count} devices', { count: checked });
-      notices.set(project.id,`${terminalSummary?terminalSummary+' ':''}${warnings.length?t('Checked {devices}; {warnings}. Quota that could not be obtained keeps its previous value or is unknown', { devices, warnings: warnings.join(t('; ')) }):t('Refreshed role status and quota on {devices} · {time}', { devices, time: new Date().toLocaleTimeString(dateLocale()) })}${retried?t(retried===1?' · {count} transient check failure was retried':' · {count} transient check failures were retried', { count: retried }):''}${t('. Old tasks were not re-run; history is preserved.')}`);
+      notices.set(project.id,`${terminalSummary?terminalSummary+' ':''}${warnings.length?t('Checked {devices}; {warnings}. Quota that could not be obtained keeps its previous value or is unknown', { devices, warnings: warnings.join(t('; ')) }):t('Refreshed role status and quota on {devices} · {time}', { devices, time: timeText(new Date()) })}${retried?t(retried===1?' · {count} transient check failure was retried':' · {count} transient check failures were retried', { count: retried }):''}${t('. Old tasks were not re-run; history is preserved.')}`);
     }catch(error){notices.set(project.id,t('Refresh incomplete: {message}', { message: error.message }));}
     finally{busy=false;update();onUpdate();}
   }
@@ -1311,7 +1312,7 @@ export function createRoomUI({ api, showChatPage, documentPreview, refreshState,
     const header = create('div', 'chat-message-header');
     const sentAt = partStart(run) || run?.createdAt || task.createdAt;
     const time = create('time', '', formatTime(sentAt));
-    if (sentAt) time.dateTime = sentAt;
+    if (sentAt) { time.dateTime = sentAt; time.title = fullTimeText(sentAt); }
     header.append(nameLine);
     appendModelLabel(header,run?.model||run?.roleSnapshot?.model||role.model);
     header.append(time);
@@ -1409,8 +1410,8 @@ export function createRoomUI({ api, showChatPage, documentPreview, refreshState,
     // A role's card shows when its run started (the footer says how long it took); other cards their send time.
     const cardMeta=messageCardMeta(m),shownAt=cardMeta.startedAt||m.createdAt;
     const time = create('time', '', formatTime(shownAt));
-    if (shownAt) time.dateTime = shownAt;
-    if (cardMeta.startedAt) time.title = t('Started {start} · sent {sent}', { start: formatTime(cardMeta.startedAt), sent: formatTime(m.createdAt) });
+    if (shownAt) { time.dateTime = shownAt; time.title = fullTimeText(shownAt); }
+    if (cardMeta.startedAt) time.title = t('Started {start} · sent {sent}', { start: fullTimeText(cardMeta.startedAt), sent: fullTimeText(m.createdAt) });
     const sender=create('div', 'chat-name', agent ? m.senderName : system ? m.senderName || 'Workbench' : reminder ? 'Scheduled reminder' : humanName || 'Me');
     // Saved role names and people's names are identities, not UI dictionary keys.
     if(agent||humanName)sender.setAttribute('translate','no');
@@ -1516,7 +1517,7 @@ export function createRoomUI({ api, showChatPage, documentPreview, refreshState,
     line.setAttribute('role','status');line.title=progress.reason||request.error||request.resumeError?.message||'';
     header.append(create('div','chat-name',role.name||t('Role')));
     appendModelLabel(header,task?.roleSnapshot?.model);
-    if(at){const time=create('time','',formatTime(at));time.dateTime=at;header.append(time);}
+    if(at){const time=create('time','',formatTime(at));time.dateTime=at;time.title=fullTimeText(at);header.append(time);}
     const bubble=setChatCardState(create('div','chat-bubble'),progress.state),footer=create('div','chat-card-footer'),actions=create('div','chat-card-actions');
     bubble.append(line);if(line.title)bubble.append(create('div','chat-message-text',line.title));
     if(task)actions.append(iconAction('live','Log',()=>openTask(task.id,request.currentRunId)));
@@ -1548,8 +1549,9 @@ export function createRoomUI({ api, showChatPage, documentPreview, refreshState,
     const run=m.runId?rowIndex(data.runs).get(m.runId)||null:null,task=run&&rowIndex(data.tasks).get(run.taskId)||null;
     const replyDirection=dialogueReplyDirection(m,messages,data),source=m.replyToId?m.replySource||rowIndex(messages).get(m.replyToId)||null:null;
     let discussion=null;try{discussion=JSON.stringify(discussionDisplay(m,data));}catch{return null;}
-    // The owner's current user name is part of how a person's card looks, so renaming redraws the kept cards.
-    return JSON.stringify([getLanguage(),scopeId,projectId,Boolean(openSideAsk),String(data.settings?.ownerName||''),m,run,task,run&&(rowIndex(data.runReports).get(run.id)||null),
+    // The owner's current user name is part of how a person's card looks, so renaming redraws the kept cards. So is the
+    // day: a time of today shows the clock only.
+    return JSON.stringify([getLanguage(),new Date().toDateString(),scopeId,projectId,Boolean(openSideAsk),String(data.settings?.ownerName||''),m,run,task,run&&(rowIndex(data.runReports).get(run.id)||null),
       m.sender==='agent'?rowIndex(data.roles).get(m.roleId)||null:null,source&&[source.id,source.senderName,source.text,source.attachments],
       replyDirection,discussion,messageRecipients(m,replyDirection).map(r=>[r.id,r.name]),messageCardMeta(m),m.runId?filePathsFor(m.runId):null]);
   }
@@ -2116,7 +2118,7 @@ export function createRoomUI({ api, showChatPage, documentPreview, refreshState,
 
   function renderDeviceOptions(selected) {
     const select = roleForm.elements.nodeId; select.replaceChildren();
-    const blank = create('option', '', 'Select machine…'); blank.value = ''; select.append(blank);
+    const blank = create('option', '', 'Select device…'); blank.value = ''; select.append(blank);
     const workers = [...(data.workers || [])].sort((a, b) => Number(b.online) - Number(a.online));
     for (const w of workers) {
       const bound = Boolean(roleBinding(w.id));
@@ -2233,7 +2235,7 @@ export function createRoomUI({ api, showChatPage, documentPreview, refreshState,
   }
   document.querySelector('#manage-roles')?.addEventListener('click', () => openRoleEditor());
   document.querySelector('#add-role-sidebar')?.addEventListener('click', () => openRoleEditor());
-  document.querySelector('#close-role-dialog').addEventListener('click', () => { if (!savingRole) roleDialog.close();else void cliSwitch.cancel(); });
+  for (const id of ['#close-role-dialog', '#cancel-role']) document.querySelector(id).addEventListener('click', () => { if (!savingRole) roleDialog.close();else void cliSwitch.cancel(); });
   roleDialog.addEventListener('cancel', e => { if (savingRole){e.preventDefault();void cliSwitch.cancel();} });
   roleForm.elements.preset.addEventListener('change', () => {
     if (editingRoleId) return;

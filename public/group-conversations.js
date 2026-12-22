@@ -23,13 +23,14 @@ export const roleConfigured=role=>Boolean(role&&role.configured!==false&&role.no
 export function createGroupConversationUI({api,getSelection,onCreated,onCopyTeam}) {
   const dialog=document.createElement('dialog');dialog.className='group-conversation-dialog';
   const heading=document.createElement('h3'),close=document.createElement('button');close.type='button';close.className='icon-button';closeIcon(close,t('Close'));
-  const header=document.createElement('div');header.className='group-conversation-heading';header.append(heading,close);
+  const header=document.createElement('div');header.className='dialog-heading group-conversation-heading';header.append(heading,close);
   const branch=document.querySelector('#branch-group-chat'),copy=document.querySelector('#copy-project-team');
   const form=document.createElement('form'),label=document.createElement('label'),title=document.createElement('input'),note=document.createElement('p'),save=document.createElement('button'),error=document.createElement('p');
   title.id='group-conversation-title';title.required=true;title.maxLength=80;label.textContent=t('Chat title');label.append(title);
   note.textContent=t('Same project folders and roles; no messages or native context are copied. The original chat remains usable.');
   save.id='create-group-conversation';save.type='submit';save.className='primary';save.textContent=t('Create chat');error.setAttribute('role','status');
-  form.append(label,note,error,save);dialog.append(header,form);document.body.append(dialog);
+  const actions=document.createElement('div');actions.className='form-actions';actions.append(save);
+  form.append(label,note,error,actions);dialog.append(header,form);document.body.append(dialog);
   let source=null,requestId=null,busy=false;
   close.onclick=()=>dialog.close();copy.onclick=()=>{const selection=getSelection();if(selection?.projectId)onCopyTeam?.({...selection});};
   document.querySelector('#new-project-chat').onclick=()=>open();

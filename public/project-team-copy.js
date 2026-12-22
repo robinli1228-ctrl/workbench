@@ -6,7 +6,7 @@ import {orderedItems,readListOrder} from './list-order.js';
 export function createProjectTeamCopyUI({api,getData,onCreated}) {
   const el=(tag,text)=>{const n=document.createElement(tag);if(text!==undefined)n.textContent=t(text);return n;};
   const dialog=el('dialog');dialog.id='project-team-copy-dialog';dialog.className='group-conversation-dialog team-copy-dialog';
-  const header=el('div');header.className='group-conversation-heading';const close=closeIcon(el('button',''),t('Close'));close.type='button';close.className='icon-button';close.onclick=()=>dialog.close();const heading=el('h3','Copy team into new project');header.append(heading,close);
+  const header=el('div');header.className='dialog-heading group-conversation-heading';const close=closeIcon(el('button',''),t('Close'));close.type='button';close.className='icon-button';close.onclick=()=>dialog.close();const heading=el('h3','Copy team into new project');header.append(heading,close);
   const form=el('form'),name=el('input'),folder=el('input'),preview=el('section'),status=el('div'),submit=el('button','Create project'),retry=el('button','Retry preparation');
   name.id='team-copy-name';name.required=true;name.maxLength=80;folder.id='team-copy-folder';folder.required=true;folder.pattern='[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}';folder.maxLength=64;
   for(const [label,input]of [['Project name',name],['Folder name',folder]]){const field=el('label',label);field.append(input);form.append(field);}
@@ -16,8 +16,8 @@ export function createProjectTeamCopyUI({api,getData,onCreated}) {
   }
   modeLabel.append(mode);form.insertBefore(modeLabel,folder.parentElement);
   mode.onchange=()=>draw();
-  submit.id='team-copy-submit';submit.type='submit';submit.className='primary';retry.id='team-copy-retry';retry.type='button';retry.hidden=true;status.setAttribute('role','status');
-  form.append(preview,status,submit,retry);const note=el('p');dialog.append(header,note,form);document.body.append(dialog);
+  submit.id='team-copy-submit';submit.type='submit';submit.className='primary';retry.id='team-copy-retry';retry.type='button';retry.className='primary';retry.hidden=true;status.setAttribute('role','status');
+  const actions=el('div');actions.className='form-actions';actions.append(submit,retry);form.append(preview,status,actions);const note=el('p');dialog.append(header,note,form);document.body.append(dialog);
   let branch=false,sourceId=null,sourceConversationId=null,snapshot=null,operation=null,payload=null,busy=false,generation=0,navigated=null;
   const key=()=>`agent-workbench.project-copy.${sourceConversationId||sourceId}${branch?'.branch':''}`;
   function remember(){sessionStorage.setItem(key(),JSON.stringify({payload,operationId:operation?.id||payload?.requestId}));}

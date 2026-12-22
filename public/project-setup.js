@@ -107,7 +107,7 @@ export function projectSetupUI({ api, getData, getProject, refreshState, create,
       if (proposal.error) card.append(create('p', 'inline-error', t('{error}. Completed {v}/{v2}; nothing is rolled back or overwritten automatically. Ask the manager to review before proposing a new suggestion.', { error: proposal.error, v: proposal.completed?.length || 0, v2: proposal.actions.length })));
       if (proposal.status === 'pending') {
         const actions = create('div', 'form-actions');
-        for (const [action, label] of [['approve', 'Confirm and run'], ['reject', 'Reject']]) {
+        for (const [action, label] of [['reject', 'Reject'], ['approve', 'Confirm and run']]) {
           const b = create('button', action === 'approve' ? 'primary compact' : 'secondary compact', busy.has(proposal.id) ? 'Processing…' : label);
           b.type = 'button'; b.disabled = busy.has(proposal.id);
           b.addEventListener('click', async () => {

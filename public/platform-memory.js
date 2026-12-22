@@ -1,5 +1,6 @@
 import { t } from './i18n.js';
-import { setActionIcon, UI_ICON } from './role-icons.js';
+import { timeText } from './time-text.js';
+import { setActionIcon, stateBlock, UI_ICON } from './role-icons.js';
 import { simplifiedCliOutput } from './output-language.js';
 
 export const MEMORY_TYPES = ['decision', 'environment', 'credential', 'lesson', 'procedure', 'personal', 'other'];
@@ -7,7 +8,7 @@ const TYPE_LABELS = { decision: 'Decision', environment: 'Environment', credenti
 export const memoryTypeLabel = type => t(TYPE_LABELS[type] || type);
 
 /** One line under the card: how far organizing has reached, what waits and the last error. */
-export function memoryStatusText(progress, organizer, formatTime = value => new Date(value).toLocaleString()) {
+export function memoryStatusText(progress, organizer, formatTime = timeText) {
   if (!organizer?.nodeId) return t('Memory organizing is not set up; choose its model above.');
   if (progress === undefined) return t('Loading…');
   if (!progress) return '';
@@ -73,9 +74,7 @@ export function platformMemoryUI({ api, getData, create, formatTime, visible = (
     if (!state) { rows.replaceChildren(); pager.hidden = true; return; }
     rows.replaceChildren(...state.items.map(row));
     if (!state.items.length) {
-      const empty = create('div', 'settings-list-empty'); empty.innerHTML = UI_ICON.memory;
-      empty.append(create('span', '', t(state.all ? 'No memory matches the filter' : 'No memory yet; it is organized from the group chats')));
-      rows.append(empty);
+      rows.append(stateBlock('memory', state.all ? 'No memory matches the filter' : 'No memory yet; it is organized from the group chats'));
     }
     pager.hidden = state.total <= PAGE;
     pageLabel.textContent = t('{from}–{to} of {total}', { from: state.offset + 1, to: state.offset + state.items.length, total: state.total });

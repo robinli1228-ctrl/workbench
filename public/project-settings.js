@@ -1,8 +1,22 @@
 import { t, onLanguageChange } from './i18n.js';
+import { timeText } from './time-text.js';
 import { workerDisplayName } from './role-icons.js';
 import { createFolderControl } from './create-folder.js';
 import { saveConcurrentWrites } from './concurrent-writes.js';
 import { autoSave } from './auto-save.js';
+
+/**
+ * A chat's settings changed elsewhere (the project's text, the daily organizing, another page) while its form was open:
+ * keep what the person changed and take the rest. Null when both sides changed the same text, or an edited text would go.
+ */
+export function mergeChatSettings(base, ours, theirs) {
+  const pick = (key, free = false) => ours[key] === base[key] ? theirs[key] : free || theirs[key] === base[key] || theirs[key] === ours[key] ? ours[key] : null;
+  const title = pick('title'), inherit = pick('inherit'), autoNotes = pick('autoNotes');
+  if (inherit && !ours.inherit && ours.description !== base.description) return null;
+  // A text the server shows from the project is not somebody's edit of this chat.
+  const description = !inherit ? pick('description', theirs.inherit) : theirs.inherit ? theirs.description : ours.description;
+  return title === null || description === null ? null : { title, inherit, description, autoNotes };
+}
 
 /** Node folder selection and repository settings share the existing authenticated API and never upload local browser files. */
 export function projectSettings({ api, getData, getProject, getConversationId=()=>getProject()?.id, refreshState, create, setError, openSettings, closeSettings, openTask }) {
@@ -223,15 +237,25 @@ export function projectSettings({ api, getData, getProject, getConversationId=()
     chatStatus.textContent = message;
     chatStatus.hidden = !message;
   }
-  function fillChat(scope, info) {
+  const readChat = () => ({ title: chatFields.title.value.trim(), inherit: chatFields.inherit.checked,
+    description: chatFields.description.value, autoNotes: chatFields.autoNotes.checked });
+  function writeChat(values) {
+    chatFields.title.value = values.title;
+    chatFields.inherit.checked = values.inherit;
+    chatFields.description.readOnly = values.inherit;
+    chatFields.description.value = values.description;
+    chatFields.autoNotes.checked = values.autoNotes;
+  }
+  function keepChat(scope, info) {
     scope.info = info;
-    chatFields.title.value = info.title;
-    chatFields.inherit.checked = info.inherit;
-    chatFields.description.readOnly = info.inherit;
-    chatFields.description.value = info.description;
-    chatFields.autoNotes.checked = info.autoNotes;
+    // The chat's own text, shown again when it stops following the project.
+    if (info.inherit) scope.draft = info.ownDescription ?? undefined;
+  }
+  function fillChat(scope, info) {
+    keepChat(scope, info);
+    writeChat(info);
     chatForm.hidden = false;
-    chatForm.querySelector('button').disabled = false;
+    chatSaver.reset();
   }
   async function openChatInfo(projectId) {
     const conversationId = getConversationId() || projectId;
@@ -240,6 +264,8 @@ export function projectSettings({ api, getData, getProject, getConversationId=()
     chatForm.hidden = true;
     chatFeedback(t('Loading…'));
     try {
+      // A change of the chat shown before may still be on its way; it goes first.
+      await chatSaving;
       const info = await api(scope.path);
       if (!currentChat(scope)) return;
       fillChat(scope, info);
@@ -257,33 +283,48 @@ export function projectSettings({ api, getData, getProject, getConversationId=()
       area.focus();
     }
   };
-  chatForm.oninput = () => chatFeedback('');
-  chatForm.onsubmit = async event => {
-    event.preventDefault();
-    const scope = editingChat;
-    if (!scope?.info || scope.saving || !currentChat(scope)) return;
-    const json = {revision:scope.info.revision, title:chatFields.title.value.trim(), inherit:chatFields.inherit.checked,
-      description:chatFields.description.value, autoNotes:chatFields.autoNotes.checked};
-    scope.saving = true;
-    chatForm.inert = true;
-    try {
-      const result = await api(scope.path, {method:'PUT',json});
-      if (currentChat(scope)) {
-        delete scope.draft;
-        fillChat(scope, result);
-        chatFeedback(t('Saved'));
+  chatForm.addEventListener('input', () => chatFeedback(''));
+  // Changes apply at once, like the project's own fields. The fields keep what the person typed meanwhile: a reply only
+  // brings the new revision, and the values are sent again if they changed while a save ran. The values belong to the
+  // chat the form was filled for, so they still go there after the person has moved on to another chat.
+  let chatSaving = Promise.resolve();
+  chatForm.addEventListener('change', () => { if (editingChat?.info && chatForm.checkValidity()) editingChat.values = readChat(); });
+  async function sendChat(scope) {
+    let sent;
+    const send = async () => { sent = scope.values; keepChat(scope, await api(scope.path, { method: 'PUT', json: { revision: scope.info.revision, ...sent } })); };
+    do {
+      try { await send(); }
+      catch (error) {
+        const fresh = await api(scope.path).catch(() => null);
+        if (!fresh || fresh.revision === scope.info.revision) throw error;
+        const shown = scope === editingChat, merged = mergeChatSettings(scope.info, shown ? readChat() : scope.values, fresh);
+        if (!merged) throw error;
+        scope.info = fresh; scope.values = merged;
+        if (shown) writeChat(merged);
+        await send();
+        if (scope === editingChat && JSON.stringify(readChat()) === JSON.stringify(merged)) chatSaver.reset();
       }
-      await refreshState({quiet:true});
-    } catch (error) { if (currentChat(scope)) chatFeedback(error.message); }
-    finally { scope.saving = false; if (editingChat === scope) chatForm.inert = false; }
-  };
+    } while (scope !== editingChat && scope.values !== sent);
+  }
+  const chatSaver = autoSave(chatForm, async () => {
+    const scope = editingChat;
+    if (!scope?.info) return false;
+    scope.values = readChat();
+    const shown = () => currentChat(scope) && chatForm.getClientRects().length > 0;
+    const saving = sendChat(scope);
+    chatSaving = saving.catch(() => {});
+    try {
+      await saving;
+      if (shown()) chatFeedback(t('Saved'));
+      void refreshState({quiet:true});
+    } catch (error) { if (shown()) chatFeedback(error.message); else setError(error.message); return false; }
+  });
 
   function prepareSettings() {
     const p = getProject(); if (!p) return;
     busy = false;
     settingsId = p.id;
     document.querySelector('#shared-project-settings').open = false;
-    chatForm.inert = false;
     void openChatInfo(p.id);
     void loadFollowup();
     concurrentFeedback.hidden=true;showConcurrent();
@@ -336,9 +377,9 @@ export function projectSettings({ api, getData, getProject, getConversationId=()
   function notesAuto(p = getData()?.projects?.find(item => item.id === settingsId)) {
     if (!autoInput || !p) return;
     autoInput.checked = p.autoNotes !== false;
-    const at = p.notesAutoAt ? new Date(p.notesAutoAt) : null;
-    autoNote.textContent = at && !Number.isNaN(at.getTime())
-      ? t('Updated automatically {time}', { time: at.toLocaleString(document.documentElement.lang || undefined, { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }) })
+    const at = timeText(p.notesAutoAt);
+    autoNote.textContent = at
+      ? t('Updated automatically {time}', { time: at })
       : t('Applies to chats without a separate setting');
   }
   onLanguageChange(() => notesAuto());
@@ -368,7 +409,11 @@ export function projectSettings({ api, getData, getProject, getConversationId=()
         method: 'POST',
         json: { name, ...(changed ? { description: notes } : {}) }
       });
-      if (changed && settingsId === id) loadedNotes = notes;
+      if (changed && settingsId === id) {
+        loadedNotes = notes;
+        // A chat that follows the project shows the new text at once.
+        if (chatFields.inherit.checked) chatFields.description.value = notes;
+      }
       if (settingsId === id) { feedback.textContent = t('Saved'); feedback.hidden = false; }
       await refreshState({ quiet: true });
     } catch (e) {

@@ -1,4 +1,5 @@
-import {t,dateLocale} from './i18n.js';
+import {t} from './i18n.js';
+import {secondsText} from './time-text.js';
 import {closeIcon} from './role-icons.js';
 import {partitionRunLog,mergeRunEvents,displayRunInput,shouldShowFinalResult,stripAnsi,toolStatusLabel} from './run-log-data.js';
 import {executionProgress} from './execution-progress.js';
@@ -7,7 +8,7 @@ import {simplifiedCliOutput} from './output-language.js';
 const finished=new Set(['succeeded','failed','interrupted']);
 const text=value=>typeof value==='string'?value:value==null?'':JSON.stringify(value,null,2);
 const node=(tag,cls,value)=>{const e=document.createElement(tag);if(cls)e.className=cls;if(value!==undefined)e.textContent=value;return e;};
-const time=value=>value?new Intl.DateTimeFormat(dateLocale(),{hour:'2-digit',minute:'2-digit',second:'2-digit'}).format(new Date(value)):'';
+const time=secondsText;
 
 /** A read-only projection of recorded events; a final snapshot is not appended a second time to its streamed reply. */
 export function liveSceneRows(events,run={}) {

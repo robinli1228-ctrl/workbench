@@ -1,8 +1,9 @@
 import { trackLoading } from './load-bar.js';
 import {rememberPlace} from './last-place.js';
 import {attachJumpToBottom} from './jump-to-bottom.js';
-import {copyText,bindCopyFeedback} from './role-icons.js';
+import {copyText,bindCopyFeedback,stateBlock as sharedState} from './role-icons.js';
 import {t as globalT,dateLocale,getLanguage} from './i18n.js';
+import {clockText,fullTimeText,timeText} from './time-text.js';
 import pageZh from './locales/native-takeover-zh.js';
 import {simplifiedCliOutput} from './output-language.js';
 import {agentIconEl,machineIconEl,workerKind,setActionIcon,closeIcon,UI_ICON,quotaForRole,roleNameQuota} from './role-icons.js';
@@ -52,9 +53,8 @@ const button=(text,fn,cls='secondary')=>{const n=el('button',cls,t(text));n.type
 const closeButton=fn=>{const n=button('',fn,'icon-button native-close');setActionIcon(n,'close','Close');n.dataset.close='';return n;};
 /** Short utility actions in cards (refresh, edit, create, copy) are icons; the label is the tooltip and accessible name. */
 const iconButton=(name,label,fn,cls='')=>{const n=el('button',`icon-button native-icon-action ${cls}`.trim());n.type='button';setActionIcon(n,name,t(label));n.addEventListener('click',fn);return n;};
-/** Empty, loading and failed cards: an icon in a soft tile and a few words. A failure is amber with Retry; its reason is the tooltip. */
-const stateBlock=(icon,text='',{tone='',retry=null,detail=''}={})=>{const box=el('div',`card-state${tone?` is-${tone}`:''}`),mark=el('span','card-state-icon');mark.innerHTML=UI_ICON[icon]||'';mark.querySelector('svg')?.setAttribute('aria-hidden','true');box.append(mark);
- if(text)box.append(el('p','',t(text)));if(detail)box.title=t(detail);if(retry){const again=el('button','card-state-retry',t('Retry'));again.type='button';again.addEventListener('click',retry);box.append(again);}return box;};
+/** The shared block, with this page's own wording first. */
+const stateBlock=(icon,text='',options={})=>sharedState(icon,text&&t(text),{...options,detail:options.detail&&t(options.detail)});
 const failedState=(detail,retry)=>stateBlock('offline','Read failed',{tone:'warn',retry,detail});
 const busyState=icon=>stateBlock(icon,'',{tone:'busy'});
 const emptyState=(icon,label,busy=false)=>busy?busyState(icon):stateBlock(icon,label);
@@ -296,9 +296,9 @@ export function createNativeSessionUI({api,documentPreview,getData,onModeChange,
  const toolPreview=item=>getData().workers?.find(worker=>worker.id===item?.nodeId)?.capabilities?.nativeToolDetails===1;
  const toolDetail=createNativeToolDetailReader({api,endpoint});
  const workerName=id=>getData().workers?.find(w=>w.id===id)?.name||id;
- const time=value=>{const date=new Date(value);return Number.isNaN(date.getTime())?'':date.toLocaleString(dateLocale(),{month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'});};
+ const time=value=>timeText(value);
  /** Transcript rows show the clock time; the day sits on the centred date lines between them, the full stamp in the tooltip. */
- const clock=value=>{const date=new Date(value);return Number.isNaN(date.getTime())?'':date.toLocaleTimeString(dateLocale(),{hour:'2-digit',minute:'2-digit'});};
+ const clock=clockText;
  const dayLabel=date=>{const now=new Date(),start=d=>new Date(d.getFullYear(),d.getMonth(),d.getDate()).getTime(),days=Math.round((start(now)-start(date))/864e5);
   return `${days===0?t('Today'):days===1?t('Yesterday'):date.toLocaleDateString(dateLocale(),{...(date.getFullYear()===now.getFullYear()?{}:{year:'numeric'}),month:'2-digit',day:'2-digit'})} ${clock(date)}`;};
  let returningClaim=null,controlFeedback=null,sessionIdRow=null;
@@ -492,7 +492,7 @@ export function createNativeSessionUI({api,documentPreview,getData,onModeChange,
   const marks=item=>Boolean(nativeId(item))?activity.filter(run=>run.nodeId===item.nodeId&&run.runtime===item.runtime&&run.sessionId===nativeId(item)):[];
   // Running wins over asking; a session whose only live turn waits for the user's answer shows the breathing question mark.
   const isRunning=item=>marks(item).some(run=>!run.waiting),isAsking=item=>!isRunning(item)&&marks(item).some(run=>run.waiting);
-  const roster=getData().workers||[],ordered=listOrder.ordered(groupNativeSessions(items),group=>group.id.startsWith('conversation:')?group.id:key(group.latest)),signature=JSON.stringify([key(selected),ordered,activity,roster.map(w=>[w.id,w.name,w.platform,w.nodeKind])]);
+  const roster=getData().workers||[],ordered=listOrder.ordered(groupNativeSessions(items),group=>group.id.startsWith('conversation:')?group.id:key(group.latest)),signature=JSON.stringify([new Date().toDateString(),key(selected),ordered,activity,roster.map(w=>[w.id,w.name,w.platform,w.nodeKind])]);
   if(signature===listSignature)return;listSignature=signature;
   const byId=new Map(roster.map(w=>[w.id,w])),cloudNumbers=new Map(roster.filter(w=>workerKind(w)==='cloud').map((w,index)=>[w.id,index+1]));
   const scroll=list.scrollTop;list.replaceChildren();
@@ -503,7 +503,7 @@ export function createNativeSessionUI({api,documentPreview,getData,onModeChange,
    // Two lines with a right column: title | device, time | running spinner (drawn by CSS when the row is running).
    const copy=el('span','project-item-copy has-status'),title=el('strong','',simplifiedCliOutput(displayTitle(item)));title.translate=false;
    const worker=byId.get(item.nodeId),deviceIcon=worker?machineIconEl(worker,cloudNumbers.get(item.nodeId)):el('span','');deviceIcon.classList.add('native-session-device','list-device-slot');
-   const when=el('small','native-session-time',time(item.createdAt||item.modifiedAt));when.translate=false;
+   const when=el('small','native-session-time',time(item.createdAt||item.modifiedAt));when.dataset.at=item.createdAt||item.modifiedAt||'';when.translate=false;
    const status=el('span','list-run-status');status.setAttribute('aria-hidden','true');if(waiting)status.innerHTML=UI_ICON.question;copy.append(title,deviceIcon,when,status);b.append(agentIconEl(item.runtime),copy);b.addEventListener('click',()=>read(item));if(!latest)delete b.dataset.orderId;return b;
   };
   for(const group of ordered){
@@ -736,7 +736,7 @@ export function createNativeSessionUI({api,documentPreview,getData,onModeChange,
   const flush=()=>{if(!group.length)return;process=true;const steps=group;frag.append(piece(`${turnId}|steps|${JSON.stringify(steps)}`,()=>activityBlock({steps:steps.map(historyStep),notes:[],t,onPreview:(step,path)=>preview.open(step,path),onDetail:(step,ref,offset)=>toolDetail(item,step,ref,offset)})));group=[];};
   for(const [index,part] of turn.parts.entries()){if(part.kind==='tool'){group.push(part);continue;}flush();
    // A background task finished while this turn ran: one quiet line in place, the reply goes on below it.
-   if(part.kind==='notice'){const line=el('div','nt-system nt-turn-notice');line.append(el('span','nt-system-mark','\u2699'),el('span','',`${t('Background task finished')} · ${part.task.slice(0,8)}`));if(part.timestamp)line.title=time(part.timestamp);frag.append(line);continue;}const text=simplifiedCliOutput(stripAnsi(part.text||''));if(!text.trim())continue;
+   if(part.kind==='notice'){const line=el('div','nt-system nt-turn-notice');line.append(el('span','nt-system-mark','\u2699'),el('span','',`${t('Background task finished')} · ${part.task.slice(0,8)}`));if(part.timestamp)line.title=fullTimeText(part.timestamp);frag.append(line);continue;}const text=simplifiedCliOutput(stripAnsi(part.text||''));if(!text.trim())continue;
    frag.append(piece(`${turnId}|text|${index}|${part.timestamp}|${pathsKey}|${text}`,()=>{const md=renderMarkdown(text);md.classList?.add('markdown-body');linkMedia(md,{...mediaContext(item),filePaths:()=>paths});documentPreview.decorate(md,{...documentContext(item),filePaths:()=>paths});return md;}));}
   flush();
   const last=[...turn.parts].reverse().find(part=>part.kind==='text'),row=chatRow('assistant',last?.text||'',item.runtime,turn.endedAt,null,'completed',item,{content:frag,filePaths:paths});
@@ -855,7 +855,7 @@ export function createNativeSessionUI({api,documentPreview,getData,onModeChange,
  function chatRow(role,text,runtime,at,extra,state='completed',session,{content=null,filePaths=[]}={}){const agent=role!=='user',row=el('article',`nt-row ${agent?'nt-agent':'nt-user'} native-chat-row${state==='error'?' is-error':''}`);if(at)row.dataset.at=at;
   const body=simplifiedCliOutput(text||''),main=el('div','nt-body');let files=null;
   if(agent)row._replyTexts=[body];
-  if(agent){const by=el('div','nt-byline');const avatar=el('span','nt-avatar');avatar.append(agentIconEl(runtime));const name=el('span','nt-name',names[runtime]||t('Assistant'));name.translate=false;by.append(avatar,name);if(at){const stamp=el('time','',clock(at));stamp.dateTime=at;stamp.title=time(at);by.append(stamp);}
+  if(agent){const by=el('div','nt-byline');const avatar=el('span','nt-avatar');avatar.append(agentIconEl(runtime));const name=el('span','nt-name',names[runtime]||t('Assistant'));name.translate=false;by.append(avatar,name);if(at){const stamp=el('time','',clock(at));stamp.dateTime=at;stamp.title=fullTimeText(at);by.append(stamp);}
    row.append(by);
    if(content)main.append(content);else if(body){const md=renderMarkdown(body);md.classList?.add('markdown-body');linkMedia(md,{...mediaContext(session),filePaths:()=>filePaths});documentPreview.decorate(md,{...documentContext(session),filePaths:()=>filePaths});main.append(md);}
    if(body&&session)noteOutputs(session,body,at,filePaths);}
@@ -863,7 +863,7 @@ export function createNativeSessionUI({api,documentPreview,getData,onModeChange,
    // Attachments sit above the bubble, outside it; the bubble holds only the text (none when the prompt is attachments alone).
    // Time, Copy and Full screen (when text is hidden) sit under the bubble, outside it.
    files=el('div','nt-prompt-files');const textEl=el('div','nt-prompt-text',body),tools=el('div','nt-prompt-tools');main.append(textEl);main.hidden=!body.trim();
-   if(at){const stamp=el('time','nt-prompt-time',clock(at));stamp.dateTime=at;stamp.title=time(at);tools.append(stamp);}
+   if(at){const stamp=el('time','nt-prompt-time',clock(at));stamp.dateTime=at;stamp.title=fullTimeText(at);tools.append(stamp);}
    const expand=el('button','icon-button nt-prompt-expand');expand.type='button';setActionIcon(expand,'fullscreen',t('Full screen'));expand.hidden=true;expand.addEventListener('click',()=>openPromptFullscreen(body,at));
    const copy=el('button','icon-button nt-prompt-copy');copy.type='button';setActionIcon(copy,'copy',t('Copy'));copy.addEventListener('click',()=>void copyText(copy,body).catch(()=>{}));if(session&&at)bindCopyFeedback(copy,`native:${key(session)}:${role}:${at}`);
    const pin=sideButton('icon-button nt-prompt-side',t('Open on the right'),()=>({title:t('My message'),subtitle:session?.title||'',at,copyText:body,render:()=>el('div','nt-side-prompt',body)}));pin.hidden||=!body.trim();
@@ -971,14 +971,14 @@ export function createNativeSessionUI({api,documentPreview,getData,onModeChange,
   const agents=el('section','native-side-card native-agents-card');agents.dataset.nativeAgents='';
   // Branch and delete: branch copies the folder next to it and forks the session (Claude, Codex); delete removes a folder
   // Workbench made for this session. The device answers first whether delete is allowed, and why not.
-  const fork=el('section','native-settings-section native-branch-section');fork.append(el('h3','',t('Branch and delete')));
+  const fork=el('section','native-settings-section native-branch-section');fork.append(el('h3','',t('Branch')));const removal=el('section','native-settings-section');removal.append(el('h3','',t('Delete the session folder')));
   const forkWorker=getData().workers?.find(w=>w.id===value.nodeId),supported=forkWorker?.capabilities?.nativeBranch===1;
   const branchReason=!supported?'Upgrade this Worker to branch or delete sessions':!['claude','codex'].includes(value.runtime)?'Grok and Agy sessions cannot be branched yet':!nativeId(value)?'This session has no history yet':takeover.busy()?'Wait for the current reply to finish':'';
-  const forkActions=el('div','native-branch-actions'),branchButton=button('Branch',()=>{dialog.close();openBranchDialog(value);},'secondary'),deleteButton=button('Delete folder',()=>{dialog.close();openDeleteDialog(value,deleteState);},'danger');
+  const branchButton=button('Branch',()=>{dialog.close();openBranchDialog(value);},'secondary'),deleteButton=button('Delete folder',()=>{dialog.close();openDeleteDialog(value,deleteState);},'danger');
   branchButton.disabled=Boolean(branchReason);deleteButton.disabled=true;
   const branchNote=el('p','native-side-hint',t(branchReason||'Copies the folder next to it and opens a new session that continues this conversation; the two do not touch each other’s files.'));
   const deleteNote=el('p','native-side-hint',t('Checking…'));let deleteState=null;
-  forkActions.append(branchButton,deleteButton);fork.append(forkActions,branchNote,deleteNote);
+  fork.append(branchNote,branchButton);removal.append(deleteNote,deleteButton);
   if(supported)void api(`${endpoint(value.nodeId)}/delete?${new URLSearchParams({runtime:value.runtime,...(nativeId(value)?{sessionId:nativeId(value)}:{}),...(value.entryId?{entryId:value.entryId}:{})})}`)
    .then(state=>{deleteState=state;deleteButton.disabled=!state?.ok;deleteNote.textContent=state?.ok?(state.missing?t('The folder is already gone; delete removes the session from this list.'):`${t('Deletes this folder and removes the session from this list:')} ${state.path}`):t(state?.reason||'This folder cannot be deleted here');})
    .catch(error=>{deleteNote.className='global-error';deleteNote.textContent=t(error.message);});
@@ -993,7 +993,7 @@ export function createNativeSessionUI({api,documentPreview,getData,onModeChange,
    catch(error){accessNote.className='global-error';accessNote.textContent=t(error.message);}
   }}));
   access.append(accessRows,accessNote);
-  body.append(nameCard,access,repo,agents,fork);
+  body.append(nameCard,access,repo,agents,fork,removal);
   // Basic | Share tabs: share links for this one session (read-only or open to messages, at most 15 days). A share page
   // never offers the Share tab: only the owner makes or ends links.
   if(share)dialog.append(body);
@@ -1518,7 +1518,7 @@ const hasProcess=turn=>{const rows=processRows(turn);return rows.some(r=>r.kind=
    waiting.forEach((turn,i)=>{const row=el('div','message-queue-item'),info=el('div','message-queue-info');
     if(orderable&&!turn.steer){row.dataset.orderId=turn.id;const grip=el('span','message-queue-grip');grip.innerHTML=GRIP;grip.title=t('Drag to reorder');row.append(grip);}
     const text=turn.prompt||(turn.attachments||[]).map(a=>a.name).join(', '),title=el('strong','',`${i+1}. ${text}`);title.title=text;title.translate=false;info.append(title);
-    if(turn.createdAt){const when=el('time','message-queue-time',clock(turn.createdAt));when.dateTime=turn.createdAt;when.title=time(turn.createdAt);when.translate=false;info.append(when);}
+    if(turn.createdAt){const when=el('time','message-queue-time',clock(turn.createdAt));when.dateTime=turn.createdAt;when.title=fullTimeText(turn.createdAt);when.translate=false;info.append(when);}
     // The device turned this message away because all its CLI slots were in use; it starts on its own once one frees.
     if(turn.waitingReason==='device_capacity')info.append(el('span','message-queue-note',t(turn.deferReason==='fs_stalled'?'Worker file operations are stalled; new work is paused':'Waiting for a free CLI slot on the device')));
     row.append(info);

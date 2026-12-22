@@ -12,7 +12,7 @@ export function createRoleHistoryTabs({getConversationId=()=>getRole()?.projectI
   const nav=create('div','role-history-tabs');nav.setAttribute('role','tablist');nav.setAttribute('aria-label','Role Details');
   const panel=create('section','role-history-panel');panel.id=`${settings.id}-history`;panel.setAttribute('role','tabpanel');
   const heading=host.querySelector(':scope > .dialog-heading'),headingTitle=heading?.querySelector('h2'),close=heading?.querySelector('.icon-button');
-  const settingsTab=create('button','secondary compact','Role settings'),historyTab=create('button','secondary compact','History records');
+  const settingsTab=create('button','secondary compact','Role settings'),historyTab=create('button','secondary compact','Execution History');
   settingsTab.type=historyTab.type='button';settingsTab.setAttribute('role','tab');historyTab.setAttribute('role','tab');
   settingsTab.id=`${settings.id}-settings-tab`;historyTab.id=`${settings.id}-history-tab`;
   settingsTab.setAttribute('aria-controls',settings.id);historyTab.setAttribute('aria-controls',panel.id);panel.setAttribute('aria-labelledby',historyTab.id);
