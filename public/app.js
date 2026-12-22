@@ -34,6 +34,7 @@ import { projectSettings } from './project-settings.js';
 import {chatRoleModel,createGroupConversationUI} from './group-conversations.js';
 import {createProjectTeamCopyUI} from './project-team-copy.js';
 import { agentIconEl, agentWatermarkEl, machineIconEl, quotaForRole, roleActivity, roleNameQuota, UI_ICON, deviceIconEl, workerDisplayName, workerKind, setActionIcon, projectIconAssignments, projectIconEl, closeIcon, bindDescriptionNotes } from './role-icons.js';
+import {fastLabel,fastNote,fastShown,roleFast} from './fast-replies.js';
 import { activateSettingsTab, normalizeSettingsTab, settingsView, initProjectSettingsTabs } from './settings-page.js';
 import { supervisorSettings } from './supervisor-settings.js';
 import { roleTemplatesUI } from './role-templates.js';
@@ -157,6 +158,20 @@ for (const [id, name, label] of [
 ]) {
   const el = document.querySelector(`#${id}`);
   if (el) { el.innerHTML = UI_ICON[name]; el.title = label; el.setAttribute('aria-label', label); }
+}
+/** Fast replies of a role in the open chat, from its next message on. What it costs, or why it cannot, shows on the card's last line for a moment: a phone has no tooltip. */
+const roleFastNotes=new Map(),roleFastSaving=new Set();
+async function toggleRoleFast(role){
+  const chat=app.selectedConversationId||role.projectId,note=`${chat}|${role.id}`,state=roleFast(app.data,role,chat),fast=!state.chosen;
+  if(roleFastSaving.has(note))return;
+  const say=text=>{clearTimeout(roleFastNotes.get(note)?.timer);if(text)roleFastNotes.set(note,{text,timer:setTimeout(()=>{roleFastNotes.delete(note);renderRoles();},6000)});else roleFastNotes.delete(note);renderRoles();};
+  if(fast&&state.option.state!=='ready')return say(fastNote(state.option));
+  roleFastSaving.add(note);
+  try{
+    const saved=await api(`/api/projects/${encodeURIComponent(role.projectId)}/conversations/${encodeURIComponent(chat)}/fast`,{method:'PUT',json:{roleIds:[role.id],fast}});
+    app.data.conversationRoleFast=[...(app.data.conversationRoleFast||[]).filter(old=>!saved.some(item=>item.id===old.id)),...saved];
+    say(fast?fastNote(state.option):'');void refreshState({quiet:true});
+  }catch(error){say(t(error.message));}finally{roleFastSaving.delete(note);}
 }
 /** Use the chat's next-turn model without replacing the role ID used for activity and session lookups. */
 function currentChatRole(role) {
@@ -1050,7 +1065,8 @@ function renderRoles() {
     const candidates=(app.data.runs||[]).filter(r=>r.roleId===role.id&&!r.switchOperationId).sort((a,b)=>Number(!['succeeded','failed','interrupted'].includes(b.status))-Number(!['succeeded','failed','interrupted'].includes(a.status))||Date.parse(b.createdAt)-Date.parse(a.createdAt));
     const takeover=(app.data.terminalSessions||[]).find(s=>s.projectId===role.projectId&&s.nodeId===role.nodeId);
     const context=configured?roleContextRing(effective,app.data):null;
-    const signature=JSON.stringify([getLanguage(),project.id,isSupervisor,effective,worker,activity,context?.outerHTML,takeover,candidates[0]?.id,cloudNumbers.get(role.nodeId)]);
+    const chatId=app.selectedConversationId||role.projectId,fast=configured?roleFast(app.data,role,chatId):null,fastNow=roleFastNotes.get(`${chatId}|${role.id}`)?.text;
+    const signature=JSON.stringify([getLanguage(),project.id,isSupervisor,fast,fastNow,effective,worker,activity,context?.outerHTML,takeover,candidates[0]?.id,cloudNumbers.get(role.nodeId)]);
     const previous=roleCards.get(role.id);
     if(!clockExpired&&previous?.signature===signature){nextCards.push(previous.node);continue;}
     const card = create('article', `worker-card role-card is-${activity.tone}${role.enabled ? '' : ' disabled'}${isSupervisor?' is-supervisor':''}`);
@@ -1078,6 +1094,11 @@ function renderRoles() {
     const sceneButton=create('button','chat-icon-btn role-live-scene');sceneButton.type='button';sceneButton.innerHTML=UI_ICON.live;
     sceneButton.title=t('Live execution (read-only)');sceneButton.setAttribute('aria-label',t('Live execution for {name}',{name:displayName}));
     sceneButton.addEventListener('click',event=>{event.stopPropagation();void liveScene.open(candidates[0]?.id,{projectId:role.projectId,name:displayName,role});});head.append(sceneButton);
+    if(fast&&fast.option.state!=='none'){
+      const on=fastShown(fast),button=create('button',`chat-icon-btn role-fast${on?' is-on':''}${fast.option.state==='ready'&&!(fast.chosen&&fast.option.issue)?'':' is-unavailable'}`);
+      button.type='button';button.innerHTML=UI_ICON[on?'fastOn':'fast'];button.title=fastLabel(fast);button.setAttribute('aria-label',`${displayName} · ${button.title}`);button.setAttribute('aria-pressed',String(fast.chosen));
+      button.addEventListener('click',event=>{event.stopPropagation();void toggleRoleFast(role);});head.append(button);
+    }
     if(activity.lastFailure){
       const failure=activity.lastFailure,dot=create('button','role-failure-dot');dot.type='button';
       dot.title=[t('Last execution failed'),failure.at?new Date(failure.at).toLocaleString(dateLocale()):'',failure.reason].filter(Boolean).join('\n');
@@ -1107,8 +1128,8 @@ function renderRoles() {
       ids.append(create('span', 'role-setup-hint', role.modelHint || 'No run device bound yet'));
     }
     const activityRow = create('div', 'role-activity-row');
-    activityRow.append(create('p', 'role-activity', activity.detail));
-    if(takeover)activityRow.firstChild.textContent=takeover.processState==='unknown'?'Terminal takeover · process state unverified':takeover.processState==='active'?'Terminal CLI running · return after stopping':'Terminal takeover · refresh to check the process';
+    activityRow.append(create('p', `role-activity${fastNow?' is-note':''}`, fastNow||activity.detail));
+    if(takeover&&!fastNow)activityRow.firstChild.textContent=takeover.processState==='unknown'?'Terminal takeover · process state unverified':takeover.processState==='active'?'Terminal CLI running · return after stopping':'Terminal takeover · refresh to check the process';
     if (configured) {
       const quota = roleNameQuota(roleQuota, { stale: Boolean(runtime?.quotaStale || runtime?.quotaStatus !== 'ok') });
       if (quota.childElementCount) activityRow.append(quota);

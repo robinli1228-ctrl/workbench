@@ -10,7 +10,7 @@ import {usableBucket,parseQuotaResetDate} from './quota-state.js';
 import {createListOrder} from './list-order.js';
 import {groupNativeSessions,readNativeSessionPages} from './native-session-groups.js';
 import {createSideAsk} from './native-side-ask.js';
-import {createFastButton,drawFastButton,fastNote,fastOption} from './fast-replies.js';
+import {fastNote,fastOption,fastShown} from './fast-replies.js';
 import {createNativeAgentSwitchUI} from './native-agent-switch.js';
 import {createNativeHistoryTimeline} from './native-history-timeline.js';
 import {createFolderControl} from './create-folder.js';
@@ -856,7 +856,7 @@ export function createNativeSessionUI({api,documentPreview,getData,onModeChange,
  function chatRow(role,text,runtime,at,extra,state='completed',session,{content=null,filePaths=[]}={}){const agent=role!=='user',row=el('article',`nt-row ${agent?'nt-agent':'nt-user'} native-chat-row${state==='error'?' is-error':''}`);if(at)row.dataset.at=at;
   const body=simplifiedCliOutput(text||''),main=el('div','nt-body');let files=null;
   if(agent)row._replyTexts=[body];
-  if(agent){const by=el('div','nt-byline');const avatar=el('span','nt-avatar');avatar.append(agentIconEl(runtime));const name=el('span','nt-name',names[runtime]||t('Assistant'));name.translate=false;by.append(avatar,name);if(at){const stamp=el('time','',clock(at));stamp.dateTime=at;stamp.title=time(at);by.append(stamp);}
+  if(agent){const by=el('div','nt-byline');const avatar=el('span','nt-avatar');avatar.dataset.runtime=runtime;avatar.append(agentIconEl(runtime));const name=el('span','nt-name',names[runtime]||t('Assistant'));name.translate=false;by.append(avatar,name);if(at){const stamp=el('time','',clock(at));stamp.dateTime=at;stamp.title=time(at);by.append(stamp);}
    row.append(by);
    if(content)main.append(content);else if(body){const md=renderMarkdown(body);md.classList?.add('markdown-body');linkMedia(md,{...mediaContext(session),filePaths:()=>filePaths});documentPreview.decorate(md,{...documentContext(session),filePaths:()=>filePaths});main.append(md);}
    if(body&&session)noteOutputs(session,body,at,filePaths);}
@@ -1110,7 +1110,10 @@ export function createNativeSessionUI({api,documentPreview,getData,onModeChange,
   const models=runtime?.models||[],modelInfo=models.find(m=>m.id===model),efforts=modelInfo?.efforts||runtime?.efforts||(value.runtime==='claude'?['low','medium','high','xhigh','max']:[]);
   const sample=takeover.contextSample(),used=sample?sample.usedTokens:configuration.contextTokens??null,limit=sample?.limitTokens||null,pct=used!=null&&limit?Math.min(100,Math.round(used/limit*100)):null;
   const canEdit=Boolean(worker?.online)&&takeover.controls()&&Boolean(nativeId(value)),canCompact=canEdit&&['claude','codex'].includes(value.runtime)&&takeover.isOn(value)&&!takeover.busy();
-  const signature=JSON.stringify([key(value),model,effort,models.map(m=>m.id),efforts,used,limit,sample?.state,sample?.compacted,canEdit,canCompact,takeover.busy()]);
+  // Agy has no fast replies. A session on a model without them keeps the switch only while it is still on, to take it back.
+  const fast=takeover.fast(),canFast=canEdit&&!fast.saving&&(fast.chosen||fast.option.state==='ready'),feedback=takeover.feedback(value);
+  if(fastShown(fast))content.dataset.fast=value.runtime;else delete content.dataset.fast;
+  const signature=JSON.stringify([fast,canFast,feedback,key(value),model,effort,models.map(m=>m.id),efforts,used,limit,sample?.state,sample?.compacted,canEdit,canCompact,takeover.busy()]);
   if(card.dataset.signature===signature)return;card.dataset.signature=signature;card.replaceChildren(el('h3','',t('Model and context')));
   const grid=el('div','native-settings-grid');
   const note=value.runtime==='claude'?'Claude applies a change at once, in this session.':value.runtime==='codex'?'Codex applies a change from the next message.':value.runtime==='agy'?'Agy restarts its process on the next message after a change.':'Grok applies a change from the next message.';
@@ -1118,6 +1121,11 @@ export function createNativeSessionUI({api,documentPreview,getData,onModeChange,
   grid.append(select('Model',model,models.map(m=>[m.id,m.name||m.id]),v=>takeover.saveSetting('model',v)));
   if(efforts.length||effort)grid.append(select('Effort',effort,efforts.map(e=>[e,t(EFFORT_LABELS[e]||e)]),v=>takeover.saveSetting('effort',v)));
   card.append(grid);
+  if(fast.option.state!=='none'){
+   const row=el('label','native-fast'),text=el('span','native-fast-text'),toggle=el('span','settings-switch'),input=el('input');text.append(el('span','native-setting-label',t('Fast replies')),el('small','',fastNote(fast.option)));
+   input.type='checkbox';input.checked=fast.chosen;input.disabled=!canFast;input.setAttribute('aria-label',t('Fast replies'));input.addEventListener('change',()=>void takeover.toggleFast());
+   const track=el('span');track.setAttribute('aria-hidden','true');toggle.append(input,track);row.append(text,toggle);card.append(row);
+  }
   // context
   const ctx=el('div','native-context');const head=el('div','native-context-head');head.append(el('span','native-context-title',t('Context')));
   // The share of the window used is the number to read at a glance, so it is bold.
@@ -1129,7 +1137,7 @@ export function createNativeSessionUI({api,documentPreview,getData,onModeChange,
   ctx.append(barRow);
   if(sample?.state==='compacted'&&sample.compacted)ctx.append(el('p','native-side-hint',t('Compacted {from} → {to}',{from:tokensText(sample.compacted.preTokens),to:tokensText(sample.compacted.postTokens)})));
   card.append(ctx);
-  const feedback=takeover.feedback(value);if(feedback)card.append(el('p','global-error',feedback));
+  if(feedback)card.append(el('p','global-error',feedback));
  }
  const takeover=createTakeover();
  const agentSwitchUI=createNativeAgentSwitchUI({api,t,getState:()=>({busy:!selected||takeover.switchBusy(selected)}),
@@ -1548,12 +1556,12 @@ const hasProcess=turn=>{const rows=processRows(turn);return rows.some(r=>r.kind=
    const id=k(),d=draft(id),op=operation(id);
    // A pending send is drawn in the transcript as its own message, so the box shows neither its text nor its files.
    const boxText=d.pending?'':d.text||'';if(input.value!==boxText)input.value=boxText;
-   note.textContent=op.message||op.notice||'';note.hidden=!note.textContent;note.classList.toggle('chat-bubble',Boolean(op.message));note.classList.toggle('is-error-card',Boolean(op.message));
+   note.textContent=op.message||'';note.hidden=!note.textContent;note.classList.toggle('chat-bubble',Boolean(op.message));note.classList.toggle('is-error-card',Boolean(op.message));
    tray.replaceChildren();for(const item of d.pending?[]:d.attachments||[])tray.append(attachmentCard(item,()=>{if(!d.pending)void removeAttachment(id,value.nodeId,item);}));
    if(op.uploads)tray.append(el('span','attachment-uploading',t('Uploading attachments…')));tray.hidden=!tray.childElementCount;
    const placeholder=activeTurn()?t('Reply in progress; Enter queues your message, Stop interrupts'):t('Message {tool}; replies continue this native session',{tool:names[current.runtime]||current.runtime});
    if(input.placeholder!==placeholder)input.placeholder=placeholder;
-   syncSendButton();renderFast();renderQueue();renderAsk();
+   syncSendButton();renderQueue();renderAsk();
    // Disabling the textarea while a send is in flight drops focus; give it back once typing is possible again.
    const locked=op.sending||op.releasing||op.editing||Boolean(d.pending)||agentSwitchUI.busy(value);if(locked&&!input.disabled&&[input,sendButton].includes(document.activeElement))refocus=true;
    input.disabled=locked;attachButton.disabled=locked;
@@ -1577,8 +1585,7 @@ const hasProcess=turn=>{const rows=processRows(turn);return rows.some(r=>r.kind=
   const fileInput=el('input');fileInput.type='file';fileInput.multiple=true;fileInput.hidden=true;document.body.append(fileInput);
   const attachButton=el('button','native-attach');attachButton.type='button';attachButton.title=t('Upload an image or file');attachButton.setAttribute('aria-label',t('Upload file'));attachButton.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m8 12 6-6a3 3 0 0 1 4 4l-8 8a5 5 0 0 1-7-7l8-8M7 13l7-7"/></svg>';
   attachButton.addEventListener('click',()=>fileInput.click());fileInput.addEventListener('change',()=>{void upload(fileInput.files);fileInput.value='';});
-  const fastButton=createFastButton();fastButton.addEventListener('click',()=>void toggleFast());
-  field.append(tray,attachButton,input,fastButton,sendButton);barRow.append(field);form.append(note,barRow);form.addEventListener('submit',e=>{e.preventDefault();void submit();});
+  field.append(tray,attachButton,input,sendButton);barRow.append(field);form.append(note,barRow);form.addEventListener('submit',e=>{e.preventDefault();void submit();});
   /** Same limits as the group chat: at most 6 files per message, 20 MB each; images only for CLIs with image input. */
   async function upload(list,{onFailed=null,pasted=false}={}){if(!current)return;const id=k(),nodeId=current.nodeId,runtime=current.runtime,d=draft(id),op=operation(id),files=[...list];if(op.sending||op.releasing||op.editing||d.pending)return;op.message='';
    if((d.attachments?.length||0)+op.uploads+files.length>6){op.message=t('At most 6 attachments per message');render();return;}
@@ -1629,28 +1636,23 @@ const hasProcess=turn=>{const rows=processRows(turn);return rows.some(r=>r.kind=
   function files(){const seen=new Map();for(const turn of [...turns].reverse()){if(turn.control)continue;for(const chip of fileChips(stepsOf(turn).steps)){const prior=seen.get(chip.path);if(!prior||prior.step.kind==='read'&&chip.step.kind!=='read')seen.set(chip.path,chip);}}return [...seen.values()];}
   /** Latest context snapshot of the current session from its page turns. */
   function contextSample(){for(const turn of [...turns].reverse())if(turn.contextUsage)return turn.contextUsage;return null;}
-  async function saveSetting(field,value,extra={}){if(!current)return null;const id=k(),op=operation(id);op.message='';op.notice='';try{const result=await api(`${endpoint(current.nodeId)}/settings`,{method:'POST',json:{runtime:current.runtime,sessionId:current.sessionId,[field]:value||null,...extra}});settings={...settings,model:result.model||null,effort:result.effort||null,hostingAccountId:result.hostingAccountId||null,repoUrl:result.repoUrl||null};await refresh();return result;}catch(error){op.message=t(error.message);render();renderSide(current,current.sessionId,true);return null;}}
-  /**
-   * Home's state carries every session's choice, so another page's switch shows here and a late read cannot undo a click.
-   * A session whose model is not known yet is still on: Home leaves that to the CLI.
-   */
-  function currentFast(){
-   const model=settings.model||current.sessionConfiguration?.model||null,option=fastOption(getData().workers?.find(w=>w.id===current.nodeId),current.runtime,model),chosen=getData().nativeFast?.[k()]===true;
-   return {model,option,chosen,on:chosen&&!option.issue&&['ready','unknown'].includes(option.state)};
+  async function saveSetting(field,value,extra={}){if(!current)return null;const id=k(),op=operation(id);op.message='';try{const result=await api(`${endpoint(current.nodeId)}/settings`,{method:'POST',json:{runtime:current.runtime,sessionId:current.sessionId,[field]:value||null,...extra}});settings={...settings,model:result.model||null,effort:result.effort||null,hostingAccountId:result.hostingAccountId||null,repoUrl:result.repoUrl||null};await refresh();return result;}catch(error){op.message=t(error.message);render();renderSide(current,current.sessionId,true);return null;}}
+  /** Home's state carries every session's choice, so another page's switch shows here and a late read cannot undo a click. */
+  function fast(){
+   const model=settings.model||current?.sessionConfiguration?.model||null,option=fastOption(getData().workers?.find(w=>w.id===current?.nodeId),current?.runtime,model);
+   return {model,option,chosen:getData().nativeFast?.[k()]===true,saving:Boolean(operation().fast)};
   }
-  function renderFast(){const {option,chosen,on}=currentFast();drawFastButton(fastButton,{state:on?'ready':option.state,on,chosen,note:fastNote(option)});fastButton.setAttribute('aria-busy',String(Boolean(operation().fast)));}
-  /** From the next message on, also while a reply runs. What it costs shows above the box for a moment: a phone has no tooltip. */
+  /** From the next message on, also while a reply runs. */
   async function toggleFast(){
-   if(!current||operation().fast)return;const value=current,id=k(),op=operation(id),{model,option,chosen}=currentFast(),fast=!chosen,say=text=>{clearTimeout(op.noticeTimer);op.notice=text;if(text)op.noticeTimer=setTimeout(()=>{op.notice='';if(current&&k()===id)render();},6000);};
-   op.message='';if(fast&&option.state!=='ready'){say(fastNote(option));return render();}
-   op.fast=true;render();
-   try{const saved=await api(`${endpoint(value.nodeId)}/settings`,{method:'POST',json:{runtime:value.runtime,sessionId:value.sessionId,fast,model}});
-    const data=getData();data.nativeFast={...data.nativeFast,[id]:saved.fast};if(current&&k()===id&&saved.model)settings={...settings,model:saved.model};say(fast?`${t('Fast replies on')} · ${fastNote(option)}`:'');}
-   catch(error){op.message=t(error.message);}finally{op.fast=false;if(current&&k()===id)render();}
+   if(!current||operation().fast)return;const value=current,id=k(),op=operation(id),{model,chosen}=fast(),shown=()=>current&&k()===id;
+   op.message='';op.fast=true;renderSessionSettings(value);
+   try{const saved=await api(`${endpoint(value.nodeId)}/settings`,{method:'POST',json:{runtime:value.runtime,sessionId:value.sessionId,fast:!chosen,model}});
+    const data=getData();data.nativeFast={...data.nativeFast,[id]:saved.fast};if(shown()&&saved.model)settings={...settings,model:saved.model};}
+   catch(error){op.message=t(error.message);}finally{op.fast=false;if(shown()){render();renderSessionSettings(value);}}
   }
   async function compact(){if(!current||activeTurn())return;const id=k(),op=operation(id);op.message='';try{const turn=await api(`${turnsUrl()}`,{method:'POST',json:{runtime:current.runtime,sessionId:current.sessionId,allowAll:true,clientTurnId:crypto.randomUUID(),control:'compact'}});turns=[...turns.filter(x=>x.id!==turn.id),turn];render();schedule();}catch(error){op.message=t(error.message);render();}}
   return {feed,attach,detach,suspend,resume,isOn,enable,bindConversation,render,switchBusy:value=>{const id=sessionKey(value),op=operation(id);return releaseDisabled(value)||Boolean(drafts[draftId(id)]?.pending)||Boolean(op.verifying)||Boolean(id===k()&&turns.some(x=>x.status==='waiting'));},adopt:value=>{if(!value?.sessionId)return;on.add(sessionKey(value));saveConsent();},canChat,renderFeed,returned:markReturned,isReleasing,releaseDisabled,feedback:value=>operation(sessionKey(value)).message,release:endTakeover,refresh,recheck,
-   files,contextSample,renderFast:()=>{if(current)renderFast();},settings:()=>settings,controls:()=>controls,busy:()=>Boolean(activeTurn()),saveSetting,compact,turns:()=>turns};
+   files,contextSample,fast,toggleFast,settings:()=>settings,controls:()=>controls,busy:()=>Boolean(activeTurn()),saveSetting,compact,turns:()=>turns};
  }
  const dialog=el('dialog','settings-edit-dialog native-session-dialog');dialog.id='native-session-dialog';document.body.append(dialog);
  const picker=el('dialog','settings-edit-dialog native-file-picker');picker.id='native-file-picker';document.body.append(picker);let pickerVersion=0;
@@ -1741,5 +1743,5 @@ const hasProcess=turn=>{const rows=processRows(turn);return rows.some(r=>r.kind=
  return {active,showLatest:()=>jump?.follow(),// undefined: no session selected; null: the selected session is in no project.
   // Back on a phone closes the match bar over the transcript while it shows.
   findShown:()=>Boolean(content.querySelector('.native-find-bar')?.getClientRects().length),closeFind,
-  currentProjectId:()=>selected?sessionProject(selected)?.id||null:undefined,openNew:(defaults={})=>openForm(null,defaults),sync(){const changed=populate(),visible=active();list.hidden=filters.hidden=note.hidden=side.hidden=gear.hidden=!visible;document.querySelector('#show-project-settings')?.toggleAttribute('hidden',visible);content.hidden=!visible||document.body.dataset.workspaceView==='settings';if(visible&&document.body.dataset.workspaceView!=='settings'){renderTitle();renderList();document.querySelector('#show-project-form').setAttribute('aria-label',t('New native session'));if(selected){renderSessionControls(selected);renderAgentDetails(selected);retryFailedReads(selected);}if(changed)refresh();takeover.recheck();takeover.renderFast();}else document.querySelector('#show-project-form').setAttribute('aria-label',t('New project'));},refresh};
+  currentProjectId:()=>selected?sessionProject(selected)?.id||null:undefined,openNew:(defaults={})=>openForm(null,defaults),sync(){const changed=populate(),visible=active();list.hidden=filters.hidden=note.hidden=side.hidden=gear.hidden=!visible;document.querySelector('#show-project-settings')?.toggleAttribute('hidden',visible);content.hidden=!visible||document.body.dataset.workspaceView==='settings';if(visible&&document.body.dataset.workspaceView!=='settings'){renderTitle();renderList();document.querySelector('#show-project-form').setAttribute('aria-label',t('New native session'));if(selected){renderSessionControls(selected);renderAgentDetails(selected);retryFailedReads(selected);}if(changed)refresh();takeover.recheck();if(selected)renderSessionSettings(selected);}else document.querySelector('#show-project-form').setAttribute('aria-label',t('New project'));},refresh};
 }

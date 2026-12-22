@@ -14,7 +14,7 @@ import { nativeTurnArgs, NativeCliSession } from '../src/native-turn-sessions.mj
 import { NativeTurnsHome, NativeTurnRunner } from '../src/native-turns.mjs';
 import { nativeTuiArgs } from '../src/native-sessions.mjs';
 import { inspectClaude, inspectCodex, inspectGrok, mergeRuntimeReports } from '../src/runtime-probe.mjs';
-import { fastOption, fastNote } from '../public/fast-replies.js';
+import { fastOption, fastNote, fastShown, roleFast } from '../public/fast-replies.js';
 
 const SID = '00000000-1111-4222-8333-444444444444', P = 'p1', X = 'chat-x';
 const runtimes = [
@@ -235,4 +235,12 @@ test('the page says what fast replies cost, or why they are not available', () =
   assert.match(refused('cooldown')[1], /limiting fast replies/);
   assert.deepEqual(refused('preference'), ['ready', 'Last reply was not sped up: Claude cannot serve it now'], 'it can still be turned on or off');
   assert.equal(say('codex', 'sol', worker('w1', { fastReplies: undefined }))[0], 'upgrade');
+});
+
+test('a role shows the choice of the open chat, with the model it uses there; the red outline needs a model that has it', () => {
+  const role = { id: 'boss', projectId: P, nodeId: 'w1', runtime: 'claude', model: 'opus' }, of = record => ({ projectId: P, roleId: 'boss', nodeId: 'w1', runtime: 'claude', ...record });
+  const data = { workers: [worker()], conversationRoleModels: [of({ conversationId: X, model: 'fable' })], conversationRoleFast: [of({ conversationId: X, fast: true }), of({ conversationId: P, fast: true })] };
+  assert.equal(fastShown(roleFast(data, role, X)), true);
+  const main = roleFast(data, role, P); assert.deepEqual([main.chosen, main.option.state, fastShown(main)], [true, 'model', false], 'its own model has none in the default chat');
+  assert.equal(roleFast(data, { ...role, nodeId: 'w2' }, X).chosen, false, 'moved to another device');
 });

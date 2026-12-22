@@ -240,7 +240,7 @@ Group chats open at the latest 50 messages. Use the earlier and newer controls t
 
 The `@` menu and the role card show the model for the next turn in the selected chat. Past replies keep the models that produced them.
 
-The bolt in the composer turns on a CLI's own fast replies, for the open session or per role in the open chat, from the next message on. It is off by default because it costs more: Codex uses more quota (1.5–2× speed), Claude charges usage credits on top of the plan (up to 2.5×; Fable 5.2, Opus 5.5 and Opus 5 only), and Grok switches to its pricier fast model. Antigravity has none.
+A CLI's own fast replies are turned on per role with the bolt on its card (for the open chat) or per session in the model card, from the next message on; while on, the agent's icon in the chat has a red outline. It is off by default because it costs more: Codex uses more quota (1.5–2× speed), Claude charges usage credits on top of the plan (up to 2.5×; Fable 5.2, Opus 5.5 and Opus 5 only), and Grok switches to its pricier fast model. Antigravity has none.
 
 Open a role card to edit the role; one Save button. The model and reasoning effort saved there apply only to the group chat the card was opened in: the role's waiting work in that chat and its future turns. The current turn finishes with the model it started with, and the next turn resumes the chat's existing native session. The rest — name, device, Agent, permissions, responsibility and prompt — is the role itself and is shared by all chats of the project; changing the device or Agent re-binds the role, so every chat then uses the model chosen with it (the role's earlier chat choices are dropped).
 

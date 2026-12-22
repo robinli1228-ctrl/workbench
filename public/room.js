@@ -23,7 +23,7 @@ import {createListOrder,orderedItems,readListOrder} from './list-order.js';
 import { renderPermissionScope, permissionScopeValue } from './permission-scope.js';
 import {renderModelUsageNotice} from './model-usage.js';
 import {chatRoleModel,saveChatRoleModel,roleConfigured} from './group-conversations.js';
-import {createFastMenu,fastOption} from './fast-replies.js';
+import {fastShown,roleFast} from './fast-replies.js';
 import {createMentionInput,roleMentionRanges} from './mention-input.js';
 import { elapsedEl, formatElapsed } from './elapsed.js';
 import {createLocalBrowser} from './local-browser.js';
@@ -909,7 +909,7 @@ export function createRoomUI({ api, showChatPage, documentPreview, refreshState,
     input.disabled = busy || !!d.pending || !!d.queueEdit;
     send.disabled = !!sendingProject || Boolean(uploadCounts.get(scopeId)) || Boolean(d.textFiles?.length) || sendLocked(state) || verifying.has(scopeId);
     attachButton.disabled = busy || !!d.pending || !!d.queueEdit;
-    fastMenu.update(scopeId);
+    markFast();
     sendLabel(SEND_LABELS[state] || 'Send');
     if(d.queueEdit){sendLabel(queueEditing.has(scopeId)?'Retrieving queued message…':'Retry editing queued message');send.disabled=queueEditing.has(scopeId)||!!sendingProject;}
     attachTray.replaceChildren();
@@ -1030,9 +1030,19 @@ export function createRoomUI({ api, showChatPage, documentPreview, refreshState,
     input.value=rest?`${lead}\n${rest}`:lead;draft().text=input.value;composer();input.focus();
   }
 
-  function avatarFor(roleOrRuntime, name) {
+  /** The roles with fast replies on in this chat have a red outline on their icon, older replies included. */
+  let fastRoles = new Set();
+  function markFast() {
+    const chat = conversationId || projectId, on = [...(data.supervisorRoles || []), ...(data.roles || [])].filter(r => r.projectId === projectId && fastShown(roleFast(data, r, chat))).map(r => r.id);
+    if (on.length === fastRoles.size && on.every(id => fastRoles.has(id))) return;
+    fastRoles = new Set(on);
+    for (const icon of feed.querySelectorAll('.chat-avatar[data-role-id]')) icon.classList.toggle('is-fast', fastRoles.has(icon.dataset.roleId));
+  }
+
+  function avatarFor(roleOrRuntime, name, roleId = roleOrRuntime?.id) {
     const runtime = typeof roleOrRuntime === 'string' ? roleOrRuntime : roleOrRuntime?.runtime;
     const wrap = create('span', 'chat-avatar');
+    if (roleId) { wrap.dataset.roleId = roleId; wrap.classList.toggle('is-fast', fastRoles.has(roleId)); }
     wrap.append(agentIconEl(runtime, name));
     return wrap;
   }
@@ -1404,7 +1414,7 @@ export function createRoomUI({ api, showChatPage, documentPreview, refreshState,
     const row = create('article', `chat-row ${agent ? 'agent' : 'human'}${reminder ? ' is-reminder' : ''}${handoff || replyDirection ? ' is-handoff' : ''}`);
     row.dataset.messageId=m.id;if(discussionKey)row.dataset.discussion=discussionKey;
     const role = agent ? (data.roles || []).find(r => r.id === m.roleId) || (data.runs || []).find(r => r.id === m.runId)?.roleSnapshot : null;
-    if (agent) row.append(avatarFor(role, m.senderName));
+    if (agent) row.append(avatarFor(role, m.senderName, m.roleId || role?.id));
     else if (reminder) { const icon = create('span', 'chat-avatar chat-avatar-reminder'),notice=noticeIcon(!system?'reminder':m.kind||(m.id?.startsWith('welcome-')?'welcome':''),m.id||'');icon.dataset.tone=notice.tone;icon.innerHTML=notice.svg; row.append(icon); }
     const col = create('div', 'chat-col');
     const header = create('div', 'chat-message-header');
@@ -1850,26 +1860,6 @@ export function createRoomUI({ api, showChatPage, documentPreview, refreshState,
   function projectRoles() {
     return (data.roles || []).filter(r => r.projectId === projectId && r.enabled && !r.archivedAt);
   }
-
-  // Fast replies per role of this chat, in the order of the @ menu: the manager first, then the sidebar's order.
-  const fastMenu = createFastMenu({
-    button: document.querySelector('#chat-fast'), anchor: document.querySelector('#chat-form .chat-input-bar'),
-    getRoles() {
-      if (!projectId) return [];
-      const project = data.projects?.find(p => p.id === projectId), chat = conversationId || projectId;
-      const manager = project?.supervisorRoleId ? (data.supervisorRoles || []).find(r => r.projectId === projectId && r.id === project.supervisorRoleId && !r.archivedAt) : null;
-      return [...(manager ? [manager] : []), ...orderedItems(projectRoles(), readListOrder(`roles:${projectId}`))].filter(roleConfigured).map(role => {
-        const model = (chatRoleModel(data.conversationRoleModels, role, chat) || role).model, worker = data.workers?.find(w => w.id === role.nodeId);
-        return { role, name: role === manager ? t('Manager@@roleCard') : role.name, model, option: fastOption(worker, role.runtime, model), on: chatRoleModel(data.conversationRoleFast, role, chat)?.fast === true };
-      });
-    },
-    async save(roleIds, fast) {
-      const chat = conversationId || projectId, saved = await api(`/api/projects/${encodeURIComponent(projectId)}/conversations/${encodeURIComponent(chat)}/fast`, { method: 'PUT', json: { roleIds, fast } });
-      data.conversationRoleFast = [...(data.conversationRoleFast || []).filter(old => !saved.some(item => item.id === old.id)), ...saved];
-      void refreshState({ quiet: true });
-    },
-    onError: message => setError(message)
-  });
 
   function mentionQuery() {
     const text = input.value;

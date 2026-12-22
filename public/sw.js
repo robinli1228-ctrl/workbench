@@ -1,4 +1,4 @@
-const CACHE = 'agent-workbench-static-v248-fast-replies';
+const CACHE = 'agent-workbench-static-v249-fast-replies-side';
 const STATIC = [
   '/render-budget.js', '/device-transport.js',
   '/native-side-ask.js', '/group-side-ask.js', '/source-sync-audit.js',
