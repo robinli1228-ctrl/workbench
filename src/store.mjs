@@ -455,7 +455,7 @@ export class Store {
       for (const m of this.list('roomMessages').filter(m => m.projectId === id)) this.remove('roomMessages', m.id);
       for (const c of this.listProject('conversationNotes',id)) this.remove('conversationNotes',c.id);
       for (const c of this.listProject('groupConversations',id)) this.remove('groupConversations',c.id);
-      for (const override of this.listProject('conversationRoleModels',id)) this.remove('conversationRoleModels',override.id);
+      for (const kind of ['conversationRoleModels','conversationRoleFast']) for (const choice of this.listProject(kind,id)) this.remove(kind,choice.id);
       if(this.get('memoryProgress',id))this.remove('memoryProgress',id);
       for(const kind of ['conversationTasks','conversationTaskReads','conversationTaskActivity'])for(const record of this.listProject(kind,id))this.remove(kind,record.id);
       for(const followup of this.listProject('proactiveFollowups',id))this.remove('proactiveFollowups',followup.id);

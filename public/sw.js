@@ -1,11 +1,11 @@
-const CACHE = 'agent-workbench-static-v245-usage-ranks';
+const CACHE = 'agent-workbench-static-v248-fast-replies';
 const STATIC = [
   '/render-budget.js', '/device-transport.js',
   '/native-side-ask.js', '/group-side-ask.js', '/source-sync-audit.js',
   '/conversation-tasks.js', '/conversation-task-state.js',
   '/remote-access-settings.js',
   '/share-mode.js', '/jump-to-bottom.js', '/last-place.js', '/auto-save.js', '/notification-settings.js', '/back-navigation.js', '/boot-cache.js', '/share-settings.js',
-  '/group-conversations.js',
+  '/group-conversations.js', '/fast-replies.js',
   '/model-usage.js',
   '/quota-state.js',
   '/chat-card-state.js',

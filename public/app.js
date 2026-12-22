@@ -95,7 +95,7 @@ const dom = {
 dom.settingsHomeVersion = document.querySelector('#settings-home-version');
 
 const app = {
-  data: { projects: [], roles: [], roleTemplates: [], conversationRoleModels: [], tasks: [], runs: [], workers: [], approvals: [], settings: {}, promptDefaults: {}, version: '' },
+  data: { projects: [], roles: [], roleTemplates: [], conversationRoleModels: [], conversationRoleFast: [], tasks: [], runs: [], workers: [], approvals: [], settings: {}, promptDefaults: {}, version: '' },
   selectedProjectId: sessionStorage.getItem('agent-workbench.project') || null,
   selectedConversationId:sessionStorage.getItem('agent-workbench.conversation')||sessionStorage.getItem('agent-workbench.project')||null,
   selectedTaskId: sessionStorage.getItem('agent-workbench.task') || null,
@@ -594,7 +594,7 @@ function selectProject(projectId,conversationId=projectId) {
   }
   const cached=chatStates.get(chatStateKey(projectId,conversationId))||null;
   // Home sends overrides for the whole project. Switching chats must not roll them back to an older chat snapshot.
-  if (app.selectedProjectId !== projectId) app.data.conversationRoleModels = cached?.state.conversationRoleModels || [];
+  if (app.selectedProjectId !== projectId) for (const kind of ['conversationRoleModels', 'conversationRoleFast']) app.data[kind] = cached?.state[kind] || [];
   app.selectedProjectId=projectId;app.selectedConversationId=conversationId;app.selectedTaskId=null;app.stateGeneration++;
   app.data.chatPage=cached?.state.chatPage || null;
   app.stateCache=cached;app.fullRun=null;app.fullTask=null;app.requestVersion++;
@@ -734,6 +734,7 @@ function adoptState() {
       roles: Array.isArray(data.roles) ? data.roles : [],
       supervisorRoles: Array.isArray(data.supervisorRoles) ? data.supervisorRoles : [],
       conversationRoleModels:Array.isArray(data.conversationRoleModels)?data.conversationRoleModels:[],
+      conversationRoleFast:Array.isArray(data.conversationRoleFast)?data.conversationRoleFast:[],
       roleSessions:Array.isArray(data.roleSessions)?data.roleSessions:[],
       roleSwitches:Array.isArray(data.roleSwitches)?data.roleSwitches:[],
       cliRecoveries:Array.isArray(data.cliRecoveries)?data.cliRecoveries:[],

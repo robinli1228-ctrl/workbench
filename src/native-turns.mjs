@@ -1,5 +1,6 @@
 import {randomUUID,createHash} from 'node:crypto';
 import {giteeRepository} from './repository.mjs';
+import {fastTurn,modelFast} from './fast-replies.mjs';
 import {traditionalInput,traditionalAnswers,sentText} from './input-language.mjs';
 
 /**
@@ -185,7 +186,7 @@ export class NativeTurnsHome{
  /** A finished turn is not permission to reuse an exiting process; only its matching lease closure releases the queue. */
  waitsForExit(nodeId,runtime,sessionId){const p=this.db.get('nativeTakeovers',sessionKey(nodeId,runtime,sessionId));return p?.status==='retiring'&&this.process(nodeId,runtime,sessionId);}
  /** Model and effort chosen on the Sessions page for this native session; they ride on every turn message. */
- settings(nodeId,runtime,sessionId){const s=this.db.get('nativeSessionSettings',nativeSettingsKey(nodeId,runtime,sessionId));return {model:s?.model||null,effort:s?.effort||null,hostingAccountId:s?.hostingAccountId||null,repoUrl:s?.repoUrl||null,accountOptOut:s?.hostingAccountId===null,remoteChecked:s?.remoteChecked===true,updatedAt:s?.updatedAt||null};}
+ settings(nodeId,runtime,sessionId){const s=this.db.get('nativeSessionSettings',nativeSettingsKey(nodeId,runtime,sessionId));return {model:s?.model||null,effort:s?.effort||null,fast:typeof s?.fast==='boolean'?s.fast:null,hostingAccountId:s?.hostingAccountId||null,repoUrl:s?.repoUrl||null,accountOptOut:s?.hostingAccountId===null,remoteChecked:s?.remoteChecked===true,updatedAt:s?.updatedAt||null};}
  /** The session's repository remote, remembered so a turn can match a hosting account without asking the device again. */
  rememberRemote(nodeId,runtime,sessionId,repoUrl){
   const key=nativeSettingsKey(nodeId,runtime,sessionId),current=this.db.get('nativeSessionSettings',key)||{},value=typeof repoUrl==='string'&&repoUrl.trim()?repoUrl.trim().slice(0,300):null;
@@ -204,7 +205,10 @@ export class NativeTurnsHome{
   this.assertExecutable?.({nodeId,runtime,sessionId});
   if(!NATIVE_TURN_RUNTIMES.includes(runtime))throw Error('Unsupported CLI');
   if(!idPattern.test(sessionId||''))throw Error('Invalid native session ID');
-  const field='model' in body?'model':'effort' in body?'effort':'hostingAccountId' in body?'hostingAccountId':null;if(!field)throw Error('Nothing to change');
+  // The page sends the model it shows along with this choice; that is not a model change.
+  if('fast' in body)return this.saveFast(nodeId,worker,body);
+  const field='model' in body?'model':'effort' in body?'effort':'hostingAccountId' in body?'hostingAccountId':null;
+  if(!field)throw Error('Nothing to change');
   const value=body[field]===null||body[field]===''?null:String(body[field]);
   if(field==='hostingAccountId'){
    // The account must exist and match the repository's host; the URL is remembered so a turn can resolve the credential.
@@ -229,6 +233,17 @@ export class NativeTurnsHome{
   }
   this.change();return {model:saved.model||null,effort:saved.effort||null,updatedAt:saved.updatedAt,applied};
   });
+ }
+ /** Fast replies on or off, from the next message on; unlike a model change it is accepted while a reply runs. */
+ saveFast(nodeId,worker,{runtime,sessionId,fast,model=null}){
+  if(typeof fast!=='boolean')throw Error('Invalid fast setting');
+  if(fast&&worker?.capabilities?.fastReplies!==1)throw Error('Upgrade this Worker to use fast replies');
+  const key=nativeSettingsKey(nodeId,runtime,sessionId),current=this.db.get('nativeSessionSettings',key)||{};
+  const used=current.model||(typeof model==='string'&&modelPattern.test(model)?model:null),info=modelFast(worker,runtime,used);
+  if(fast&&!info&&(used||runtime!=='codex'))throw Error('This model has no fast replies');
+  // Grok's fast option is another model: the one it stands in for is remembered, so turning it off returns to it.
+  this.db.put('nativeSessionSettings',{...current,id:key,nodeId,runtime,sessionId,fast,...(info?.model&&!current.model?{model:used}:{}),updatedAt:now()});
+  this.change();return {...this.settings(nodeId,runtime,sessionId),applied:'next_turn'};
  }
  create(nodeId,worker,body,{gitCredential=null}={}){
   const {runtime,sessionId,clientTurnId,attachmentIds=[]}=body||{};let {text='',control=null}=body||{};
@@ -280,7 +295,7 @@ export class NativeTurnsHome{
   const capable=this.db.get('workers',nodeId)?.capabilities?.nativePageInstructions===1;
   const instructions=capable&&!delivered&&!turn.control&&pageInstructions?{version:pageInstructions.version,text:pageInstructions.text}:null;
   if(instructions)this.db.put('nativeTurns',{...started,instructionsVersion:instructions.version,instructionsAt:now(),...(pageInstructions.notes?{instructionsNotes:pageInstructions.notes}:{})});
-  this.send(nodeId,{type:'native_turn',id:turn.id,deferCapacity:true,runtime,sessionId,prompt:turn.prompt,...(instructions?{instructions}:{}),...(handoff?{handoff}:{}),attachments:turn.attachments||[],...(settings.model?{model:settings.model}:{}),...(settings.effort?{effort:settings.effort}:{}),...(turn.control?{control:turn.control}:{}),...(gitCredential?{gitCredential}:{}),...(lease||{})});
+  this.send(nodeId,{type:'native_turn',id:turn.id,deferCapacity:true,runtime,sessionId,prompt:turn.prompt,...(instructions?{instructions}:{}),...(handoff?{handoff}:{}),attachments:turn.attachments||[],...(settings.model?{model:settings.model}:{}),...(settings.effort?{effort:settings.effort}:{}),...fastTurn(this.db.get('workers',nodeId),runtime,settings.model,settings.fast),...(turn.control?{control:turn.control}:{}),...(gitCredential?{gitCredential}:{}),...(lease||{})});
   this.change();return started;
  }
  /** Queued turns of one session: a steered message first, then in the order the user arranged (by default, the order they were sent). */
@@ -614,7 +629,7 @@ export class NativeTurnRunner{
     else if(['supplement','supplement_failed'].includes(type)&&p.id)this.event(m.id,{kind:type,supplementId:String(p.id),...(p.error?{error:String(p.error).slice(0,500)}:{})});
    };
    // Model/effort from the Sessions page: flags at spawn for Claude/Agy (Claude later changes them in place), per turn for Codex and Grok.
-   const resident=NATIVE_RESIDENT_RUNTIMES.has(m.runtime),inputs={attachments:files,inputImages:images,model:typeof m.model==='string'&&m.model?m.model:null,effort:typeof m.effort==='string'&&m.effort?m.effort:null,control:m.control||null,...(env?{env}:{})};
+   const resident=NATIVE_RESIDENT_RUNTIMES.has(m.runtime),inputs={attachments:files,inputImages:images,model:typeof m.model==='string'&&m.model?m.model:null,effort:typeof m.effort==='string'&&m.effort?m.effort:null,fast:typeof m.fast==='boolean'?m.fast:null,fastModel:typeof m.fastModel==='string'?m.fastModel:null,control:m.control||null,...(env?{env}:{})};
    if(existing&&alive(existing.session)){clearTimeout(existing.timer);existing.busy=m.id;state.session=existing.session;state.resident=true;existing.session.reuse({emit,...inputs});}
    else{
     if(existing){await this.close(key,'exited');throw Error('The previous CLI exited; retry after its lease is returned');}

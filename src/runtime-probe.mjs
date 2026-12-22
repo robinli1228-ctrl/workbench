@@ -4,6 +4,7 @@ import { promisify } from 'node:util';
 import {randomUUID,createHash} from 'node:crypto';
 import {mergeRuntimeQuota} from './runtime-quota.mjs';
 import { tr } from './i18n.mjs';
+import { CODEX_FAST_TIER } from './codex.mjs';
 const exec = promisify(execFile);
 let quotaIdentitySalt=randomUUID();
 /** The Worker keeps its salt in its database, so a restart keeps the same identity and Home keeps the saved quota. */
@@ -66,11 +67,13 @@ export async function inspectCodex() {
       const page = await call('model/list', { limit: 100, ...(cursor ? { cursor } : {}) });
       for (const m of page.data || []) if (typeof m.model === 'string' && !m.hidden && !seen.has(m.model)) {
         seen.add(m.model); const efforts = (m.supportedReasoningEfforts || []).map(e => e.reasoningEffort).filter(Boolean);
+        const tier = (Array.isArray(m.serviceTiers) ? m.serviceTiers : []).find(item => item?.id === CODEX_FAST_TIER);
         result.models.push({
           id: m.model,
           name: m.displayName || m.model,
           effort: efforts.includes('low') ? 'low' : m.defaultReasoningEffort || null,
-          efforts
+          efforts,
+          ...(tier ? { fast: codexFast(tier.description) } : {})
         });
       }
       cursor = page.nextCursor;
@@ -97,6 +100,21 @@ function finiteNumber(value) {
   return Number.isFinite(number) ? number : null;
 }
 
+/** Codex describes its fast tier in words ("2x speed, increased usage"); the page says the same in its own language. */
+function codexFast(description) {
+  const speed = Number(/([\d.]+)x speed/i.exec(description || '')?.[1]);
+  return { ...(speed > 1 ? { speed } : {}), ...(/increased usage/i.test(description || '') ? { cost: 'usage' } : {}) };
+}
+
+/** Grok serves its fast mode as a second model (grok-4.7 has grok-4.7-build-fast); it takes a resumed session over and back. */
+function withGrokFastVariants(models) {
+  const ids = new Set(models.map(model => model.id));
+  return models.map(model => {
+    const variant = [`${model.id}-build-fast`, `${model.id}-fast`].find(id => ids.has(id));
+    return variant ? { ...model, fast: { model: variant, cost: 'price' } } : model;
+  });
+}
+
 /** The grok models output is a human-readable list; take the model IDs marked with * or -. */
 function parseGrokModels(stdout) {
   const models = [], seen = new Set();
@@ -110,7 +128,7 @@ function parseGrokModels(stdout) {
     const fallback = String(stdout).match(/Default model:\s+(\S+)/i);
     if (fallback) models.push({ id: fallback[1], name: fallback[1], effort: null, efforts: ['low', 'medium', 'high'] });
   }
-  return models;
+  return withGrokFastVariants(models);
 }
 
 /** agy models gives an ID and a display name (separated by a tab or spaces); the effort can be inferred from the ID suffix. */
@@ -406,7 +424,10 @@ export async function inspectClaude({ force = true } = {}) {
       ? [...new Set(native.supportedEffortLevels.filter(value => ['low', 'medium', 'high', 'xhigh', 'max'].includes(value)))] : [];
     const resolvedModel = typeof native?.resolvedModel === 'string' ? native.resolvedModel : null;
     const usageCreditsMayApply = [model.id,resolvedModel].some(id=>typeof id==='string'&&/^(?:fable(?:$|\[)|claude-fable-)/i.test(id));
-    return { ...model, efforts, ...(resolvedModel ? {resolvedModel} : {}), ...(usageCreditsMayApply ? {usageCreditsMayApply:true} : {}) };
+    // Fast mode is charged to usage credits, never to the plan. Claude Code still lists it for Opus 4.8, where the API has
+    // rejected it since 2026-11-30.
+    const fast = native?.supportsFastMode === true && ![model.id, resolvedModel].some(id => /^claude-opus-4-8(?:$|\[)/.test(id || ''));
+    return { ...model, efforts, ...(resolvedModel ? {resolvedModel} : {}), ...(usageCreditsMayApply ? {usageCreditsMayApply:true} : {}), ...(fast ? {fast:{speed:2.5,cost:'credits'}} : {}) };
   }) : [];
   result.models = models;
   result.authReady = authReady;

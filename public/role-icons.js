@@ -241,6 +241,8 @@ export function noticeIcon(kind,key=''){const [name,top,base]=NOTICE_KINDS[kind]
     +`<g transform="translate(3.6 3.6) scale(.7)" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" filter="url(#${id}s)">${mark}${accent}</g></svg>`};}
 
 export const UI_ICON = {
+  fast: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" ${STROKE}><path d="M13.2 2.8 5.4 13.1a.6.6 0 0 0 .5 1h4.9l-1.1 6.6c-.1.6.6.9 1 .5l7.9-10.4a.6.6 0 0 0-.5-1h-5l1.1-6.5c.1-.6-.6-1-1-.5Z"/></svg>`,
+  fastOn: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" ${STROKE}><path fill="currentColor" d="M13.2 2.8 5.4 13.1a.6.6 0 0 0 .5 1h4.9l-1.1 6.6c-.1.6.6.9 1 .5l7.9-10.4a.6.6 0 0 0-.5-1h-5l1.1-6.5c.1-.6-.6-1-1-.5Z"/></svg>`,
   concurrent: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" ${STROKE}><path d="M16 3h5v5M8 3H3v5M12 22v-8.3a4 4 0 0 0-1.2-2.9L3 3M15 9l6-6"/></svg>`,
   close: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" ${STROKE}><path d="m6 6 12 12M18 6 6 18"/></svg>`,
   back: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" ${STROKE}><path d="m10 5-7 7 7 7M3 12h18"/></svg>`,

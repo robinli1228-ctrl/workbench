@@ -19,6 +19,7 @@ import { Store, terminal } from './store.mjs';
 import {ProjectTeamCopy,projectCopyView} from './project-team-copy.mjs';
 import {ConversationTasks} from './conversation-tasks.mjs';
 import {GroupConversations,conversationNotes,conversationIdOf,conversationView,agentConversationInput,resolveConversationId,assertConversationRecord,groupConversationIdOfSession} from './group-conversations.mjs';
+import {chatRoleFast,fastTurn} from './fast-replies.mjs';
 import {assertAgentSender} from './agent-bridge.mjs';
 import {freezeExecutionConfiguration,launchConfiguration,supportsMinimalInstructions,instructionProtocolIssue} from './execution-configuration.mjs';
 import {validateCliCapacity,reservedTerminalSlots,registrationCapacity} from './device-capacity.mjs';
@@ -489,7 +490,9 @@ async function dispatch(nodeId) {
     send(sockets.get(nodeId), { type: 'command', command: wireCommand, run:wireRun, task, request,...(folder.length>1?{folderProjectIds:folder}:{}),...(executionConfiguration?{executionConfiguration}:{}),
       gitCredentials,folderAccess:folderAccessFor(db,nodeId,`project:${run.projectId}`),
       delivery: (c.deliveryId || run.deliveryId) ? db.get('deliveries', c.deliveryId || run.deliveryId) : null,
-      project: { ...project, root: run.projectRoot ?? project.root }, platformPrompt, language, questions: true });
+      project: { ...project, root: run.projectRoot ?? project.root }, platformPrompt, language, questions: true,
+      // Read when the turn is sent, so a switch also reaches the work already waiting.
+      ...(c.type==='launch'&&!run.switchOperationId?fastTurn(db.get('workers',nodeId),run.roleSnapshot?.runtime,task.model,chatRoleFast(db,run,{...run.roleSnapshot,nodeId})):{}) });
   }
   } finally {dispatching.delete(nodeId);if(dispatchAgain.delete(nodeId))void dispatch(nodeId);}
 }
@@ -518,6 +521,7 @@ function snapshot(scope=null) {
   const supervisorIds=new Map(db.list('projects').filter(p=>!p.systemConfig&&p.supervisorRoleId).map(p=>[p.id,p.supervisorRoleId]));
   return { [WORKSPACE_SUMMARY]:page?progress:null,version: tr('home.040ProjectWorkspace'), language: getLanguage(), capabilities: {nativeCatalogCache:1,roleSteering:2,groupSupplement:1,groupConversations:1,projectFolderShare:1,projectFolderBranch:1,projectTeamCopy:1,queueOrder:1,queuePause:1}, homePlatform: process.platform, queuedWaits: queuedWaits(db), projects: db.list('projects').filter(p => !p.systemConfig), projectCopies:db.list('projectCopyOperations').map(projectCopyView), conversations:db.list('projects').filter(p=>!p.systemConfig).flatMap(p=>new GroupConversations(db).list(p.id)),  roles: db.list('roles').filter(r => !r.systemSupervisor), rooms: db.list('rooms'), workspaces: db.list('workspaces'), tasks, runs:page?[...runs,...page.otherActiveRuns]:runs,
     conversationRoleModels:page?db.listProject('conversationRoleModels',scope.projectId):db.list('conversationRoleModels'),
+    conversationRoleFast:page?db.listProject('conversationRoleFast',scope.projectId):db.list('conversationRoleFast'),
     supervisorRoles:db.list('roles').filter(r=>supervisorIds.get(r.projectId)===r.id&&r.systemSupervisor&&!r.platformAssistant&&!r.archivedAt).map(({instructions,...r})=>({...r,responsibility:roleResponsibility(r)})),
     discussionThreads:db.list('discussionThreads'),discussionDeliveries:db.list('discussionDeliveries'),
     roleSwitches:db.list('roleSwitches').map(roleSwitchView),
@@ -666,7 +670,7 @@ function pageFileMap() {
   files['/quota-state.js']='quota-state.js';
   files['/chat-card-state.js']='chat-card-state.js';
   files['/state-data.js']='state-data.js';
-  files['/group-conversations.js']='group-conversations.js';
+  files['/group-conversations.js']='group-conversations.js';files['/fast-replies.js']='fast-replies.js';
   files['/project-team-copy.js']='project-team-copy.js';
   files['/execution-progress.js']='execution-progress.js';
   files['/live-scene.js']='live-scene.js';
@@ -918,6 +922,11 @@ const server = http.createServer(async (req, res) => {
         }
         const effective=rooms.setConversationRoleModel(projectId,conversationId,roleId,input);
         change();scheduleChat();return json(res,effective);
+      }
+      const chatFastRoute=pathname.match(/^\/api\/projects\/([^/]+)\/conversations\/([^/]+)\/fast$/);
+      if(chatFastRoute&&req.method==='PUT'){
+        const saved=rooms.setConversationFast(chatFastRoute[1],chatFastRoute[2],await body(req));
+        change();return json(res,saved);
       }
       const chatSettings=pathname.match(/^\/api\/projects\/([^/]+)\/conversations\/([^/]+)\/settings$/);
       if(chatSettings&&['GET','PUT'].includes(req.method)){

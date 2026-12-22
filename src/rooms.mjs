@@ -1,6 +1,7 @@
 import { tr } from './i18n.mjs';
 import {registerCallOutcome,BLOCKED_NOTICE_MS} from './result-receipts.mjs';
 import {conversationIdOf,resolveConversationId,assertConversationRecord,conversationRole,pinConversationRole} from './group-conversations.mjs';
+import {modelFast,saveChatRoleFast} from './fast-replies.mjs';
 import {assertBindingEditAllowed, applyToQueuedWork, activeRoleSwitch,roleSwitchWaitReason,effectiveExecutionRole} from './role-switch-policy.mjs';
 import {sourceInputWaitReason} from './source-sync-input.mjs';
 import { normalizeResponsibility } from './role-definition.mjs';
@@ -182,6 +183,24 @@ export class Rooms {
       const effective=conversationRole(this.db,conversationId,role);
       applyToQueuedWork(this.db,before,effective,conversationId);
       return effective;
+    });
+  }
+
+  /** Turn fast replies on or off for some roles of one chat; the page sends all of them for its "all roles" switch. */
+  setConversationFast(projectId,conversationId,{roleIds,fast}={}) {
+    return this.db.transaction(()=>{
+      const chat=resolveConversationId(this.db,projectId,conversationId);
+      if(typeof fast!=='boolean'||!Array.isArray(roleIds)||!roleIds.length||roleIds.length>200)throw new Error(tr('rooms.invalidFastChoice'));
+      return [...new Set(roleIds)].map(roleId=>{
+        const role=this.db.get('roles',roleId);
+        if(!role||role.projectId!==projectId||role.archivedAt||role.platformAssistant)throw new Error(tr('rooms.roleDoesNotBelongProject'));
+        if(fast){
+          const worker=this.db.get('workers',role.nodeId);
+          if(worker?.capabilities?.fastReplies!==1)throw new Error(tr('rooms.fastWorkerUpgrade',{name:role.name}));
+          if(!modelFast(worker,role.runtime,conversationRole(this.db,chat,role).model))throw new Error(tr('rooms.fastModelUnsupported',{name:role.name}));
+        }
+        return saveChatRoleFast(this.db,{projectId,conversationId:chat,role,fast});
+      });
     });
   }
 

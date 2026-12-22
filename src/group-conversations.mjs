@@ -43,7 +43,7 @@ export function conversationRole(db,conversationId,role) {
  */
 export function dropStaleConversationRoleModels(db,role) {
   if(!role?.id)return;
-  for(const saved of db.listProject('conversationRoleModels',role.projectId))if(saved.roleId===role.id)db.remove('conversationRoleModels',saved.id);
+  for(const kind of ['conversationRoleModels','conversationRoleFast'])for(const saved of db.listProject(kind,role.projectId))if(saved.roleId===role.id)db.remove(kind,saved.id);
 }
 
 /** Pin only model and reasoning effort. Sessions, permissions and CLI bindings retain their own lifecycles. */
