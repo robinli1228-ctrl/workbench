@@ -677,6 +677,7 @@ function pageFileMap() {
   files['/project-team-copy.js']='project-team-copy.js';
   files['/execution-progress.js']='execution-progress.js';
   files['/live-scene.js']='live-scene.js';
+  files['/live-updates.js']='live-updates.js';
   files['/cli-recovery.js']='cli-recovery.js';
   files['/session-queue.js']='session-queue.js';
   files['/question-answer.js']='question-answer.js';
