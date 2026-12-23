@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, writeFile, rm, chmod } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { mergeRuntimeReports, runtimeIssue, inspectCodex } from '../src/runtime-probe.mjs';
+import { mergeRuntimeReports, runtimeIssue, runtimeCheckDue, inspectCodex } from '../src/runtime-probe.mjs';
 import { Store } from '../src/store.mjs';
 import { Rooms } from '../src/rooms.mjs';
 import { RoleCalls, BLOCKED_WAKE_MS } from '../src/role-calls.mjs';
@@ -38,6 +38,14 @@ test('O1: a kept report still expires ten minutes after the last real success', 
   const stale = good(new Date(Date.now() - 11 * 60000).toISOString());
   const kept = mergeRuntimeReports([stale], [flaky()], {}).runtimes;
   assert.match(runtimeIssue({ capabilities: { runtimeDiscovery: true }, runtimes: kept }, 'codex', 'm'), /./);
+});
+
+test('O1: a Worker back from a disconnect that skipped a periodic check checks at once; a short one waits for the next', () => {
+  const now = Date.now(), at = minutes => ({ type: 'codex', supported: true, checkedAt: new Date(now - minutes * 60000).toISOString() });
+  assert.equal(runtimeCheckDue([at(19), at(1)], now), true);
+  assert.equal(runtimeCheckDue([at(2)], now), false);
+  assert.equal(runtimeCheckDue([{ type: 'codex', supported: true }], now), true, 'a report without a time never counts as fresh');
+  assert.equal(runtimeCheckDue([at(1), { ...at(60), supported: false }], now), false, 'a CLI the platform does not run is not waited for');
 });
 
 test('O1: definite failures and version changes are reported at once', () => {
