@@ -327,6 +327,7 @@ export default {
  "Not sent": "未发送",
  "Device disconnected before this message was sent": "发送前设备断开，消息没有发出",
  "Takeover ended before this message was sent": "接管已结束，消息没有发出",
+ "The connection was lost while this message was being sent; check the session before sending it again": "发送时连接断开，设备没有确认收到；请先看会话里有没有这条，再决定是否重发",
  "Home restarted before this message was sent": "Home 重启，消息没有发出",
  "Retry": "重试",
  "No AGENTS.md yet": "还没有 AGENTS.md",

@@ -39,14 +39,16 @@ export function nativeSessionProjectId(db,record,{nodeId,runtime,sessionId}){
   return ids.size===1?[...ids][0]:folderOwner(db,[...ids]);
 }
 
-export function createHomeNativeTurns({db,dataDir,send,online,change,output=()=>{},busy=()=>false,sessionRecord,workerQuery,gitCredential=async()=>null,fsFenced=()=>false}) {
+export function createHomeNativeTurns({db,dataDir,send,online,change,output=()=>{},busy=()=>false,sessionRecord,workerQuery,silentFor=()=>Infinity,gitCredential=async()=>null,fsFenced=()=>false}) {
   const ownDb=Object.create(db,{
     get:{value:(kind,id)=>kind==='projects'&&String(id).startsWith('native:')?{id}:db.get(kind==='attachments'?'nativeTurnAttachments':kind,id)},
     put:{value:(kind,value)=>db.put(kind==='attachments'?'nativeTurnAttachments':kind,value)}
   });
   const attachments=new Attachments(ownDb,join(dataDir,'native-turn-attachments'));
   const held=id=>{const s=db.get('terminalSessions',id);return Boolean(s&&!['released','cancelled'].includes(s.status));};
-  const finishTurns=(nodeId,runtime,sessionId)=>{for(const t of nativeTurnRows(db,{nodeId,runtime,sessionId,active:true,limit:-1}))db.put('nativeTurns',{...t,status:'interrupted',phase:null,endedAt:new Date().toISOString()});};
+  /** The process is gone. A message still on its way to it is not ended here: the device answers for it (it turns it away unread), and it is sent again. */
+  const underway=t=>t.status==='queued'&&!t.disconnectedAt&&online(t.nodeId)&&Date.now()-Date.parse(t.updatedAt)<60000;
+  const finishTurns=(nodeId,runtime,sessionId)=>{for(const t of nativeTurnRows(db,{nodeId,runtime,sessionId,active:true,limit:-1}))if(!underway(t))db.put('nativeTurns',{...t,status:'interrupted',phase:null,endedAt:new Date().toISOString()});};
   const leases={held,
     reserve({nodeId,runtime,sessionId,previous}){
       const record=sessionRecord?.(nodeId,runtime,sessionId);
@@ -78,7 +80,11 @@ export function createHomeNativeTurns({db,dataDir,send,online,change,output=()=>
     return projectNotesText(owners.size===1?conversationNotes(db,id,[...owners][0]).description:db.get('projects',id)?.description);
   };
   const turns=new NativeTurnsHome({db,attachments,send,online,change,output,leases,gitCredential,fsFenced,projectNotesFor});
-  /** User sends and steers refresh live ownership, never infer that a process exited from an old failed turn. */
+  /**
+   * User sends and steers refresh live ownership, never infer that a process exited from an old failed turn. That question costs a
+   * round trip to the device before the message leaves, so it is skipped right after a reply that ended well (readyForNext), as
+   * long as the device was heard from within its 15-second heartbeat: a message must not go into a dead link unnoticed.
+   */
   async function refresh(nodeId,runtime,sessionId){
     const key=`${nodeId}/${runtime}/${sessionId}`,previous=db.get('nativeTakeovers',key);
     if(!previous?.leaseId)return;
@@ -88,6 +94,7 @@ export function createHomeNativeTurns({db,dataDir,send,online,change,output=()=>
       if(previous.status==='retiring'||previous.status==='closing')throw Error('\u8bf7\u66f4\u65b0 Worker \u540e\u91cd\u8bd5\uff0c\u4f1a\u8bdd\u63a5\u7ba1\u72b6\u6001\u9700\u8981\u91cd\u65b0\u6838\u5bf9');
       return;
     }
+    if(previous.status==='open'&&silentFor(nodeId)<20000&&db.get('terminalSessions',previous.leaseId)?.processState==='active'&&turns.readyForNext(nodeId,runtime,sessionId,previous.leaseId))return;
     const active=()=>nativeTurnRows(db,{nodeId,runtime,sessionId,active:true,limit:-1});
     const stamp=()=>JSON.stringify([db.get('nativeTakeovers',key),db.get('terminalSessions',previous.leaseId),active().map(t=>[t.id,t.status,t.updatedAt])]);
     const before=stamp(),reply=await workerQuery({nodeId},'native_takeover_state',{runtime,sessionId,leaseId:previous.leaseId},20000);

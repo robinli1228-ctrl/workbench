@@ -1402,7 +1402,8 @@ function connect() {
     if(socket!==ws)return;link.inbound();
     try {
       const m = JSON.parse(bytes);
-      if(quitting&&['native_turn','side_ask','compact_role_session','source_sync_command','source_sync_watch_config'].includes(m.type))return;
+      // A native turn is not dropped here: the runner turns it away with a reason, so Home keeps it for the next connection.
+      if(quitting&&['side_ask','compact_role_session','source_sync_command','source_sync_watch_config'].includes(m.type))return;
       if(m.type==='execution_config') {
         const query=configurationQueries.get(m.id);if(!query)return;
         configurationQueries.delete(m.id);clearTimeout(query.timer);m.error?query.reject(new Error(m.error)):query.resolve(m.result);return;
