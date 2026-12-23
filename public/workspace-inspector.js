@@ -1,14 +1,15 @@
 import {createGroupSideAsk} from './group-side-ask.js';
-import { t, dateLocale } from './i18n.js';
+import { t } from './i18n.js';
+import { timeText } from './time-text.js';
 import {renderMarkdown} from './markdown.js';
 import {simplifiedCliOutput} from './output-language.js';
-import {UI_ICON,deviceIconEl,workerDisplayName,workerKind} from './role-icons.js';
+import {UI_ICON,deviceIconEl,workerDisplayName,workerKind,stateBlock} from './role-icons.js';
 import {sourceSyncPanel} from './source-sync.js';
 import {sideButton,canOpenSide,createSidePreview,setSidePreviewOpener} from './side-preview.js';
 import {saveConcurrentWrites} from './concurrent-writes.js';
 
 const el=(tag,className,text)=>Object.assign(document.createElement(tag),{className:className||'',...(text!==undefined?{textContent:text}:{})});
-const date=value=>value?new Date(value).toLocaleString(dateLocale(),{month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'}):'Modified time unknown';
+const date=value=>timeText(value)||'Modified time unknown';
 const sourceVersion=file=>file.readMode==='recorded'?[t(file.versionEvidence==='recorded_commit'?'Recorded commit':'Source workspace snapshot; execution-time version not recorded'),file.sourceCommit?.slice(0,12),file.sha256?`SHA256 ${file.sha256.slice(0,12)}`:''].filter(Boolean).join(' · '):'';
 const fileState=file=>file.error?t('Read failed'):file.readMode==='recorded'?t('Read-only source file'):file.syncState==='conflict'?t('Sync conflict'):file.path
   ?[t('Available on Mac'),file.syncState==='disabled'?t('Sync disabled'):file.syncState==='pending'?t('Sync pending'):null].filter(Boolean).join(' · ')
@@ -118,12 +119,13 @@ export function createWorkspaceInspector({api,documentPreview,getProject,getData
     list.replaceChildren();
     const base=t(result.partial?'Showing partial outputs from recent runs · see the conversation log for earlier records':'Write records and reply references are shown separately; contents come from the bound Mac.');
     const checked=result.checkedAt?t(result.refreshing?'Checked {time} · checking devices again…':result.checkError?'Checked {time} · the new check failed: {message}':'Checked {time}',{time:date(result.checkedAt),message:result.checkError}):'';
-    note.replaceChildren(base);if(checked)note.append(document.createElement('br'),checked);
+    // One short line; what the list is made of sits in the tooltip. A cut list always says so.
+    note.textContent=result.partial&&checked?`${base} · ${checked}`:checked||base;note.title=base;
     // Files the page cannot read are folded into one line at the end instead of sitting between real outputs.
     const readable=result.items.filter(file=>!file.error),unreadable=result.items.filter(file=>file.error);
     for(const file of readable)list.append(artifactRow(file));
     if(unreadable.length){const box=el('details','artifact-unreadable');box.append(el('summary','',t('{count} more files cannot be read',{count:unreadable.length})));for(const file of unreadable)box.append(artifactRow(file));list.append(box);}
-    if(!result.items.length)list.append(el('div','inspector-empty','No recognizable outputs yet. File write records and file links in replies will appear here.'));
+    if(!result.items.length)list.append(stateBlock('original','No recognizable outputs yet. File write records and file links in replies will appear here.'));
   }
   // A card from a kept list whose file changed since: check the list again so the next open matches.
   // Without the tab open the check waits for its next load; during a load it follows that one.
@@ -166,7 +168,7 @@ export function createWorkspaceInspector({api,documentPreview,getProject,getData
       const row=el('button','inspector-device-row'),local=workerKind(worker)==='local';row.type='button';
       const name=workerDisplayName(worker);
       row.title=local?t('Open project folder on {name}',{name}):name;
-      row.append(deviceIconEl(worker),el('span','',name),el('small',worker.online?'is-online':'',worker.online?'Online':'Offline'));
+      row.append(deviceIconEl(worker),el('span','',name),el('small',`settings-chip ${worker.online?'ok':'off'}`,worker.online?'Online':'Offline'));
       row.addEventListener('click',()=>local?void openProjectFolder(worker,row):openDevices());devices.append(row);
     }
     if(!devices.childElementCount)devices.append(el('p','artifact-list-note','No devices registered'));

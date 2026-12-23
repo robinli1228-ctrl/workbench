@@ -99,8 +99,14 @@ export class GroupConversations {
     const project=this.db.get('projects',projectId);
     const title=conversationId===projectId?project.defaultChatTitle||project.name:this.db.get('groupConversations',conversationId).title;
     const info={projectId,conversationId,title,...conversationNotes(this.db,projectId,conversationId)};
+    // The chat's own text stays while it follows the project's, so switching back does not lose it.
+    if(info.inherit)info.ownDescription=this.#ownNotes(projectId,conversationId)?.keptDescription??null;
     const revision=createHash('sha256').update(JSON.stringify(info)).digest('hex');
     return {...info,revision};
+  }
+  #ownNotes(projectId,conversationId){
+    const saved=this.db.get('conversationNotes',conversationId);
+    return saved?.projectId===projectId?saved:null;
   }
   /** Update only the named chat. A stale dialog must not overwrite an edit or automatic update. */
   updateSettings(projectId,conversationId,input){
@@ -118,6 +124,9 @@ export class GroupConversations {
       if(input.inherit!==current.inherit||(!input.inherit&&input.description!==current.description)||input.autoNotes!==current.autoNotes){
         const saved={id:conversationId,projectId,autoNotes:input.autoNotes};
         if(!input.inherit)saved.description=input.description;
+        else{const kept=current.inherit?current.ownDescription:current.description;
+          // A copy of the project's text is not the chat's own; kept, it would come back out of date.
+          if(typeof kept==='string'&&kept!==(this.db.get('projects',projectId).description??''))saved.keptDescription=kept;}
         if(current.notesAutoAt&&!input.inherit&&current.description===input.description)saved.notesAutoAt=current.notesAutoAt;
         this.db.put('conversationNotes',saved);
       }

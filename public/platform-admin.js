@@ -1,5 +1,6 @@
-import { t, dateLocale, getLanguage } from './i18n.js';
-import { setActionIcon, UI_ICON } from './role-icons.js';
+import { t, getLanguage } from './i18n.js';
+import { timeText } from './time-text.js';
+import { setActionIcon, stateBlock } from './role-icons.js';
 import {configurationInformationUI} from './configuration-information.js';
 import {deviceTransportUI} from './device-transport.js';
 
@@ -105,7 +106,7 @@ export function platformAdminUI({api,getData,refreshState,create}) {
   function deviceDetails({worker,device:registered}) {
     const detail=create('div','device-detail');
     if(worker?.link||registered?.tunnel){detail.append(create('h4','',t('Connection diagnostics')));const diagnostics={...(worker?.link||{}),...(registered?.tunnel||{}),cooldown:registered?.cooldown||null};for(const [key,value] of Object.entries(diagnostics))detail.append(create('p','hint',`${key}: ${typeof value==='object'?JSON.stringify(value):value??'—'}`));}
-    if(worker?.online&&['stalled','restart_pending'].includes(worker.fsHealth?.state)){const h=worker.fsHealth;detail.append(create('p','form-feedback',t('File operations stalled since {time}; new work paused',{time:new Date(h.since).toLocaleTimeString()})));if(h.evidence?.path)detail.append(create('p','hint',h.evidence.path));if(h.restart?.reason)detail.append(create('p','hint',t(({unmanaged:'Automatic restart requires a managed service',restart_limit:'Automatic restart limit reached',disabled:'Automatic restart disabled'})[h.restart.reason]||h.restart.reason)));}
+    if(worker?.online&&['stalled','restart_pending'].includes(worker.fsHealth?.state)){const h=worker.fsHealth;detail.append(create('p','form-feedback',t('File operations stalled since {time}; new work paused',{time:timeText(h.since)})));if(h.evidence?.path)detail.append(create('p','hint',h.evidence.path));if(h.restart?.reason)detail.append(create('p','hint',t(({unmanaged:'Automatic restart requires a managed service',restart_limit:'Automatic restart limit reached',disabled:'Automatic restart disabled'})[h.restart.reason]||h.restart.reason)));}
     if(registered){const routes=create('button','secondary compact','Transport routes');routes.type='button';routes.addEventListener('click',()=>void transport.open(registered.id,worker?.name||registered.name));detail.append(routes);}
     const feedback=create('p','form-feedback');feedback.hidden=true;feedback.setAttribute('role','status');
     if(worker){
@@ -167,10 +168,10 @@ export function platformAdminUI({api,getData,refreshState,create}) {
         const card=create('section',`settings-list hosting-provider-${provider}`),head=create('header','settings-list-head'),title=create('div'),tools=create('span','settings-list-actions');
         title.append(create('h3','',label));head.append(title,tools);card.append(head);
         const add=create('button','icon-button');add.type='button';setActionIcon(add,'plus',t('{v} {label} account', { v: linked.length?t('Add another'):t('Connect'), label }));add.addEventListener('click',()=>openAccount(provider));tools.append(add);
-        if(!linked.length){const empty=create('div','settings-list-empty');empty.innerHTML=UI_ICON.link;empty.append(create('span','','No account connected. Once connected, repositories can be created for new projects.'));card.append(empty);}
+        if(!linked.length)card.append(stateBlock('link','No account connected. Once connected, repositories can be created for new projects.'));
         for(const a of linked){
           const row=create('div','settings-row'),main=create('span','settings-row-main');
-          main.append(create('strong','',a.owner||a.login||a.label),create('small','',[a.owner&&a.owner!==a.login?t('Login {login} · Organization', { login: a.login }):t('Personal'),a.private?t('Private by default'):t('Public by default'),a.verifiedAt?t('Verified {v}', { v: new Date(a.verifiedAt).toLocaleString(dateLocale()) }):''].filter(Boolean).join(' · ')));
+          main.append(create('strong','',a.owner||a.login||a.label),create('small','',[a.owner&&a.owner!==a.login?t('Login {login} · Organization', { login: a.login }):t('Personal'),a.private?t('Private by default'):t('Public by default'),a.verifiedAt?t('Verified {v}', { v: timeText(a.verifiedAt) }):''].filter(Boolean).join(' · ')));
           const chip=create('span','settings-chip ok',data.settings?.hostingAccountId===a.id?t('Default'):'');
           const actions=create('span','settings-row-actions'),edit=create('button','icon-button');edit.type='button';setActionIcon(edit,'edit',t('Edit {label} account {v}', { label, v: a.owner||a.login||'' }));edit.addEventListener('click',()=>openAccount(provider,a));actions.append(edit);
           row.append(main,chip,actions);card.append(row);

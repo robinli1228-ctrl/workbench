@@ -129,7 +129,7 @@ export function diffLines(before,after){
  return {added,removed,rows};
 }
 
-export const elapsedText=(from,to=Date.now())=>{const s=Math.max(0,Math.round((to-new Date(from).getTime())/1000));if(!Number.isFinite(s))return '';return s<60?`${s}s`:s<3600?`${Math.floor(s/60)}m ${s%60}s`:`${Math.floor(s/3600)}h ${Math.floor(s%3600/60)}m`;};
+export const elapsedText=(from,to=Date.now())=>{const ms=to-new Date(from).getTime();return Number.isFinite(ms)?formatElapsed(Math.round(ms/1000)*1000):'';};
 const stat=(added,removed)=>[added?`+${added}`:'',removed?`−${removed}`:''].filter(Boolean).join(' ');
 
 /** One line that says what the turn did: unique files read/edited/created, commands, searches, delegations, failures, and duration. */

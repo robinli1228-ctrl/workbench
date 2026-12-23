@@ -1,5 +1,6 @@
 import {auditQuery,auditSummary,auditFields} from './source-sync-audit.js';
-import {t,onLanguageChange,dateLocale} from './i18n.js';
+import {t,onLanguageChange} from './i18n.js';
+import {fullTimeText,timeText} from './time-text.js';
 import {formatBytes} from './media.js';
 import {setActionIcon} from './role-icons.js';
 
@@ -22,7 +23,7 @@ export function sourceSyncPanel({api:request,getData,getProject,refreshState=()=
   const device=id=>getData().workers?.find(w=>w.id===id),name=id=>device(id)?.name||id;
   const status=value=>t(labels[value]||value);
   const scopeName=id=>String(id||'').startsWith('project-files:')?t('Project folder'):getData().repositories?.find(r=>r.id===id)?.name||String(id||'').split(':').at(-1);
-  const stamp=value=>value?new Date(value).toLocaleString(dateLocale(),{month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false}):'—';
+  const stamp=value=>timeText(value)||'—';
   /** Files waiting to sync, fetched only while the panel is visible; nothing is kept beyond this page. */
   async function loadChanges(){
     if(!projectId||changesLoading||Date.now()-changesAt<5000||state?.config?.scopeKind!=='directory'||!state.config.enabled)return;
@@ -127,7 +128,7 @@ export function sourceSyncPanel({api:request,getData,getProject,refreshState=()=
     for(const c of conflicts){
       const row=el('label','source-sync-change source-sync-conflict'),tick=el('input');tick.type='checkbox';tick.checked=picked.has(c.key);boxes.push([tick,c.key]);
       const {repositoryId,path}=c,file=el('span','source-sync-change-file'),title=el('strong','',path.split('/').at(-1)),where=el('small','',`${scopeName(repositoryId)} / ${path}`);title.setAttribute('translate','no');where.setAttribute('translate','no');file.append(title,where);
-      const times=el('span','source-sync-conflict-times');for(const d of c.file?.devices||[])times.append(el('span','',`${name(d.nodeId)} · ${d.item.change==='deleted'?t('Deleted'):formatBytes(d.item.size)} · ${stamp(d.item.modifiedAt)}`));
+      const times=el('span','source-sync-conflict-times');for(const d of c.file?.devices||[])times.append(el('span','',`${name(d.nodeId)} · ${d.item.change==='deleted'?t('Deleted'):formatBytes(d.item.size)} · ${fullTimeText(d.item.modifiedAt)||'—'}`));
       if(!c.file?.devices?.length)times.append(el('span','',c.record?status(c.record.status):''));
       row.append(tick,file,times);
       tick.addEventListener('change',()=>{if(tick.checked)picked.add(c.key);else picked.delete(c.key);all.checked=conflicts.every(x=>picked.has(x.key));all.indeterminate=!all.checked&&picked.size>0;count();});

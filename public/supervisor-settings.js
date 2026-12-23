@@ -72,7 +72,7 @@ export function supervisorSettings({ api, getData, getProject, getConversationId
     document.querySelector('#project-supervisor-prompt-preview').value = data.settings?.supervisorPrompt ?? data.promptDefaults?.supervisorPrompt ?? '';
     // Device options read the same way as in the role dialog.
     const system = w => ({ darwin: 'macOS', linux: 'Linux', win32: 'Windows' }[w.platform] || w.platform || t('Unknown system'));
-    selectOptions(form.elements.nodeId, data.workers.map(w => ({ id: w.id, name: `${workerDisplayName(w)} · ${system(w)} · ${w.online ? t('Online') : t('Offline')}` })), p.supervisorNodeId, 'Select machine…');
+    selectOptions(form.elements.nodeId, data.workers.map(w => ({ id: w.id, name: `${workerDisplayName(w)} · ${system(w)} · ${w.online ? t('Online') : t('Offline')}` })), p.supervisorNodeId, 'Select device…');
     form.elements.nodeId.disabled = false;
     form.elements.enabled.disabled = !!p.supervisorRoleId;
     chat = null;
@@ -96,7 +96,7 @@ export function supervisorSettings({ api, getData, getProject, getConversationId
     const data=getData(),role=data.supervisorRoles?.find(r=>r.id===getProject()?.supervisorRoleId);
     if(role){const pending=cliSwitch.resume({projectId,role,host:form,operation:data.roleSwitches?.find(op=>op.roleId===role.id&&!['committed','cancelled'].includes(op.status))});if(pending){busy=true;void pending.catch(error=>{feedback.textContent=error.message;feedback.hidden=false;}).finally(()=>{busy=false;});}}
   }
-  document.querySelector('#close-supervisor-dialog').addEventListener('click',()=>{if(!busy)host.close();else void cliSwitch.cancel();});
+  for(const id of ['#close-supervisor-dialog','#cancel-supervisor'])document.querySelector(id).addEventListener('click',()=>{if(!busy)host.close();else void cliSwitch.cancel();});
   host.addEventListener('cancel',event=>{if(busy){event.preventDefault();void cliSwitch.cancel();}});
   form.elements.nodeId.addEventListener('change', nodeChanged);
   form.elements.runtime.addEventListener('change', () => { models(); permission(); });

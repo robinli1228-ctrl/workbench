@@ -43,7 +43,8 @@ export function roleTemplatesUI({ api, getData, refreshState, create }) {
     const button = (label, handler, className = 'secondary compact') => { const b = create('button', className, label); b.type = 'button'; const icon = { Edit: 'edit', 'Restore default': 'back' }[label]; if (icon) setActionIcon(b, icon, t(label)); b.addEventListener('click', handler); actions.append(b); return b; };
     button('Edit', () => openForm(item));
     if (item.builtin && item.customized) button('Restore default', () => restore(item));
-    node.append(head, text, meta, actions);
+    head.append(actions);
+    node.append(head, text, meta);
     return node;
   }
 

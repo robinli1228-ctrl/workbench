@@ -1,10 +1,11 @@
-import {t,dateLocale,onLanguageChange} from './i18n.js';
-import {setActionIcon,UI_ICON} from './role-icons.js';
+import {t,onLanguageChange} from './i18n.js';
+import {timeText} from './time-text.js';
+import {setActionIcon,stateBlock,UI_ICON} from './role-icons.js';
 import {simplifiedCliOutput as zh} from './output-language.js';
 import {taskList,taskStatus,taskStep,taskPatch,taskCardVisible,stepDescription,stepPreview,MAX_STEP_DESCRIPTION,taskActivity,activityIndex,idleDays} from './conversation-task-state.js';
 const el=(tag,cls='',text)=>Object.assign(document.createElement(tag),{className:cls,...(text===undefined?{}:{textContent:text})});
 const raw=node=>{node.setAttribute('translate','no');return node;};
-const date=value=>value?new Date(value).toLocaleString(dateLocale()):'—';
+const date=value=>timeText(value)||'—';
 // Roles write tasks in Traditional Chinese; the page shows them in Simplified like replies. An edit box shows the Simplified
 // text, and a field left as shown keeps its saved original, so opening and saving never rewrites what was not touched.
 const kept=(value,original)=>value===zh(original??'')?original:value;
@@ -39,7 +40,7 @@ export function createConversationTaskUI({api,getScope,getRoles,openMessage,getA
       identity.append(raw(el('span','task-owner',roleName(item.ownerRoleId))),state);
       const time=el('time','',date(item.updatedAt));if(item.updatedAt)time.dateTime=item.updatedAt;meta.append(identity,time);body.append(meta);row.append(body);row.onclick=()=>open(item);list.append(row);
     }
-    if(!list.children.length)list.append(el('p','workspace-note',t('No tasks to show.')));
+    if(!list.children.length)list.append(stateBlock('check','No tasks to show.'));
   }
   async function refresh(){
     sync();if(!scope?.projectId)return;

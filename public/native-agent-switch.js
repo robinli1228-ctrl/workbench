@@ -63,7 +63,7 @@ export function createNativeAgentSwitchUI({api,getState,onCommitted,onError,t=te
    const operationId=[conversation?.pendingSwitchId,saved?.id].find(id=>id&&!settled.has(id));if(operationId){entry={id:operationId,source:item,polls:0,message:'Switching Agent…'};pending.set(id,entry);schedule(entry);}}
   const root=document.createElement('span');root.className='native-identity-item native-agent-selector';root.append(agentIconEl(item.runtime));
   const name=document.createElement('span');name.className='native-identity-name';name.textContent=names[item.runtime]||item.runtime;root.append(name);
-  const select=document.createElement('button');select.type='button';select.className='icon-button native-agent-switch-button';setActionIcon(select,'refresh',t('Switch Agent'));select.setAttribute('aria-haspopup','dialog');
+  const select=document.createElement('button');select.type='button';select.className='icon-button native-agent-switch-button';setActionIcon(select,'swap',t('Switch Agent'));select.setAttribute('aria-haspopup','dialog');
   select.disabled=occupied||busy(item)||!worker?.online||worker.capabilities?.nativeAgentSwitch!==1||Boolean(item.roleBinding)||!item.sessionId;
   root.title=t(entry?.message||(!worker?.capabilities?.nativeAgentSwitch?'Upgrade this Worker to switch Agent':item.roleBinding?'Use the group role controls to switch this Agent':occupied?'Finish replies, questions and queued messages before switching Agent':'Switch Agent'));
   select.onclick=()=>openPicker(item,worker);root.append(select);

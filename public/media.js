@@ -1,5 +1,6 @@
 import {copyText,showCopySuccess} from './role-icons.js';
-import {t,dateLocale} from './i18n.js';
+import {t} from './i18n.js';
+import {timeText} from './time-text.js';
 import {setActionIcon} from './role-icons.js';
 import {canOpenSide,openSide} from './side-preview.js';
 import {resolveToolFile} from './native-transcript.js';
@@ -264,7 +265,7 @@ function attachPreview(card,info,renew=null) {
 
 /** The time of the message a card sits in: a Sessions row carries data-at, a group-chat row its <time datetime>. */
 function messageTime(node){return node.closest('[data-at]')?.dataset.at||node.closest('.chat-row')?.querySelector('time[datetime]')?.getAttribute('datetime')||null;}
-const stamp=value=>{const date=new Date(value||'');return Number.isNaN(date.getTime())?'':date.toLocaleString(dateLocale(),{month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'});};
+const stamp=value=>timeText(value);
 /** Copy puts the picture itself on the clipboard (as PNG); anything else, or a browser without image clipboard, copies the text. */
 async function toPng(blob){if(blob.type==='image/png')return blob;const bitmap=await createImageBitmap(blob),canvas=document.createElement('canvas');canvas.width=bitmap.width;canvas.height=bitmap.height;canvas.getContext('2d').drawImage(bitmap,0,0);return new Promise((resolve,reject)=>canvas.toBlob(png=>png?resolve(png):reject(Error('PNG')),'image/png'));}
 export function copyAction(button,{url,kind,text}){
