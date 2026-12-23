@@ -9,6 +9,8 @@ import { normalizeRuntimeQuota } from './runtime-quota.mjs';
 
 const git = promisify(execFile);
 const MAX_TOOL_OUTPUT = 12000;
+/** The service tier Codex names "Fast". */
+export const CODEX_FAST_TIER = 'priority';
 
 function boundedToolOutput(value) {
   if(typeof value!=='string')return {value,truncated:false};
@@ -60,7 +62,9 @@ async function gitMetadataRoots(roots) {
 
 /** A managed role may briefly reuse the App Server, rebinding instructions and events every turn; stdio exposes no control port. */
 export class CodexSession {
-  constructor({ cwd, writableRoots = [], attachments = [], model, mode, emit, roleInstructions = '', roleName = '', effort = 'low', autoApprove = true, env = process.env, resumeSessionId = null, keepAlive = false, maintenance = false,minimalInstructions=false,configurationUpdate='',beforeInput,onProcess,permissionScope=null,toolRoots=[],askUser=false }) {
+  constructor({ cwd, writableRoots = [], attachments = [], model, mode, emit, roleInstructions = '', roleName = '', effort = 'low', autoApprove = true, env = process.env, resumeSessionId = null, keepAlive = false, maintenance = false,minimalInstructions=false,configurationUpdate='',beforeInput,onProcess,permissionScope=null,toolRoots=[],askUser=false,fast=null }) {
+    // Chosen per turn, so switching never restarts the process; null leaves the user's own Codex setting in force.
+    this.fast=fast;
     // askUser, not questions: reuse() copies its options onto the session, and this.questions holds the waiting ones.
     this.questionsSupported=Boolean(askUser);
     this.beforeInput=beforeInput;this.onProcess=onProcess;this.inputAttempted=false;
@@ -127,7 +131,7 @@ export class CodexSession {
       this.inputAttempted=true;
       // A single stdout chunk can include notifications before the turn/start promise resolves.
       this.startEvents = [];
-      result = await this.request('turn/start', { threadId: this.threadId, input: [{ type: 'text', text: prompt }, ...this.attachments.filter(a => a.mime.startsWith('image/')).map(a => ({type:'localImage',path:a.path}))], ...(this.effort ? { effort: this.effort } : {}) });
+      result = await this.request('turn/start', { threadId: this.threadId, input: [{ type: 'text', text: prompt }, ...this.attachments.filter(a => a.mime.startsWith('image/')).map(a => ({type:'localImage',path:a.path}))], ...(this.effort ? { effort: this.effort } : {}), ...(typeof this.fast==='boolean' ? { serviceTierForTurn: this.fast ? CODEX_FAST_TIER : 'default' } : {}) });
     } catch(error) {
       // turn/started may arrive before the RPC reply; a tool state that is already out of control must not be overwritten by an ordinary Worker start failure.
       const started = this.turnStarted;

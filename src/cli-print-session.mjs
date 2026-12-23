@@ -82,6 +82,9 @@ function roleRules(roleName, roleInstructions) {
   return executionText('cliPrintSession.you', { p1: roleName ? executionText('cliPrintSession.roleInProjectGroupChat', { roleName }) : executionText('cliPrintSession.executorTask'), p2: roleInstructions || '' });
 }
 
+/** Print mode ignores a fast mode saved in the user's settings; only this flag (or its control request) turns it on. */
+export const claudeFastArgs=fast=>fast===true?['--settings','{"fastMode":true}']:[];
+
 /** print/stream CLI adapter: tools are auto-approved, with no native per-item approval. */
 const TURN_USAGE_KEYS=['input_tokens','cache_creation_input_tokens','cache_read_input_tokens','output_tokens'];
 /** Claude's per-result usage, summed over the results of one run. */
@@ -90,7 +93,8 @@ function addTurnUsage(total,usage){
 }
 
 export class CliPrintSession {
-  constructor({ cwd, model, mode, emit, roleInstructions = '', roleName = '', effort = null, runtime, env = process.env, resumeSessionId = null, keepAlive = false, inheritInstructions = false, maintenance = false, minimalInstructions=false, instructionMessage='',configurationUpdate='',beforeInput,onProcess,askUser=false }) {
+  constructor({ cwd, model, mode, emit, roleInstructions = '', roleName = '', effort = null, runtime, env = process.env, resumeSessionId = null, keepAlive = false, inheritInstructions = false, maintenance = false, minimalInstructions=false, instructionMessage='',configurationUpdate='',beforeInput,onProcess,askUser=false,fast=null,fastModel=null }) {
+    this.fast=fast;this.fastModel=fastModel;this.fastApplied=false;
     this.askUser=askUser;this.question=null;this.initialized=false;
     this.beforeInput=beforeInput;this.onProcess=onProcess;this.inputAttempted=false;
     this.minimalInstructions=minimalInstructions;this.instructionMessage=instructionMessage;
@@ -141,12 +145,13 @@ export class CliPrintSession {
       args.push('--system-prompt-snapshot','off');
       if(this.resumeSessionId)args.push('--resume',this.resumeSessionId);
       if (this.effort) args.push('--effort', this.effort);
+      args.push(...claudeFastArgs(this.fast));
       // With a permission host every tool is still allowed by the bypass mode, but AskUserQuestion (which exists only with a
       // host) reaches the page as a question card.
       args.push(...(this.questionsSupported?['--permission-mode','bypassPermissions','--permission-prompt-tool','stdio']:['--dangerously-skip-permissions']));
       return args;
     }
-    const args = ['--always-approve', '--no-plan', '--cwd', this.cwd, '-m', this.model, '--output-format', 'streaming-messages-json', '--include-partial-messages', '--rules', rules];
+    const args = ['--always-approve', '--no-plan', '--cwd', this.cwd, '-m', this.fastModel || this.model, '--output-format', 'streaming-messages-json', '--include-partial-messages', '--rules', rules];
     if (this.effort) args.push('--reasoning-effort', this.effort);
     args.push('--permission-mode', 'bypassPermissions');
     if(this.resumeSessionId)args.push('--resume',this.resumeSessionId);
@@ -171,7 +176,7 @@ export class CliPrintSession {
       this.emit('status',{status:'running',workspace:this.cwd,nativeSessionId:this.nativeSessionId});
       this.sendTurn(prompt);return;
     }
-    this.inputAttempted=true;
+    this.inputAttempted=true;this.fastApplied=this.fast===true;
     this.proc = spawn(this.bin(), this.args(prompt), { cwd: this.cwd, stdio: ['pipe', 'pipe', 'pipe'], env: this.env,detached:process.platform!=='win32' });
     this.onProcess?.(this.proc);
     this.proc.once('spawn',()=>{if(this.keepAlive)this.sendTurn(prompt);else this.emit('status',{inputDeliveryState:'accepted'});});
@@ -202,6 +207,7 @@ export class CliPrintSession {
   /** Agy uses event:user and Claude uses type:user; the rules are attached to Agy only on the first turn or when the rules change. */
   sendTurn(prompt) {
     this.initializeQuestions();
+    this.applyFast();
     if(this.configurationUpdate&&this.runtime==='claude')prompt=[this.configurationUpdate,prompt].join('\n\n');
     const content=this.runtime==='agy'?this.minimalInstructions?[this.instructionMessage,prompt].filter(Boolean).join('\n\n'):!this.inheritInstructions?`${roleRules(this.roleName,this.roleInstructions)}\n\n${prompt}`:prompt:prompt;
     const message=this.runtime==='agy' ? {event:'user',message:{role:'user',content}}
@@ -322,6 +328,7 @@ export class CliPrintSession {
     this.receive(m);
   }
   receive(raw) {
+    if(raw?.type==='control_response')this.fastAnswered(raw);
     if(this.questionsSupported&&['control_request','control_cancel_request','control_response'].includes(raw?.type))return this.receiveControl(raw);
     if(this.keepAlive&&this.runtime==='claude'&&this.receiveSupplement(raw))return;
     if(this.runtime==='claude'&&raw?.type==='rate_limit_event') {
@@ -357,6 +364,8 @@ export class CliPrintSession {
     const ownerMessage=!raw.parent_tool_use_id&&!m.parent_tool_use_id;
     const type = m.type || m.event || m.sessionUpdate || '';
     if(this.runtime==='agy'&&ownerMessage&&type==='step_update')agyStep(this.agyTurn,m);
+    // Claude answers at standard speed when it cannot serve fast mode (no usage credits, a rate limit) and says why only here.
+    if(this.fastApplied===true&&this.runtime==='claude'&&ownerMessage&&type==='result'&&typeof raw.fast_mode_state==='string')this.emit('fast_state',{model:this.contextTracker?.current?.model,issue:raw.fast_mode_state==='on'?null:raw.fast_mode_disabled_reason||raw.fast_mode_state});
     const historicalError=ownerMessage&&type==='result'&&historicalAgyResult(this,m);
     if(this.runtime==='claude'&&ownerMessage&&type==='message_start')this.beginClaudeMessage(m.message?.id);
     // Only the turn's own stream counts. Claude's result carries its whole turn, and one run can hold several (an answer sent on,
@@ -492,6 +501,18 @@ export class CliPrintSession {
   /** Only a resident Claude whose caller can answer (a takeover, or a group-chat role when Home asks for it) hosts questions. */
   get questionsSupported(){return Boolean(this.askUser)&&this.keepAlive&&this.runtime==='claude';}
   /** The SDK handshake precedes the first message of a session that hosts permission prompts. */
+  /** A resident Claude switches fast mode in place, ahead of the input it is meant for; its context and process stay. */
+  applyFast(){
+    const fast=this.fast===true;if(this.runtime!=='claude'||!this.keepAlive||fast===this.fastApplied)return;
+    this.fastSwitch={id:`fast-${randomUUID()}`,before:this.fastApplied,fast};this.fastApplied=fast;
+    this.write({type:'control_request',request_id:this.fastSwitch.id,request:{subtype:'apply_flag_settings',settings:{fastMode:fast}}});
+  }
+  /** A refused switch did not happen: it is said in the run's log and tried again with the next message. */
+  fastAnswered({response}={}){
+    if(!this.fastSwitch||response?.request_id!==this.fastSwitch.id)return;
+    if(response.subtype!=='success'){this.fastApplied=this.fastSwitch.before;this.emit('log',{text:`Claude did not turn fast replies ${this.fastSwitch.fast?'on':'off'}: ${response.error||'request refused'}`});}
+    this.fastSwitch=null;
+  }
   initializeQuestions(){if(this.questionsSupported&&!this.initialized){this.initialized=true;this.write({type:'control_request',request_id:`init-${Date.now()}`,request:{subtype:'initialize'}});}}
   receiveControl(message){
     if(message.type==='control_request')return this.control(message);

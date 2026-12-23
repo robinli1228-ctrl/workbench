@@ -11,6 +11,7 @@ import {usableBucket,parseQuotaResetDate} from './quota-state.js';
 import {createListOrder} from './list-order.js';
 import {groupNativeSessions,readNativeSessionPages} from './native-session-groups.js';
 import {createSideAsk} from './native-side-ask.js';
+import {fastNote,fastOption,fastShown} from './fast-replies.js';
 import {createNativeAgentSwitchUI} from './native-agent-switch.js';
 import {createNativeHistoryTimeline} from './native-history-timeline.js';
 import {createFolderControl} from './create-folder.js';
@@ -855,7 +856,7 @@ export function createNativeSessionUI({api,documentPreview,getData,onModeChange,
  function chatRow(role,text,runtime,at,extra,state='completed',session,{content=null,filePaths=[]}={}){const agent=role!=='user',row=el('article',`nt-row ${agent?'nt-agent':'nt-user'} native-chat-row${state==='error'?' is-error':''}`);if(at)row.dataset.at=at;
   const body=simplifiedCliOutput(text||''),main=el('div','nt-body');let files=null;
   if(agent)row._replyTexts=[body];
-  if(agent){const by=el('div','nt-byline');const avatar=el('span','nt-avatar');avatar.append(agentIconEl(runtime));const name=el('span','nt-name',names[runtime]||t('Assistant'));name.translate=false;by.append(avatar,name);if(at){const stamp=el('time','',clock(at));stamp.dateTime=at;stamp.title=fullTimeText(at);by.append(stamp);}
+  if(agent){const by=el('div','nt-byline');const avatar=el('span','nt-avatar');avatar.dataset.runtime=runtime;avatar.append(agentIconEl(runtime));const name=el('span','nt-name',names[runtime]||t('Assistant'));name.translate=false;by.append(avatar,name);if(at){const stamp=el('time','',clock(at));stamp.dateTime=at;stamp.title=fullTimeText(at);by.append(stamp);}
    row.append(by);
    if(content)main.append(content);else if(body){const md=renderMarkdown(body);md.classList?.add('markdown-body');linkMedia(md,{...mediaContext(session),filePaths:()=>filePaths});documentPreview.decorate(md,{...documentContext(session),filePaths:()=>filePaths});main.append(md);}
    if(body&&session)noteOutputs(session,body,at,filePaths);}
@@ -1109,7 +1110,10 @@ export function createNativeSessionUI({api,documentPreview,getData,onModeChange,
   const models=runtime?.models||[],modelInfo=models.find(m=>m.id===model),efforts=modelInfo?.efforts||runtime?.efforts||(value.runtime==='claude'?['low','medium','high','xhigh','max']:[]);
   const sample=takeover.contextSample(),used=sample?sample.usedTokens:configuration.contextTokens??null,limit=sample?.limitTokens||null,pct=used!=null&&limit?Math.min(100,Math.round(used/limit*100)):null;
   const canEdit=Boolean(worker?.online)&&takeover.controls()&&Boolean(nativeId(value)),canCompact=canEdit&&['claude','codex'].includes(value.runtime)&&takeover.isOn(value)&&!takeover.busy();
-  const signature=JSON.stringify([key(value),model,effort,models.map(m=>m.id),efforts,used,limit,sample?.state,sample?.compacted,canEdit,canCompact,takeover.busy()]);
+  // Agy has no fast replies. A session on a model without them keeps the switch only while it is still on, to take it back.
+  const fast=takeover.fast(),canFast=canEdit&&!fast.saving&&(fast.chosen||fast.option.state==='ready'),feedback=takeover.feedback(value);
+  if(fastShown(fast))content.dataset.fast=value.runtime;else delete content.dataset.fast;
+  const signature=JSON.stringify([fast,canFast,feedback,key(value),model,effort,models.map(m=>m.id),efforts,used,limit,sample?.state,sample?.compacted,canEdit,canCompact,takeover.busy()]);
   if(card.dataset.signature===signature)return;card.dataset.signature=signature;card.replaceChildren(el('h3','',t('Model and context')));
   const grid=el('div','native-settings-grid');
   const note=value.runtime==='claude'?'Claude applies a change at once, in this session.':value.runtime==='codex'?'Codex applies a change from the next message.':value.runtime==='agy'?'Agy restarts its process on the next message after a change.':'Grok applies a change from the next message.';
@@ -1117,6 +1121,11 @@ export function createNativeSessionUI({api,documentPreview,getData,onModeChange,
   grid.append(select('Model',model,models.map(m=>[m.id,m.name||m.id]),v=>takeover.saveSetting('model',v)));
   if(efforts.length||effort)grid.append(select('Effort',effort,efforts.map(e=>[e,t(EFFORT_LABELS[e]||e)]),v=>takeover.saveSetting('effort',v)));
   card.append(grid);
+  if(fast.option.state!=='none'){
+   const row=el('label','native-fast'),text=el('span','native-fast-text'),toggle=el('span','settings-switch'),input=el('input');text.append(el('span','native-setting-label',t('Fast replies')),el('small','',fastNote(fast.option)));
+   input.type='checkbox';input.checked=fast.chosen;input.disabled=!canFast;input.setAttribute('aria-label',t('Fast replies'));input.addEventListener('change',()=>void takeover.toggleFast());
+   const track=el('span');track.setAttribute('aria-hidden','true');toggle.append(input,track);row.append(text,toggle);card.append(row);
+  }
   // context
   const ctx=el('div','native-context');const head=el('div','native-context-head');head.append(el('span','native-context-title',t('Context')));
   // The share of the window used is the number to read at a glance, so it is bold.
@@ -1128,7 +1137,7 @@ export function createNativeSessionUI({api,documentPreview,getData,onModeChange,
   ctx.append(barRow);
   if(sample?.state==='compacted'&&sample.compacted)ctx.append(el('p','native-side-hint',t('Compacted {from} → {to}',{from:tokensText(sample.compacted.preTokens),to:tokensText(sample.compacted.postTokens)})));
   card.append(ctx);
-  const feedback=takeover.feedback(value);if(feedback)card.append(el('p','global-error',feedback));
+  if(feedback)card.append(el('p','global-error',feedback));
  }
  const takeover=createTakeover();
  const agentSwitchUI=createNativeAgentSwitchUI({api,t,getState:()=>({busy:!selected||takeover.switchBusy(selected)}),
@@ -1328,7 +1337,7 @@ const hasProcess=turn=>{const rows=processRows(turn);return rows.some(r=>r.kind=
   // 切换导航只暂停读取，保留底部和历史布局，返回时不必等异步刷新才能显示。
   function suspend(){fetchTicket++;refreshRequest=null;clearInterval(poll);poll=null;}
   function resume(){if(current)void refresh();}
-  function attach(value,{readable,historyAt:at,history}){bindConversation(value);const same=current&&k()===`${value.nodeId}/${value.runtime}/${value.sessionId}`;current=value;historyAt=at;historyEl=history;if(!same){suspend();turns=[];historyAnchors.clear();feed.replaceChildren();}
+  function attach(value,{readable,historyAt:at,history}){bindConversation(value);const same=current&&k()===`${value.nodeId}/${value.runtime}/${value.sessionId}`;current=value;historyAt=at;historyEl=history;if(!same){suspend();turns=[];settings={model:null,effort:null};historyAnchors.clear();feed.replaceChildren();}
    const worker=getData().workers?.find(w=>w.id===value.nodeId);supported=worker?.capabilities?.nativeTurns===3;
    const eligible=readable&&value.canResume!==false&&!value.canReopen&&Boolean(value.workspace);
    if(!eligible){shell.remove();clearFeedMarks(historyEl);feedSignature='';markLatestDuration();return;}
@@ -1628,9 +1637,22 @@ const hasProcess=turn=>{const rows=processRows(turn);return rows.some(r=>r.kind=
   /** Latest context snapshot of the current session from its page turns. */
   function contextSample(){for(const turn of [...turns].reverse())if(turn.contextUsage)return turn.contextUsage;return null;}
   async function saveSetting(field,value,extra={}){if(!current)return null;const id=k(),op=operation(id);op.message='';try{const result=await api(`${endpoint(current.nodeId)}/settings`,{method:'POST',json:{runtime:current.runtime,sessionId:current.sessionId,[field]:value||null,...extra}});settings={...settings,model:result.model||null,effort:result.effort||null,hostingAccountId:result.hostingAccountId||null,repoUrl:result.repoUrl||null};await refresh();return result;}catch(error){op.message=t(error.message);render();renderSide(current,current.sessionId,true);return null;}}
+  /** Home's state carries every session's choice, so another page's switch shows here and a late read cannot undo a click. */
+  function fast(){
+   const model=settings.model||current?.sessionConfiguration?.model||null,option=fastOption(getData().workers?.find(w=>w.id===current?.nodeId),current?.runtime,model);
+   return {model,option,chosen:getData().nativeFast?.[k()]===true,saving:Boolean(operation().fast)};
+  }
+  /** From the next message on, also while a reply runs. */
+  async function toggleFast(){
+   if(!current||operation().fast)return;const value=current,id=k(),op=operation(id),{model,chosen}=fast(),shown=()=>current&&k()===id;
+   op.message='';op.fast=true;renderSessionSettings(value);
+   try{const saved=await api(`${endpoint(value.nodeId)}/settings`,{method:'POST',json:{runtime:value.runtime,sessionId:value.sessionId,fast:!chosen,model}});
+    const data=getData();data.nativeFast={...data.nativeFast,[id]:saved.fast};if(shown()&&saved.model)settings={...settings,model:saved.model};}
+   catch(error){op.message=t(error.message);}finally{op.fast=false;if(shown()){render();renderSessionSettings(value);}}
+  }
   async function compact(){if(!current||activeTurn())return;const id=k(),op=operation(id);op.message='';try{const turn=await api(`${turnsUrl()}`,{method:'POST',json:{runtime:current.runtime,sessionId:current.sessionId,allowAll:true,clientTurnId:crypto.randomUUID(),control:'compact'}});turns=[...turns.filter(x=>x.id!==turn.id),turn];render();schedule();}catch(error){op.message=t(error.message);render();}}
   return {feed,attach,detach,suspend,resume,isOn,enable,bindConversation,render,switchBusy:value=>{const id=sessionKey(value),op=operation(id);return releaseDisabled(value)||Boolean(drafts[draftId(id)]?.pending)||Boolean(op.verifying)||Boolean(id===k()&&turns.some(x=>x.status==='waiting'));},adopt:value=>{if(!value?.sessionId)return;on.add(sessionKey(value));saveConsent();},canChat,renderFeed,returned:markReturned,isReleasing,releaseDisabled,feedback:value=>operation(sessionKey(value)).message,release:endTakeover,refresh,recheck,
-   files,contextSample,settings:()=>settings,controls:()=>controls,busy:()=>Boolean(activeTurn()),saveSetting,compact,turns:()=>turns};
+   files,contextSample,fast,toggleFast,settings:()=>settings,controls:()=>controls,busy:()=>Boolean(activeTurn()),saveSetting,compact,turns:()=>turns};
  }
  const dialog=el('dialog','settings-edit-dialog native-session-dialog');dialog.id='native-session-dialog';document.body.append(dialog);
  const picker=el('dialog','settings-edit-dialog native-file-picker');picker.id='native-file-picker';document.body.append(picker);let pickerVersion=0;
@@ -1721,5 +1743,5 @@ const hasProcess=turn=>{const rows=processRows(turn);return rows.some(r=>r.kind=
  return {active,showLatest:()=>jump?.follow(),// undefined: no session selected; null: the selected session is in no project.
   // Back on a phone closes the match bar over the transcript while it shows.
   findShown:()=>Boolean(content.querySelector('.native-find-bar')?.getClientRects().length),closeFind,
-  currentProjectId:()=>selected?sessionProject(selected)?.id||null:undefined,openNew:(defaults={})=>openForm(null,defaults),sync(){const changed=populate(),visible=active();list.hidden=filters.hidden=note.hidden=side.hidden=gear.hidden=!visible;document.querySelector('#show-project-settings')?.toggleAttribute('hidden',visible);content.hidden=!visible||document.body.dataset.workspaceView==='settings';if(visible&&document.body.dataset.workspaceView!=='settings'){renderTitle();renderList();document.querySelector('#show-project-form').setAttribute('aria-label',t('New native session'));if(selected){renderSessionControls(selected);renderAgentDetails(selected);retryFailedReads(selected);}if(changed)refresh();takeover.recheck();}else document.querySelector('#show-project-form').setAttribute('aria-label',t('New project'));},refresh};
+  currentProjectId:()=>selected?sessionProject(selected)?.id||null:undefined,openNew:(defaults={})=>openForm(null,defaults),sync(){const changed=populate(),visible=active();list.hidden=filters.hidden=note.hidden=side.hidden=gear.hidden=!visible;document.querySelector('#show-project-settings')?.toggleAttribute('hidden',visible);content.hidden=!visible||document.body.dataset.workspaceView==='settings';if(visible&&document.body.dataset.workspaceView!=='settings'){renderTitle();renderList();document.querySelector('#show-project-form').setAttribute('aria-label',t('New native session'));if(selected){renderSessionControls(selected);renderAgentDetails(selected);retryFailedReads(selected);}if(changed)refresh();takeover.recheck();if(selected)renderSessionSettings(selected);}else document.querySelector('#show-project-form').setAttribute('aria-label',t('New project'));},refresh};
 }

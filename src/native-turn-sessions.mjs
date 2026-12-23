@@ -1,5 +1,5 @@
 import { CodexSession } from './codex.mjs';
-import { CliPrintSession } from './cli-print-session.mjs';
+import { CliPrintSession, claudeFastArgs } from './cli-print-session.mjs';
 import { tr } from './i18n.mjs';
 import { randomUUID } from 'node:crypto';
 
@@ -11,15 +11,15 @@ import { randomUUID } from 'node:crypto';
 export const NATIVE_KEEPALIVE=new Set(['claude','agy']);
 
 /** Exact resume arguments; print/stream flags only, plus the model and effort the person chose on the Sessions page. Resident Claude/Agy read stream-json turns from stdin. */
-export function nativeTurnArgs(runtime,{cwd,sessionId,prompt,keepAlive=false,model=null,effort=null}) {
+export function nativeTurnArgs(runtime,{cwd,sessionId,prompt,keepAlive=false,model=null,effort=null,fast=null,fastModel=null}) {
   if(!sessionId)throw new Error('A takeover turn needs an exact native session ID');
   if(keepAlive&&!NATIVE_KEEPALIVE.has(runtime))throw new Error('This CLI has no resident input mode');
   const chosen=(modelFlag,effortFlag)=>[...(model?[modelFlag,model]:[]),...(effort?[effortFlag,effort]:[])];
   // A resident Claude answers permission prompts over stdio: every tool is still allowed by the bypass mode, but AskUserQuestion
   // (which only exists with a prompt host) reaches the page as a question card. A one-shot turn cannot answer, so it keeps bypassing.
-  if(runtime==='claude')return keepAlive?['-p','--input-format','stream-json','--output-format','stream-json','--verbose','--include-partial-messages','--resume',sessionId,...chosen('--model','--effort'),'--permission-mode','bypassPermissions','--permission-prompt-tool','stdio','--replay-user-messages']
-    :['-p',prompt,'--output-format','stream-json','--verbose','--resume',sessionId,...chosen('--model','--effort'),'--dangerously-skip-permissions'];
-  if(runtime==='grok')return ['--always-approve','--no-plan','--cwd',cwd,...chosen('-m','--reasoning-effort'),'--output-format','streaming-messages-json','--include-partial-messages','--permission-mode','bypassPermissions','--resume',sessionId,'-p',prompt];
+  if(runtime==='claude')return keepAlive?['-p','--input-format','stream-json','--output-format','stream-json','--verbose','--include-partial-messages','--resume',sessionId,...chosen('--model','--effort'),...claudeFastArgs(fast),'--permission-mode','bypassPermissions','--permission-prompt-tool','stdio','--replay-user-messages']
+    :['-p',prompt,'--output-format','stream-json','--verbose','--resume',sessionId,...chosen('--model','--effort'),...claudeFastArgs(fast),'--dangerously-skip-permissions'];
+  if(runtime==='grok'){model=fastModel||model;return ['--always-approve','--no-plan','--cwd',cwd,...chosen('-m','--reasoning-effort'),'--output-format','streaming-messages-json','--include-partial-messages','--permission-mode','bypassPermissions','--resume',sessionId,'-p',prompt];}
   if(runtime==='agy')return ['--output-format','stream-json','--dangerously-skip-permissions','--mode','accept-edits',...chosen('--model','--effort'),'--conversation',sessionId,...(keepAlive?['--input-format','stream-json']:['--print',prompt])];
   throw new Error('Unsupported CLI');
 }
@@ -57,7 +57,7 @@ export class NativeCodexSession extends CodexSession {
 /** Claude/Agy resident stream-json input, Grok one process per turn. Claude gets images as base64 content blocks. */
 export class NativeCliSession extends CliPrintSession {
   constructor(options){super(options);this.inputImages=options.inputImages||[];this.controlTurn=options.control||null;this.closing=false;this.awaitingEcho=false;}
-  args(prompt){return nativeTurnArgs(this.runtime,{cwd:this.cwd,sessionId:this.resumeSessionId,prompt,keepAlive:this.keepAlive,model:this.model,effort:this.effort});}
+  args(prompt){return nativeTurnArgs(this.runtime,{cwd:this.cwd,sessionId:this.resumeSessionId,prompt,keepAlive:this.keepAlive,model:this.model,effort:this.effort,fast:this.fast,fastModel:this.fastModel});}
   get questionsSupported(){return this.keepAlive&&this.runtime==='claude';}
   /** A turn's control kind must not land on the instance as `control`, which would hide the permission host below. */
   reuse({control=null,...options}){super.reuse(options);this.controlTurn=control;}
@@ -66,6 +66,7 @@ export class NativeCliSession extends CliPrintSession {
     if(message?.type==='rate_limit_event')return super.receive(message);
     if(this.questionsSupported&&message&&typeof message==='object'){
       if(message.type==='control_response'){
+        this.fastAnswered(message);
         // Claude could not withdraw the input (it already started, or this build cannot): stop the running turn instead.
         if(this.withdrawing&&message.response?.request_id===this.withdrawing&&!(message.response.subtype==='success'&&message.response.response?.cancelled===true)){this.withdrawing=null;this.interrupt();}
         return;
@@ -121,6 +122,8 @@ export class NativeCliSession extends CliPrintSession {
   }
   sendTurn(prompt) {
     this.initializeQuestions();
+    // A /model turn (the page's or typed) can make Claude drop fast mode by itself, so the message after it states the choice again.
+    if(this.controlTurn!=='model'&&!/^\s*\/model(?:\s|$)/.test(String(prompt)))this.applyFast();else if(this.fastApplied)this.fastApplied=null;
     const content=this.runtime==='claude'&&this.inputImages?.length?[{type:'text',text:prompt},...this.inputImages.map(image=>({type:'image',source:{type:'base64',media_type:image.mime,data:image.data}}))]:prompt;
     const message=this.runtime==='agy'?{event:'user',message:{role:'user',content}}:{type:'user',session_id:this.nativeSessionId||this.resumeSessionId||'',message:{role:'user',content},parent_tool_use_id:null};
     this.inputAttempted=true;
@@ -165,7 +168,7 @@ export class NativeCliSession extends CliPrintSession {
   close(){this.closing=true;super.shutdown();}
 }
 
-export function createNativeSession({runtime,cwd,resumeSessionId,emit,keepAlive,attachments=[],inputImages=[],env=process.env,onProcess,beforeInput,model=null,effort=null,control=null}) {
-  if(runtime==='codex')return new NativeCodexSession({cwd,writableRoots:[cwd],attachments,emit,resumeSessionId,env,keepAlive,onProcess,beforeInput,model,effort,control});
-  return new NativeCliSession({cwd,runtime,emit,resumeSessionId,env,keepAlive,inputImages,onProcess,beforeInput,model,effort,control});
+export function createNativeSession({runtime,cwd,resumeSessionId,emit,keepAlive,attachments=[],inputImages=[],env=process.env,onProcess,beforeInput,model=null,effort=null,control=null,fast=null,fastModel=null}) {
+  if(runtime==='codex')return new NativeCodexSession({cwd,writableRoots:[cwd],attachments,emit,resumeSessionId,env,keepAlive,onProcess,beforeInput,model,effort,control,fast});
+  return new NativeCliSession({cwd,runtime,emit,resumeSessionId,env,keepAlive,inputImages,onProcess,beforeInput,model,effort,control,fast,fastModel});
 }

@@ -4874,3 +4874,24 @@ body[data-workspace-view="settings"] #native-session-content { display: none; }
 #settings-page #token-usage-feedback:not(.is-error) { margin: 10px 0 0; padding: 0; border: 0; color: var(--text-muted); background: none; }
 #settings-page #token-usage-refresh { color: var(--text-muted); }
 #settings-page .device-runtime-list summary { min-height: 56px; }
+
+/* Fast replies (2026-12-22): a bolt on the role card in a group chat, a switch in the model card on the Sessions page. While
+   on, the bolt is solid red and the agent's icon in the chat has a red outline. */
+/* The card's icons (device, live, fast) sit close together: one 22px step on a desktop, 30px on a phone (still 44px high). */
+.role-card-head :is(.role-name-device, .role-live-scene, .role-fast) { width: 22px; }
+.role-card-head > :is(.role-live-scene, .role-fast) { margin-left: -6px; }
+.role-card-head .role-fast { display: inline-grid; place-items: center; height: 24px; min-height: 24px; padding: 0; color: var(--text-muted); }
+.role-card-head .role-fast svg { width: 16px; height: 16px; }
+.role-card-head .role-fast:hover { color: var(--accent); background: var(--accent-tint); }
+.role-card-head .role-fast.is-on { color: var(--danger); }
+.role-card-head .role-fast.is-unavailable { opacity: .4; }
+.chat-avatar.is-fast, :is([data-fast="codex"] .nt-avatar[data-runtime="codex"], [data-fast="claude"] .nt-avatar[data-runtime="claude"], [data-fast="grok"] .nt-avatar[data-runtime="grok"]) { outline: 2px solid var(--danger); outline-offset: 1px; }
+.role-activity-row .role-activity.is-note { overflow: visible; white-space: normal; }
+.native-fast { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: -2px 0 6px; font-weight: 400; cursor: pointer; }
+.native-fast-text { display: grid; gap: 0; min-width: 0; }
+.native-fast-text small { color: var(--text-muted); font-size: 11px; line-height: 1.4; overflow-wrap: anywhere; }
+@media (max-width: 1000px) {
+  .role-card-head :is(.role-name-device, .role-live-scene, .role-fast) { width: 30px; min-width: 30px; }
+  .role-card-head .role-fast { height: 44px; }
+  .role-card-head .role-fast svg { width: 19px; height: 19px; }
+}
