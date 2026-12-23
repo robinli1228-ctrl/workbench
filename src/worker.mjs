@@ -40,7 +40,7 @@ import {readAgentsFile,writeAgentsFile} from './agents-md.mjs';
 import {grokProjectRules} from './grok-project-rules.mjs';
 import {BRANCH_RUNTIMES,branchTarget,copyFolder,deletableFolder,forkClaude,forkCodex} from './native-branch.mjs';
 import { giteeRepository } from './repository.mjs';
-import { inspectRuntimes, runtimeIssue, mergeRuntimeReports, useQuotaIdentitySalt } from './runtime-probe.mjs';
+import { inspectRuntimes, runtimeIssue, mergeRuntimeReports, runtimeCheckDue, RUNTIME_CHECK_MS, useQuotaIdentitySalt } from './runtime-probe.mjs';
 import {applyRuntimeQuota,quotaSignature,sessionQuotaIdentity,sampleQuotaIdentity} from './runtime-quota.mjs';
 import { writeHandoff } from './wb-tools.mjs';
 import {handoffReadPaths} from './handoff-paths.mjs';
@@ -1418,6 +1418,7 @@ function connect() {
         for (const r of db.activeRuns()) emit(r.id, 'status', { status: r.status });
         flushOutbox();console.log(tr('worker.workerConnected', { homeUrl, nodeId: identity.nodeId }));
         if (runtimeRetryDue) { runtimeRetryDue = false; void refreshRuntimes(); }
+        else if (runtimeCheckDue(runtimes)) void refreshRuntimes({ periodic: true });
       }
       if (m.type === 'settings') {if(m.retention)retention=normalizeRetention(m.retention);}
       if (m.type === 'language') { try { setLanguage(m.language); } catch { /* ignore unsupported values */ } }
@@ -1484,7 +1485,7 @@ async function runMaintenance(){
 function startMaintenance(){if(maintenanceStarted)return;maintenanceStarted=true;const first=setTimeout(()=>void runMaintenance(),60000);first.unref();const daily=setInterval(()=>void runMaintenance(),24*3600000);daily.unref();}
 const sourceSyncTimer=setInterval(()=>{if(registered)sourceSync.flush();if(!fsBlocked()&&!quitting)void sourceSync.watch.tick().catch(e=>console.error('Source sync observation failed:',e.code||e.message));},500);sourceSyncTimer.unref();
 const heartbeat = setInterval(() => {if(ws?.readyState===1)ws.ping();send({ type: 'heartbeat',link:linkView(),fsHealth:fsHealth.snapshot() });}, 15000);
-const runtimeTimer = setInterval(() => { if (ws?.readyState === 1) void refreshRuntimes({ periodic: true }); }, 300000);
+const runtimeTimer = setInterval(() => { if (ws?.readyState === 1) void refreshRuntimes({ periodic: true }); }, RUNTIME_CHECK_MS);
 await nativeTurns.recover();
 connect();
 const finishWorkerExit=createWorkerExit({close:()=>db.close(),blocked:fsBlocked});
