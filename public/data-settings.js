@@ -1,4 +1,5 @@
-import {t,dateLocale} from './i18n.js';
+import {t} from './i18n.js';
+import {timeText} from './time-text.js';
 import {formatBytes} from './media.js';
 import {autoSave} from './auto-save.js';
 
@@ -9,7 +10,7 @@ import {autoSave} from './auto-save.js';
  */
 const el=(tag,className='',text)=>{const n=document.createElement(tag);if(className)n.className=className;if(text!==undefined)n.textContent=text;return n;};
 const KIND_LABELS={sourceSyncCommands:'Sync command records',sourceSyncTransport:'Sync transport receipts',sourceSyncVersions:'Manifest versions',sourceSyncManifests:'Current manifests',sourceSyncBatches:'Sync batches',sourceSyncJournals:'Sync journals',sourceSyncWatchStates:'Folder watch states',events:'Run logs',roomMessages:'Chat messages',nativeTurns:'Session turns',runs:'Runs',commands:'Commands'};
-const stamp=value=>{const d=new Date(value||'');return Number.isNaN(d.getTime())?t('Never'):d.toLocaleString(dateLocale(),{month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'});};
+const stamp=value=>timeText(value)||t('Never');
 
 export function createDataSettingsUI({api}){
   const panel=document.querySelector('#settings-data-panel');if(!panel)return {show(){}};

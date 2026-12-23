@@ -12,7 +12,8 @@ import {createConversationTaskUI} from './conversation-tasks.js';
 import {createDataSettingsUI} from './data-settings.js';
 import {createRemoteAccessSettingsUI} from './remote-access-settings.js';
 import {createChatReadReporter,createDesktopAttention,createNotificationSettings,startPresence} from './notification-settings.js';
-import { t, getLanguage, setLanguage, onLanguageChange, syncLanguageWithBackend, dateLocale } from './i18n.js';
+import { t, getLanguage, setLanguage, onLanguageChange, syncLanguageWithBackend } from './i18n.js';
+import { clockText, fullTimeText, timeText } from './time-text.js';
 import { trackLoading } from './load-bar.js';
 import {activityBlock,classifyStep,createPreviewSheet,taskBlock,stepTitle,elapsedText} from './native-transcript.js';
 import stepZh from './locales/native-takeover-zh.js';
@@ -33,7 +34,7 @@ import { createRoomUI, createRoleRefresh } from './room.js';
 import { projectSettings } from './project-settings.js';
 import {chatRoleModel,createGroupConversationUI} from './group-conversations.js';
 import {createProjectTeamCopyUI} from './project-team-copy.js';
-import { agentIconEl, agentWatermarkEl, machineIconEl, quotaForRole, roleActivity, roleNameQuota, UI_ICON, deviceIconEl, workerDisplayName, workerKind, setActionIcon, projectIconAssignments, projectIconEl, closeIcon, bindDescriptionNotes } from './role-icons.js';
+import { agentIconEl, agentWatermarkEl, machineIconEl, quotaForRole, roleActivity, roleNameQuota, UI_ICON, deviceIconEl, workerDisplayName, workerKind, setActionIcon, projectIconAssignments, projectIconEl, closeIcon, bindDescriptionNotes, stateBlock } from './role-icons.js';
 import {fastLabel,fastNote,fastShown,roleFast} from './fast-replies.js';
 import { activateSettingsTab, normalizeSettingsTab, settingsView, initProjectSettingsTabs } from './settings-page.js';
 import { supervisorSettings } from './supervisor-settings.js';
@@ -153,7 +154,7 @@ for (const [id, name, label] of [
   ['refresh-state', 'refresh', 'Refresh'],
   ['show-project-settings', 'gear', 'Project Settings'],
   ['toggle-inspector', 'panel', 'Hide right panel'],
-  ['add-role-sidebar', 'plus', 'Add role'],
+  ['add-role-sidebar', 'plus', 'New role'],
   ['refresh-role-status', 'refresh', 'Refresh role status and remaining quota']
 ]) {
   const el = document.querySelector(`#${id}`);
@@ -195,7 +196,7 @@ for(const [selector,icon,label] of [
   ['#close-settings-page, dialog button.icon-button[id^="close-"], #folder-close, #close-project-form','close'],['#show-device-enroll','plus'],
   ['[data-prompt-edit]','edit'],['#edit-conversation-organizer','edit','Edit background organizing'],['#edit-memory-organizer','edit','Edit memory organizing'],['#manage-role-templates','edit','Manage role templates'],['#edit-api-token','edit'],
   ['#token-usage-refresh','refresh'],['#open-project-timers','history'],
-  ['#refresh-followup','refresh'],['#view-followup','log'],['#data-refresh','refresh'],['#check-software-updates','refresh'],
+  ['#refresh-followup','refresh'],['#view-followup','log'],['#data-refresh','refresh'],['#performance-refresh','refresh'],['#check-software-updates','refresh'],
   ['#copy-setup-guide','copy'],['#toggle-setup-guide','overview']
 ])document.querySelectorAll(selector).forEach(button=>setActionIcon(button,icon,label));
 const projectsUI = projectSettings({ api, getData: () => app.data, getProject: getCurrentProject, getConversationId:()=>app.selectedConversationId, refreshState, create, setError, openSettings, closeSettings,openTask });
@@ -384,6 +385,7 @@ function closeSettings() {
   if(app.stateCache?.state.fullHistory)void refreshState({quiet:true});
   dom.taskList.replaceChildren();
   renderWorkspace();
+  nativeSessionUI.sync();
 }
 
 /** Chat cards and the history list share the detail dialog and do not require the user to create a separate task. */
@@ -554,14 +556,8 @@ function create(tag, className, text) {
   return node;
 }
 
-// Building a date formatter is far slower than using one; every card shows a time, so one formatter per locale is kept.
-const timeFormats = new Map();
 function formatTime(value) {
-  if (!value) return 'Unknown';
-  const date = new Date(value), locale = dateLocale();
-  if (Number.isNaN(date.getTime())) return String(value);
-  if (!timeFormats.has(locale)) timeFormats.set(locale, new Intl.DateTimeFormat(locale, { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' }));
-  return timeFormats.get(locale).format(date);
+  return value ? timeText(value) || String(value) : 'Unknown';
 }
 
 function statusChip(status) {
@@ -1029,7 +1025,7 @@ function renderRoles() {
       note.hidden = false;
       note.textContent = 'Select a project before managing roles. Project folders are bound in Project Settings.';
     }
-    dom.roleList.append(create('div', 'worker-empty', 'No project selected'));
+    dom.roleList.append(stateBlock('project', 'No project selected'));
     return;
   }
   if (note) {
@@ -1038,7 +1034,7 @@ function renderRoles() {
   }
   if (!roles.length) {
     dom.roleList.replaceChildren();roleCards.clear();
-    dom.roleList.append(create('div', 'worker-empty', 'This project has no roles yet. Click "+" in the title row to add one.'));
+    dom.roleList.append(stateBlock('roles', 'This project has no roles yet. Click "+" in the title row to add one.'));
     return;
   }
   for (const role of roles) {
@@ -1101,7 +1097,7 @@ function renderRoles() {
     }
     if(activity.lastFailure){
       const failure=activity.lastFailure,dot=create('button','role-failure-dot');dot.type='button';
-      dot.title=[t('Last execution failed'),failure.at?new Date(failure.at).toLocaleString(dateLocale()):'',failure.reason].filter(Boolean).join('\n');
+      dot.title=[t('Last execution failed'),fullTimeText(failure.at),failure.reason].filter(Boolean).join('\n');
       dot.setAttribute('aria-label',t('Last execution failed · View record'));
       dot.addEventListener('click',event=>{event.stopPropagation();openTask(failure.taskId,failure.runId);});
       dot.addEventListener('keydown',event=>{if(event.key==='Enter'||event.key===' ')event.stopPropagation();});
@@ -1223,7 +1219,7 @@ function openGitVersionDetails(project,status) {
     }
     list.append(section);
   }
-  if(!list.childElementCount)list.append(create('p','worker-empty','No repository version records yet'));
+  if(!list.childElementCount)list.append(stateBlock('git','No repository version records yet'));
   if(tabButtons.length){selectTab(0);gitVersionDialog.append(tabs);}
   gitVersionDialog.append(list);gitVersionDialog.showModal();
 }
@@ -1246,9 +1242,9 @@ function renderProjectGitVersion() {
   refresh.onclick=event=>{event.stopPropagation();void refreshProjectGitVersion(project.id,{force:true});};head.append(refresh);
   const summary=create('p','git-summary-value',busy&&!status?'Syncing remote versions…':formatProjectGitSummary(status?.summary||{repositoryCount:repositories.length,unknown:repositories.length}));
   const cached=status?.items?.some(item=>item.stale);
-  const timeText=status?.summary?.checkedAt ? `${cached?t('Cached sync at'):t('Synced at')} ${formatTime(status.summary.checkedAt)}`
+  const syncText=status?.summary?.checkedAt ? `${cached?t('Cached sync at'):t('Synced at')} ${formatTime(status.summary.checkedAt)}`
     : cached ? t('Cached sync time unknown · checked {time}', { time: formatTime(status.updatedAt) }) : repositories.length?'Not synced yet':'No repository configured';
-  const synced=create('small','git-summary-time',timeText);
+  const synced=create('small','git-summary-time',syncText);
   panel.append(head,summary,synced);
   panel.tabIndex=status?0:-1;panel.setAttribute('role',status?'button':'group');
   panel.onclick=()=>{if(status)openGitVersionDetails(project,status);};
@@ -1352,7 +1348,7 @@ function renderSettingsDevices() {
   });
   const entries = deviceEntries(workers, app.data.devices || []);
   if (!entries.length) {
-    list.append(create('div', 'worker-empty', 'No execution devices registered'));
+    list.append(stateBlock('desktop', 'No execution devices registered'));
     return;
   }
   for (const entry of entries) {
@@ -1525,7 +1521,7 @@ function appendRuntimeModels(parent, worker, runtime) {
   summary.append(
     agentIconEl(runtime.type, label),
     name,
-    create('span', `runtime-state ${runtime.available ? 'is-ready' : 'is-unavailable'}`, runtime.available ? 'Available' : 'Unavailable')
+    create('span', `settings-chip ${runtime.available ? 'ok' : 'bad'}`, runtime.available ? 'Available' : 'Unavailable')
   );
   if (!runtime.available) summary.append(platformUI.deleteRuntimeButton(worker,runtime));
   details.append(summary);
@@ -1534,7 +1530,7 @@ function appendRuntimeModels(parent, worker, runtime) {
   const models = Array.isArray(runtime.models) ? runtime.models : [];
   const modelList = create('div', 'inline-model-list');
   if (!models.length) {
-    modelList.append(create('div', 'worker-empty', runtime.reason || 'This CLI has not returned a model list yet'));
+    modelList.append(stateBlock('terminal', runtime.reason || 'This CLI has not returned a model list yet'));
   } else {
     for (const model of models) {
       const row = create('article', 'model-mgmt-row');
@@ -1628,7 +1624,7 @@ function renderTasks() {
   const {rows:tasks,hasMore}=historyPage(app.data.tasks,app.selectedProjectId,historyLimit,app.selectedTaskId);
   dom.taskList.replaceChildren();
   if (!tasks.length) {
-    dom.taskList.append(create('div', 'task-empty', 'This project has no run records yet; @role in the chat to start'));
+    dom.taskList.append(stateBlock('history', 'This project has no run records yet; @role in the chat to start'));
     return;
   }
   for (const task of tasks) {
@@ -1984,7 +1980,7 @@ function runDuration(run){
 /** A message the user added to this run while it ran: where the reply took it, with its text. */
 function addedDivider(row){
   const task=(app.data.tasks||[]).find(item=>item.id===row.taskId),line=create('div','run-added');
-  const label=create('span','run-added-label',t('Added · {time}',{time:row.createdAt?new Date(row.createdAt).toLocaleTimeString(dateLocale(),{hour:'2-digit',minute:'2-digit'}):''}));
+  const label=create('span','run-added-label',t('Added · {time}',{time:row.createdAt?clockText(row.createdAt):''}));
   const text=create('span','run-added-text',simplifiedCliOutput(task?.prompt||task?.title||''));text.translate=false;
   line.append(label,text);return line;
 }

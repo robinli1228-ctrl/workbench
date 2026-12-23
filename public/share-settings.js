@@ -1,4 +1,4 @@
-import {copyText} from './role-icons.js';
+import {copyText,stateBlock} from './role-icons.js';
 
 const TTLS=[['1h','1 hour'],['1d','1 day'],['7d','7 days'],['15d','15 days']];
 const MODES=[['ro','Read-only'],['rw','Open to messages']];
@@ -61,7 +61,7 @@ export function createSharePanel({api,t,scope,title=()=>'',hint='',variant='page
 
   function draw(items){
     list.replaceChildren();
-    if(!items.length){list.append(el('div','settings-list-empty',t('No share links yet')));return;}
+    if(!items.length){list.append(stateBlock('link','No share links yet'));return;}
     for(const item of items){
       const line=el('div','settings-row share-link'),main=el('span','settings-row-main');
       const url=el('small','share-url',item.url);url.translate=false;url.title=item.url;

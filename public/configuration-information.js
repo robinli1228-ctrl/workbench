@@ -1,5 +1,6 @@
 import {copyText} from './role-icons.js';
-import {t,dateLocale,getLanguage} from './i18n.js';
+import {t,getLanguage} from './i18n.js';
+import {timeText} from './time-text.js';
 import {renderMarkdown} from './markdown.js';
 import {setActionIcon} from './role-icons.js';
 
@@ -20,19 +21,19 @@ export function configurationInformationUI({api,getData,create}) {
     const latest=$('#software-latest');latest.replaceChildren();latest.hidden=!state.latest;
     if(state.latest){
       latest.append(create('h4','','Latest on GitHub main'),raw('code','software-commit',state.latest.commit),raw('p','',state.latest.summary),link('View update details',state.latest.url));
-      latest.append(create('p','workspace-note',t('Checked at {time}',{time:new Date(state.checkedAt).toLocaleString(dateLocale())})));
+      latest.append(create('p','workspace-note',t('Checked at {time}',{time:timeText(state.checkedAt)})));
     }
     const container=$('#software-versions');container.replaceChildren();
     for(const item of state.instances){
       const version=item.softwareVersion,comparison=item.comparison,card=create('section','settings-block software-version-card'),header=create('div','software-version-heading');
-      header.append(raw('h4','',item.name),create('span','settings-badge',item.kind==='home'?'Home':item.kind==='local'?'Local Worker':'Server Worker'),create('span','workspace-note',item.online?'Online':'Offline'));
+      header.append(raw('h4','',item.name),create('span','settings-chip',item.kind==='home'?'Home':item.kind==='local'?'Local Worker':'Server Worker'),create('span',`settings-chip ${item.online?'ok':'off'}`,item.online?'Online':'Offline'));
       const status=comparison?.status||(version?.dirty===true?'modified':version?.commit?'not_checked':'unknown');
       card.append(header,create('strong',`software-update-status software-update-${status}`,labels[status]||'Not checked yet'));
       card.append(create('p','',t('Package version: {version}',{version:version?.version||t('Unknown')})));
       if(version?.commit)card.append(raw('code','software-commit',version.commit));
       else card.append(create('p','workspace-note','No verified commit reported. Older Workers and unstamped releases cannot be compared.'));
       if(!item.online)card.append(create('p','workspace-note','Offline: showing the last reported version, not a confirmed current process.'));
-      if(version?.observedAt)card.append(create('p','workspace-note',t('Version observed at {time}',{time:new Date(version.observedAt).toLocaleString(dateLocale())})));
+      if(version?.observedAt)card.append(create('p','workspace-note',t('Version observed at {time}',{time:timeText(version.observedAt)})));
       if(status==='modified')card.append(create('p','workspace-note','This process started with modified source files; the commit alone does not identify its code.'));
       if(comparison?.error)card.append(create('p','workspace-note',t('Check unavailable ({reason}). No update action was performed.',{reason:comparison.error})));
       if(comparison?.commits?.length){

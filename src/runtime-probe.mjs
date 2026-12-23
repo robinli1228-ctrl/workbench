@@ -467,6 +467,11 @@ export function mergeRuntimeReports(previous, next, failures = {}) {
   return { runtimes, failures: counts, retryMs: worst ? RUNTIME_RETRY_MS[Math.min(worst, RUNTIME_RETRY_MS.length) - 1] : null };
 }
 
+/** The periodic CLI check of a connected Worker; a report expires (see runtimeIssue) after two missed ones. */
+export const RUNTIME_CHECK_MS = 300000;
+/** No check runs while Home is away. After a reconnect one is due at once when a periodic check was missed, not at the next tick. */
+export const runtimeCheckDue = (runtimes, now = Date.now()) => (runtimes || []).some(r => r?.supported !== false && !(now - Date.parse(r.checkedAt) < RUNTIME_CHECK_MS));
+
 /** Saving and dispatching use the same contract; the status comes from that node, and cross-device model lists are not accepted. */
 export function runtimeIssue(worker, type, model) {
   if (!worker?.capabilities?.runtimeDiscovery) return tr('runtimeProbe.upgradeWorkerRefreshCliCheck');

@@ -1,4 +1,5 @@
-import {t,dateLocale} from './i18n.js';
+import {t} from './i18n.js';
+import {timeText} from './time-text.js';
 import {setActionIcon,copyText,UI_ICON} from './role-icons.js';
 import {fileGlyph,formatBytes,openMediaViewer,mediaKindFromName} from './media.js';
 
@@ -6,7 +7,7 @@ const el=(tag,className='',text)=>{const node=document.createElement(tag);if(cla
 const baseName=path=>String(path||'').replace(/\/+$/,'').split('/').pop()||path;
 const parentOf=path=>String(path||'').replace(/\/+$/,'').replace(/\/[^/]*$/,'')||'/';
 const byteLength=text=>new TextEncoder().encode(String(text||'')).length;
-const when=value=>value?new Date(value).toLocaleString(dateLocale(),{month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'}):'';
+const when=value=>timeText(value);
 
 /**
  * A folder or file named by a link in a reply, opened in the page on whichever device the run used: a folder lists one

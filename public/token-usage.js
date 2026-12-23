@@ -1,4 +1,5 @@
 import { t, dateLocale, getLanguage } from './i18n.js';
+import { stateBlock } from './role-icons.js';
 const TYPES=[
   {key:'inputTokens',label:'Input',color:'#0866ff'},
   {key:'outputTokens',label:'Output',color:'#00a8e8'},
@@ -187,7 +188,7 @@ export function tokenUsageUI({api,getData,create}){
     const chart=document.querySelector('#token-usage-daily');chart.replaceChildren();
     document.querySelector('#token-usage-model-note')?.remove();
     document.querySelector('#token-usage-model-empty')?.remove();
-    if(!model.models.length){const empty=create('p','workspace-note','No usage in this date range.');empty.id='token-usage-model-empty';chart.before(empty);}
+    if(!model.models.length){const empty=stateBlock('chart','No usage in this date range.');empty.id='token-usage-model-empty';chart.before(empty);}
     if(model.models.some(item=>item.modelName==='Unclassified')){const note=create('p','workspace-note','Some usage has no model breakdown; historical snapshots can be updated by collecting this range again.');note.id='token-usage-model-note';chart.before(note);}
     for(const day of model.days){
       const group=create('div','usage-day'),bars=create('div','usage-bars'),stack=create('div','usage-stack');
@@ -199,19 +200,21 @@ export function tokenUsageUI({api,getData,create}){
     showLatest();
   }
   let pending=0;
+  /** A failure looks like one; a plain state is one quiet line. */
+  const say=(text,failed=false)=>{feedback.hidden=false;feedback.textContent=text;feedback.classList.toggle('is-error',failed);};
   async function load(refresh){
     const values=Object.fromEntries(new FormData(form)),ids=nodeIds();
-    if(!ids.length){feedback.hidden=false;feedback.textContent='No device to read';return;}
+    if(!ids.length){say('No device to read',true);return;}
     // A collect also locks the dates, so a quicker read cannot replace its result; a read only locks the button.
     const ticket=++pending,locked=form.querySelectorAll(refresh?'button, input':'button');requestedFor=ids.join(',');
     form.querySelectorAll('button, input').forEach(control=>control.disabled=false);
-    feedback.hidden=false;feedback.textContent=refresh?'Backfilling from online devices…':'Loading history…';locked.forEach(control=>control.disabled=true);
+    say(refresh?'Backfilling from online devices…':'Loading history…');locked.forEach(control=>control.disabled=true);
     try{
       const data=refresh?await api('/api/token-usage/refresh',{method:'POST',json:{from:values.from,to:values.to,nodeIds:ids}}):await api(`/api/token-usage?from=${encodeURIComponent(values.from)}&to=${encodeURIComponent(values.to)}&nodeIds=${encodeURIComponent(ids.join(','))}`);
       // A later query (a changed date while this one ran) wins.
       if(ticket!==pending)return;
-      render(data);feedback.textContent=refresh?refreshMessage(data):(usageChartModel(data).partial?t('Loaded {from} to {to}; some devices not collected yet', { from: data.from, to: data.to }):t('Loaded {from} to {to}', { from: data.from, to: data.to }));loaded=true;
-    }catch(error){if(ticket===pending)feedback.textContent=error.message;}finally{if(ticket===pending)form.querySelectorAll('button, input').forEach(control=>control.disabled=false);}
+      render(data);say(refresh?refreshMessage(data):(usageChartModel(data).partial?t('Loaded {from} to {to}; some devices not collected yet', { from: data.from, to: data.to }):t('Loaded {from} to {to}', { from: data.from, to: data.to })));loaded=true;
+    }catch(error){if(ticket===pending)say(error.message,true);}finally{if(ticket===pending)form.querySelectorAll('button, input').forEach(control=>control.disabled=false);}
   }
   // Dates query on change; Enter in a date field does the same instead of reloading the page.
   form.addEventListener('submit',event=>{event.preventDefault();void load(false);});

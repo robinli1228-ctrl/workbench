@@ -1,5 +1,5 @@
 import { t, getLanguage } from './i18n.js';
-import { deviceIconEl, setActionIcon, UI_ICON } from './role-icons.js';
+import { deviceIconEl, setActionIcon, stateBlock, UI_ICON } from './role-icons.js';
 import {deviceAccessRows} from './device-access.js';
 
 /** The account a repository URL will use, the same order Home applies: the account owning it, the default, the only one. */
@@ -191,7 +191,7 @@ export function projectSpaceUI({ api, getData, getProject, refreshState, create,
     if (next === signature) return; signature = next;
     const workers = data.workers || [], workerName = id => workers.find(w => w.id === id)?.name || id;
     folderRows.replaceChildren(...workers.map(w => folderRow(p, w, bindings.find(b => b.nodeId === w.id))));
-    if (!workers.length) folderRows.append(create('div', 'settings-list-empty', t('No devices registered yet')));
+    if (!workers.length) folderRows.append(stateBlock('desktop', 'No devices registered yet'));
     // wb device for this project's roles: a read and a write level per device; saved as a whole on every change.
     const id = p.id;
     // The change shows at once and saves in order; a later change waits for the earlier save instead of being dropped.
@@ -200,9 +200,9 @@ export function projectSpaceUI({ api, getData, getProject, refreshState, create,
       accessSaving = accessSaving.then(() => api(`/api/projects/${encodeURIComponent(id)}/device-access`, { method: 'POST', json: { deviceAccess: value } }))
         .then(() => show(accessFeedback, 'Saved'), error => show(accessFeedback, error.message)).then(() => refreshState({ quiet: true }).catch(() => {}));
     } }));
-    if (!workers.length) accessRows.append(create('div', 'settings-list-empty', t('No devices registered yet')));
+    if (!workers.length) accessRows.append(stateBlock('desktop', 'No devices registered yet'));
     repoRows.replaceChildren(...repos.map(repo => repositoryRow(repo, data, workerName)));
-    if (!repos.length) { const empty = create('div', 'settings-list-empty'); empty.innerHTML = UI_ICON.git; empty.append(create('span', '', t('No repository yet; plain-file projects use the project folder directly'))); repoRows.append(empty); }
+    if (!repos.length) repoRows.append(stateBlock('git', 'No repository yet; plain-file projects use the project folder directly'));
     for (const op of (data.repositoryOperations || []).filter(o => o.projectId === p.id && o.status !== 'ready'))
       repoRows.append(create('p', 'settings-list-note inline-error', t('{v}: {v2}', { v: op.id.split(':').at(-1), v2: op.error || op.results?.filter(r => r.error).map(r => r.error).join(t('; ')) || op.status })));
     if (dialog.open) refreshDialog();

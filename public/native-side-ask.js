@@ -1,6 +1,7 @@
 import {readPastedFile} from './pasted-text.js';
 import {copyText,bindCopyFeedback} from './role-icons.js';
-import {t as globalT,getLanguage,dateLocale} from './i18n.js';
+import {t as globalT,getLanguage} from './i18n.js';
+import {clockText} from './time-text.js';
 import pageZh from './locales/native-takeover-zh.js';
 import {UI_ICON,agentIconEl,closeIcon} from './role-icons.js';
 import {formatBytes,linkMedia} from './media.js';
@@ -17,7 +18,7 @@ const setActionIcon=(node,name,label)=>{node.innerHTML=UI_ICON[name]||'';node.ti
 const iconButton=(name,label,fn,cls='',feedbackKey)=>{const node=button('',fn,`icon-button ${cls}`);setActionIcon(node,name,t(label));return bindCopyFeedback(node,feedbackKey);};
 const endpoint=nodeId=>`/api/native-sessions/${encodeURIComponent(nodeId)}`;
 const nativeId=value=>value.sessionId||value.id;
-const clock=value=>new Date(value).toLocaleTimeString(dateLocale(),{hour:'2-digit',minute:'2-digit'});
+const clock=clockText;
 const names={claude:'Claude Code',codex:'Codex'};
 /** Long prompts retain the Sessions full-text action instead of trapping text behind the three-line clamp. */
 function showPrompt(text){

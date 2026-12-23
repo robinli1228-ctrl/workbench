@@ -1,5 +1,6 @@
-import { t, dateLocale } from './i18n.js';
-import { setActionIcon, closeIcon } from './role-icons.js';
+import { t } from './i18n.js';
+import { timeText } from './time-text.js';
+import { setActionIcon, closeIcon, stateBlock } from './role-icons.js';
 import { simplifiedCliOutput } from './output-language.js';
 
 /** Converts a stored UTC value to the browser-local wall clock needed by datetime-local; the ISO string cannot be sliced directly. */
@@ -43,10 +44,7 @@ export function createScheduledJobsUI({ api, getData, getProject, getConversatio
     if(icon)setActionIcon(el,icon,label);
     el.addEventListener('click', () => void action(el)); return el;
   };
-  const format = value => {
-    const date = value && new Date(value);
-    return date && !Number.isNaN(date.getTime()) ? new Intl.DateTimeFormat(dateLocale(), { dateStyle: 'short', timeStyle: 'short' }).format(date) : '—';
-  };
+  const format = value => timeText(value) || '—';
   const status = value => ({ queued: 'Queued', running: 'Running', succeeded: 'Passed', unverified: 'To verify', failed: 'Failed', cancelled: 'Cancelled', dispatching: 'Dispatching' }[value] || value || 'Unknown');
   // A condition timer's last check, in the words the role also gets: exit code, timeout, or why it was not checked.
   const checkText = check => {
@@ -82,7 +80,7 @@ export function createScheduledJobsUI({ api, getData, getProject, getConversatio
 
   const toolbar = create('div', 'timer-toolbar');
   const projectSelect = create('select'); projectSelect.id = 'timer-project-filter'; projectSelect.setAttribute('aria-label', 'Filter by project');
-  const add = button('Add scheduled job', () => edit(), 'primary'); add.id = 'timer-add';
+  const add = button('Add scheduled job', () => edit(), 'icon-button'); add.id = 'timer-add';
   toolbar.append(field('Project', projectSelect), add);
   const summary = create('div', 'timer-overview'); summary.id = 'timer-overview';
   const feedback = create('p', 'form-feedback'); feedback.hidden = true;
@@ -192,13 +190,13 @@ export function createScheduledJobsUI({ api, getData, getProject, getConversatio
     summary.replaceChildren(create('div', 'timer-overview-number', t(count===1?'{count} job':'{count} jobs', { count })),
       create('span', '', t('{enabled} enabled · {checks} · {projects}', { enabled: enabledCount, checks: t(monitorCount===1?'{count} progress check':'{count} progress checks', { count: monitorCount }), projects: t((data.projects?.length || 0)===1?'{count} project':'{count} projects', { count: data.projects?.length || 0 }) })));
     list.replaceChildren();
-    if (!jobs.length) { list.append(create('p', 'timer-empty', selectedProjectId ? 'This project has no scheduled jobs yet.' : 'No scheduled jobs yet.')); return; }
+    if (!jobs.length) { list.append(stateBlock('history', selectedProjectId ? 'This project has no scheduled jobs yet.' : 'No scheduled jobs yet.')); return; }
     for (const job of jobs) {
       const card = create('article', 'timer-job-card');
       const head = create('div', 'timer-job-head');
       const title = create('div', 'timer-job-title', simplifiedCliOutput(job.name)); title.translate = false;
       const tools = create('div', 'timer-job-tools');
-      tools.append(create('span', job.enabled ? 'timer-status is-on' : 'timer-status', job.enabled ? 'Enabled' : 'Paused'));
+      tools.append(create('span', job.enabled ? 'settings-chip ok' : 'settings-chip off', job.enabled ? 'Enabled' : 'Paused'));
       head.append(title, tools);
       const schedule = create('div', 'timer-job-summary');
       const project = create('span', 'timer-job-project', projectName(job.projectId)); project.translate = false;

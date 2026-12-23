@@ -1,4 +1,5 @@
 import { t } from './i18n.js';
+import { fullTimeText, timeText } from './time-text.js';
 
 /** "12s", "3m 12s", "1h 05m": compact enough to sit after a status label. */
 export function formatElapsed(ms) {
@@ -14,16 +15,19 @@ export function elapsedEl(create, startedAt, className = 'elapsed-time') {
   if (!Number.isFinite(start)) return null;
   const el = create('span', className, formatElapsed(Date.now() - start));
   el.dataset.startedAt = String(start);
-  el.title = t('Running since {time}', { time: new Date(start).toLocaleTimeString() });
+  el.title = t('Running since {time}', { time: fullTimeText(start) });
   return el;
 }
 
-let timer = 0;
+let timer = 0, day = new Date().toDateString();
 /** One interval for the whole page; it idles while no timer is visible or the tab is hidden. */
 export function startElapsedTicker() {
   if (timer) return;
   timer = setInterval(() => {
     if (document.hidden) return;
+    // A time of today shows the clock only, so a page left open over midnight gets its dates back.
+    const today = new Date().toDateString();
+    if (today !== day) { day = today; for (const el of document.querySelectorAll('.chat-message-header time[datetime], .native-session-time[data-at]')) el.textContent = timeText(el.dateTime || el.dataset.at); }
     for (const el of document.querySelectorAll('[data-started-at]')) el.textContent = formatElapsed(Date.now() - Number(el.dataset.startedAt));
   }, 1000);
 }

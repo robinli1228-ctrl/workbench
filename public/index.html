@@ -82,7 +82,7 @@
           </ol>
           <p id="remote-desktop-feedback" role="status"></p>
           <p class="workspace-note">To free desktop resources, normally close Firefox and log out of XFCE; the xrdp service stays on. This page does not sign in automatically or detect whether you have entered the desktop.</p>
-          <div class="form-actions"><button class="primary" id="start-remote-desktop" type="button">Open desktop</button><button class="secondary" id="dismiss-remote-desktop-dialog" type="button">Close</button></div>
+          <div class="form-actions"><button class="secondary" id="dismiss-remote-desktop-dialog" type="button">Close</button><button class="primary" id="start-remote-desktop" type="button">Open desktop</button></div>
         </dialog>
 
         <section class="empty-state" id="empty-state" hidden>
@@ -96,7 +96,7 @@
           <div class="panel-heading">
             <div>
               <p class="eyebrow">New project</p>
-              <h2>Create a collaboration project</h2>
+              <h2>New project</h2>
             </div>
             <button class="icon-button" id="close-project-form" type="button" aria-label="Close">×</button>
           </div>
@@ -151,12 +151,13 @@
                 <div id="project-panel-basic" data-project-settings-panel="basic" data-layout="list" role="tabpanel" aria-labelledby="project-tab-basic" tabindex="0">
                 <section class="settings-list" aria-labelledby="chat-info-heading">
                   <header class="settings-list-head"><div><h3 id="chat-info-heading">Current group chat</h3><p>Changes here apply only to this chat.</p></div></header>
-                  <form id="chat-info-form" class="form-grid settings-list-form" hidden>
-                    <label class="full-width">Chat title<input name="title" required maxlength="80"></label>
-                    <label class="checkbox-label full-width"><input name="inherit" type="checkbox">Use the project description</label>
-                    <label class="full-width">Chat description<textarea name="description" rows="4" maxlength="4000"></textarea></label>
-                    <label class="checkbox-label full-width"><input name="autoNotes" type="checkbox">Organize this chat’s notes automatically</label>
-                    <div class="form-actions full-width"><button type="submit" class="primary">Save chat settings</button></div>
+                  <form id="chat-info-form" hidden>
+                    <div class="settings-row"><label class="settings-row-label" for="chat-info-title">Chat title</label><span class="settings-row-value"><input id="chat-info-title" name="title" required maxlength="80"></span></div>
+                    <div class="settings-row"><span class="settings-row-label">Use the project description</span><span class="settings-row-value"></span>
+                      <label class="settings-switch" title="Use the project description"><input type="checkbox" name="inherit" aria-label="Use the project description"><span aria-hidden="true"></span></label></div>
+                    <div class="form-grid settings-list-form"><label class="full-width">Chat description<textarea name="description" rows="4" maxlength="4000"></textarea></label></div>
+                    <div class="settings-row"><span class="settings-row-label">Organize this chat’s notes automatically</span><span class="settings-row-value"></span>
+                      <label class="settings-switch" title="Organize this chat’s notes automatically"><input type="checkbox" name="autoNotes" aria-label="Organize this chat’s notes automatically"><span aria-hidden="true"></span></label></div>
                   </form>
                   <p class="settings-list-note" role="status" id="chat-info-feedback" hidden></p>
                 </section>
@@ -175,7 +176,7 @@
                 <section class="settings-list" id="project-group-actions" aria-labelledby="project-actions-heading" hidden>
                   <header class="settings-list-head"><div><h3 id="project-actions-heading">Project actions</h3></div></header>
                   <div class="settings-row"><span class="settings-row-label">Branch into new project<small>Choose a name and working folder</small></span><span class="settings-row-value"></span><button id="branch-group-chat" class="secondary" type="button">Branch</button></div>
-                  <div class="settings-row"><span class="settings-row-label">New chat in this project</span><button id="new-project-chat" class="secondary" type="button">Create chat</button></div>
+                  <div class="settings-row"><span class="settings-row-label">New chat in this project</span><span class="settings-row-value"></span><button id="new-project-chat" class="secondary" type="button">Create chat</button></div>
                   <div class="settings-row"><span class="settings-row-label">Copy team into new project<small>A new project with the same roles and their settings</small></span><span class="settings-row-value"></span><button id="copy-project-team" class="secondary" type="button">Copy team</button></div>
                 </section>
                 <section class="settings-list project-danger-zone" aria-labelledby="project-danger-heading">
@@ -231,7 +232,7 @@
                 <div id="project-panel-coordination" data-project-settings-panel="coordination" data-layout="list" role="tabpanel" aria-labelledby="project-tab-coordination" tabindex="0" hidden>
                 <section class="settings-list" aria-labelledby="concurrent-heading">
                   <header class="settings-list-head"><div><h3 id="concurrent-heading">Concurrent edits</h3><p>A role still runs one thing at a time, and a device no more CLIs than its limit</p></div></header>
-                  <div class="settings-row"><span class="settings-row-label">Allow several roles to edit this project at the same time<small>Nothing stops two roles from editing the same file or using Git at once; each role is told who else is working. Applies to runs that start afterwards.</small></span><span class="settings-row-value"></span>
+                  <div class="settings-row"><span class="settings-row-label">Allow several roles to edit this project at the same time<small title="Nothing stops two roles from editing the same file or using Git at once; each role is told who else is working. Applies to runs that start afterwards.">Two roles may then change the same file or use Git at once; applies to later runs</small></span><span class="settings-row-value"></span>
                     <label class="settings-switch" title="Allow several roles to edit this project at the same time"><input type="checkbox" id="concurrent-writes" aria-label="Allow several roles to edit this project at the same time"><span aria-hidden="true"></span></label></div>
                   <p class="settings-list-note" id="concurrent-status" role="status"></p>
                   <p id="concurrent-feedback" class="settings-list-note" role="status" hidden></p>
@@ -240,10 +241,10 @@
                   <header class="settings-list-head"><div><h3 id="followup-heading">Stall reminders</h3><p>Wakes the manager when the chat goes quiet; completed final replies need no reminder</p></div>
                     <span class="settings-list-actions"><button type="button" class="icon-button" id="refresh-followup" aria-label="Refresh stall reminder status"></button><button type="button" class="icon-button" id="view-followup" aria-label="View latest stall reminder" disabled></button></span></header>
                   <form id="proactive-followup-form">
+                    <div class="settings-row"><span class="settings-row-label">Status</span><span class="settings-row-value" id="followup-status" role="status"></span></div>
                     <div class="settings-row"><span class="settings-row-label">Enable stall reminders</span><span class="settings-row-value"></span>
                       <label class="settings-switch" title="Enable stall reminders"><input type="checkbox" name="enabled" aria-label="Enable stall reminders"><span aria-hidden="true"></span></label></div>
                     <div class="settings-row"><span class="settings-row-label">Silence duration (minutes)</span><span class="settings-row-value"></span><input class="settings-row-number" type="number" name="silenceMinutes" min="1" max="10080" step="1" value="15" required aria-label="Silence duration (minutes)"></div>
-                    <div class="settings-row"><span class="settings-row-label">Status</span><span class="settings-row-value" id="followup-status" role="status"></span></div>
                   </form>
                   <p id="followup-feedback" class="settings-list-note" role="status" hidden></p>
                 </section>
@@ -256,7 +257,7 @@
             </section>
 
             <section class="settings-panel" data-settings-panel="timers" id="settings-timers-panel" hidden>
-              <div class="settings-panel-heading"><h3>Project Scheduled Jobs</h3><p>View across projects; ordinary jobs are dispatched when due, and progress checks wake the manager only on new anomalies. Home must stay online; missed runs are merged into a single check.</p></div>
+              <div class="settings-panel-heading"><h3>Project Scheduled Jobs</h3><p title="View across projects; ordinary jobs are dispatched when due, and progress checks wake the manager only on new anomalies. Home must stay online; missed runs are merged into a single check.">Jobs of every project; Home must stay online</p></div>
               <div id="global-scheduled-jobs"></div>
               <dialog id="scheduled-job-dialog" class="settings-edit-dialog timer-edit-dialog" aria-label="Edit scheduled job"></dialog>
             </section>
@@ -283,10 +284,10 @@
             </section>
 
             <section class="settings-panel" data-settings-panel="usage" id="settings-usage-panel" hidden>
-              <div class="settings-panel-heading"><h3>Token Usage</h3><p>Reads the local ccusage daily summaries of every device. Online devices update on a schedule; data from offline periods is backfilled when they come back online.</p></div>
+              <div class="settings-panel-heading"><h3>Token Usage</h3><p title="Reads the local ccusage daily summaries of every device. Online devices update on a schedule; data from offline periods is backfilled when they come back online.">Daily totals that ccusage keeps on each device</p></div>
               <form id="token-usage-form" class="form-grid">
                 <label class="usage-date"><span>Start</span><input type="date" name="from" aria-label="Start date" required></label><label class="usage-date"><span>End</span><input type="date" name="to" aria-label="End date" required></label>
-                <button class="primary" id="token-usage-refresh" type="button">Collect / backfill now</button>
+                <button class="icon-button" id="token-usage-refresh" type="button" aria-label="Collect / backfill now"></button>
               </form>
               <p id="token-usage-feedback" class="form-feedback" hidden></p>
               <section id="token-usage-total" class="usage-total"></section>
@@ -376,9 +377,8 @@
                 <div class="settings-list-body"><table class="data-table"><tbody id="data-table"></tbody></table></div>
               </section>
               <section class="settings-list" aria-labelledby="performance-title">
-                <header class="settings-list-head"><div><h3 id="performance-title">Recent slow operations</h3><p>Home operations taking at least 200 ms; the latest 100 are kept until Home restarts. Refresh to read current observations.</p></div>
-                  <span class="settings-list-actions"><button class="secondary compact" id="performance-refresh" type="button">Refresh</button></span></header>
-                <p class="settings-list-note">Scheduling rests between work units; one blocking step cannot be interrupted. HTTP durations include transfer and waiting time, starting when Home receives the request.</p>
+                <header class="settings-list-head"><div><h3 id="performance-title">Recent slow operations</h3><p title="Scheduling rests between work units; one blocking step cannot be interrupted. HTTP durations include transfer and waiting time, starting when Home receives the request.">Home operations of 200 ms or more; the latest 100 since Home started</p></div>
+                  <span class="settings-list-actions"><button class="icon-button" id="performance-refresh" type="button" aria-label="Refresh"></button></span></header>
                 <p id="performance-feedback" class="settings-list-note" role="status" hidden></p>
                 <div class="settings-list-body"><table class="data-table"><tbody id="performance-table"></tbody></table></div>
               </section>
@@ -517,9 +517,9 @@
                 </header>
                 <div class="settings-row"><span class="settings-row-label">Status</span><span class="settings-row-value"><span class="settings-chip" data-push-status role="status">Not set</span><button class="secondary compact danger-text" type="button" data-push-remove hidden>Stop sending</button></span></div>
                 <div class="settings-row"><span class="settings-row-label"><label for="push-code">Push server code</label><small>Printed by the install script on the relay; it is kept on Home only</small></span><span class="settings-row-value"><input id="push-code" type="password" autocomplete="off" spellcheck="false"></span></div>
-                <div class="settings-row"><span class="settings-row-label">A role is waiting for your answer</span><span class="settings-row-value"><label class="settings-switch"><input type="checkbox" data-push-event="answer" aria-label="A role is waiting for your answer"><span aria-hidden="true"></span></label></span></div>
-                <div class="settings-row"><span class="settings-row-label">A role replied in a group chat</span><span class="settings-row-value"><label class="settings-switch"><input type="checkbox" data-push-event="reply" aria-label="A role replied in a group chat"><span aria-hidden="true"></span></label></span></div>
-                <div class="settings-row"><span class="settings-row-label">A turn failed or a device dropped</span><span class="settings-row-value"><label class="settings-switch"><input type="checkbox" data-push-event="failure" aria-label="A turn failed or a device dropped"><span aria-hidden="true"></span></label></span></div>
+                <div class="settings-row"><span class="settings-row-label">A role is waiting for your answer</span><span class="settings-row-value"></span><label class="settings-switch" title="A role is waiting for your answer"><input type="checkbox" data-push-event="answer" aria-label="A role is waiting for your answer"><span aria-hidden="true"></span></label></div>
+                <div class="settings-row"><span class="settings-row-label">A role replied in a group chat</span><span class="settings-row-value"></span><label class="settings-switch" title="A role replied in a group chat"><input type="checkbox" data-push-event="reply" aria-label="A role replied in a group chat"><span aria-hidden="true"></span></label></div>
+                <div class="settings-row"><span class="settings-row-label">A turn failed or a device dropped</span><span class="settings-row-value"></span><label class="settings-switch" title="A turn failed or a device dropped"><input type="checkbox" data-push-event="failure" aria-label="A turn failed or a device dropped"><span aria-hidden="true"></span></label></div>
                 <div class="settings-row" data-push-device-row hidden><span class="settings-row-label">This phone</span><span class="settings-row-value"><span class="settings-chip" data-push-device-state></span><button class="secondary compact" type="button" data-push-device>Turn on</button></span></div>
                 <p data-push-notice class="settings-list-note" role="status" aria-live="polite" hidden></p>
               </section>
@@ -578,7 +578,7 @@
           <h2 id="inspector-title">Role Settings</h2>
           <div class="role-heading-actions" id="inspector-role-actions">
             <button class="icon-button" id="refresh-role-status" type="button" aria-label="Refresh role status and remaining quota" title="Refresh role status and remaining quota" disabled></button>
-            <button class="icon-button" id="add-role-sidebar" type="button" aria-label="Add role" title="Add role"></button>
+            <button class="icon-button" id="add-role-sidebar" type="button" aria-label="New role" title="New role"></button>
           </div>
           <button class="icon-button" id="refresh-artifacts" type="button" aria-label="Refresh outputs" title="Refresh outputs" hidden></button>
         </header>
@@ -634,7 +634,7 @@
         </div>
         <h3 class="role-section-title full-width">Runtime configuration</h3>
         <div class="role-field-row role-runtime-row full-width">
-          <label>Select machine<select name="nodeId" required></select></label>
+          <label>Select device<select name="nodeId" required></select></label>
           <label>Select Agent<select name="runtime" required></select></label>
           <label>Select model<select name="model" required></select></label>
           <label>Reasoning effort / effort<select name="effort"><option value="">Use CLI default</option></select></label>
@@ -652,7 +652,7 @@
         </div>
         <label class="checkbox-label full-width"><input name="enabled" type="checkbox" checked>Enable role (disabling pauses this role's waiting assignments; a running execution must be stopped separately)</label>
         <p id="supervisor-feedback" class="form-feedback full-width" role="status" hidden></p>
-        <div class="form-actions full-width"><button type="submit" class="primary">Save</button></div>
+        <div class="form-actions full-width"><button class="secondary" id="cancel-supervisor" type="button">Cancel</button><button type="submit" class="primary">Save</button></div>
       </form>
     </dialog>
 
@@ -666,7 +666,7 @@
         </div>
         <h3 class="role-section-title full-width">Runtime configuration</h3>
         <div class="role-field-row role-runtime-row full-width">
-          <label>Select machine<select name="nodeId" required></select></label>
+          <label>Select device<select name="nodeId" required></select></label>
           <label>Select Agent<select name="runtime" required></select></label>
           <label>Select model<select name="model" required></select></label>
           <label id="role-effort-field" hidden>Reasoning effort / effort<select name="effort"><option value="">Default (unspecified)</option></select></label>
@@ -684,7 +684,7 @@
         <label class="full-width">Role prompt<textarea name="instructions" rows="7" maxlength="12000" placeholder="Describe execution methods, checks, boundaries and output format. Injected when this role executes a task."></textarea></label>
         <label class="checkbox-label full-width"><input type="checkbox" name="enabled" checked>Enable role (disabling pauses this role's waiting assignments; a running execution must be stopped separately)</label>
         <p id="role-error" class="inline-error full-width" role="status" hidden></p>
-        <div class="form-actions full-width"><button class="secondary" id="role-archive" type="button" hidden>Archive role</button><button class="primary" id="role-save" type="submit">Save</button></div>
+        <div class="form-actions full-width"><button class="secondary" id="role-archive" type="button" hidden>Archive role</button><button class="secondary" id="cancel-role" type="button">Cancel</button><button class="primary" id="role-save" type="submit">Save</button></div>
       </form>
     </dialog>
 

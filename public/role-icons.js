@@ -1,4 +1,5 @@
 import { t, getLanguage } from './i18n.js';
+import { timeText } from './time-text.js';
 import {executionProgress} from './execution-progress.js';
 import {usableBucket,remainingPercent,parseQuotaResetDate,quotaTone} from './quota-state.js';
 export {quotaForRole} from './quota-state.js';
@@ -156,7 +157,7 @@ function currentRuntimeActivity(role,worker,check,after) {
   if(after&&checked<=previous)return {tone:'waiting',label:'To check',detail:'Refresh CLI availability after the last execution failure'};
   // A used-up Codex window with no credits stops new work until it resets, however old the sample (Home refuses messages to it too).
   const credits=report?.quota?.credits,spent=report?.type==='codex'&&!report.quotaInvalidated&&credits&&!credits.hasCredits&&!credits.unlimited&&['fiveHour','weekly'].map(key=>report.quota?.[key]).find(w=>w&&Number.isFinite(w.remainingPercent)&&w.remainingPercent<=0&&Date.parse(w.resetsAt)>Date.now());
-  if(spent)return {tone:'blocked',label:'Quota used up',detail:t('Quota used up; resets around {time}',{time:new Date(spent.resetsAt).toLocaleString(getLanguage()==='zh'?'zh-CN':'en-US',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit',hour12:false})})};
+  if(spent)return {tone:'blocked',label:'Quota used up',detail:t('Quota used up; resets around {time}',{time:timeText(spent.resetsAt)})};
   if(!checked||Date.now()-checked>600000||checked>Date.now()+60000)return {tone:'waiting',label:'To check',detail:'CLI check is stale or incomplete; please refresh'};
   if(!report.available)return {tone:'blocked',label:'CLI unavailable',detail:report.reason||'CLI failed the check; verify sign-in or configuration'};
   if(!report.models?.some(m=>m.id===role.model))return {tone:'blocked',label:'Model unavailable',detail:'The current model is not in this device\'s CLI model list; please reconfigure'};
@@ -260,6 +261,8 @@ export const UI_ICON = {
   memory: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" ${STROKE}><path d="M5 4a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1z"/><path d="M10 3v7l2-1.5 2 1.5V3"/></svg>`,
   trash: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" ${STROKE}><path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7M14 10v7"/></svg>`,
   send: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" ${STROKE}><path d="m3 3 18 9-18 9 3-9-3-9ZM6 12h15"/></svg>`,
+  // The composers' own Send: a solid plane climbing at 30 degrees, its white fold cut in from the tail; every other icon stays outlined.
+  sendSolid: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" ${STROKE}><path fill="currentColor" d="M2.2 6.6L21.8 4.1L9.9 19.9L7.8 12.2Z"/><path fill="#fff" stroke="none" d="M5.7 11.8L16.1 7.4L7.1 14.2Z"/></svg>`,
   folder: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8V5a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8Z"/><path d="M3 9h18"/></svg>`,
   /* Two arrows squeezing onto a line: compact the context. */
   compact: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" ${STROKE}><path d="M12 3v6m0 0 3-3m-3 3L9 6M12 21v-6m0 0 3 3m-3-3-3 3M5 12h14"/></svg>`,
@@ -271,8 +274,10 @@ export const UI_ICON = {
   panel: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" ${STROKE}><path d="M2.5 5a2 2 0 0 1 2-2h6A1.5 1.5 0 0 1 12 4.5V21a1.5 1.5 0 0 0-1.5-1.5h-6a2 2 0 0 1-2-2z"/><path d="M12 4.5A1.5 1.5 0 0 1 13.5 3h6a2 2 0 0 1 2 2v12.5a2 2 0 0 1-2 2h-6A1.5 1.5 0 0 0 12 21"/><path d="M21.5 10.5c-4 0-6.5-2.6-6.5-6.5"/></svg>`,
   roles: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3"/><path d="M3 21v-2a6 6 0 0 1 12 0v2M16 5a3 3 0 0 1 0 6M21 21v-2a6 6 0 0 0-3-5.2"/></svg>`,
   git: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="5" r="2"/><path d="M6 7v10M18 7v2a6 6 0 0 1-6 6H6"/></svg>`,
+  swap: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" ${STROKE}><path d="M4 8h15m-4-4 4 4-4 4M20 16H5m4-4-4 4 4 4"/></svg>`,
   refresh: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" ${STROKE}><path d="M3 9a9 9 0 0 1 15-4l3 3M21 3v5h-5M21 15a9 9 0 0 1-15 4l-3-3M3 21v-5h5"/></svg>`,
   project: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" ${STROKE}><path d="M4 7h16v12H4z"/><path d="M8 7V5h8v2"/><path d="M8 12h8M8 16h5"/></svg>`,
+  chart: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" ${STROKE}><path d="M4 20h16M6 17v-5m6 5V5m6 12V9"/></svg>`,
   history: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" ${STROKE}><path d="M3 10a9 9 0 1 1 2.5 8M3 4v6h6M12 7v5l3 2"/></svg>`,
   plus: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" ${STROKE}><path d="M12 5v14M5 12h14"/></svg>`,
   quote: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" ${STROKE}><path d="M9 17 4 12l5-5"/><path d="M4 12h10a6 6 0 0 1 6 6"/></svg>`,
@@ -396,6 +401,16 @@ export function closeIcon(button, label) {
   button.querySelector('svg').setAttribute('aria-hidden', 'true');
   if (label) { button.title = label; button.setAttribute('aria-label', label); }
   return button;
+}
+
+/** Empty, loading and failed places on every page: an icon in a soft tile and a few words. A failure is amber with Retry; its reason is the tooltip. */
+export function stateBlock(icon,text='',{tone='',retry=null,detail=''}={}) {
+  const box=el('div',`card-state${tone?` is-${tone}`:''}`),mark=el('span','card-state-icon');
+  mark.innerHTML=UI_ICON[icon]||'';mark.querySelector('svg')?.setAttribute('aria-hidden','true');box.append(mark);
+  if(text)box.append(el('p','',t(text)));
+  if(detail)box.title=t(detail);
+  if(retry){const again=el('button','card-state-retry',t('Retry'));again.type='button';again.addEventListener('click',retry);box.append(again);}
+  return box;
 }
 
 export function uiIconButton(create, name, title, className = 'icon-button') {
