@@ -25,6 +25,7 @@ import { renderPermissionScope, permissionScopeValue } from './permission-scope.
 import {renderModelUsageNotice} from './model-usage.js';
 import {chatRoleModel,saveChatRoleModel,roleConfigured} from './group-conversations.js';
 import {fastShown,roleFast} from './fast-replies.js';
+import {queueRoute} from './queue-route.js';
 import {createMentionInput,roleMentionRanges} from './mention-input.js';
 import { elapsedEl, formatElapsed } from './elapsed.js';
 import {createLocalBrowser} from './local-browser.js';
@@ -238,16 +239,9 @@ export function unlinkedLiveTasks(messages, tasks, runs, projectId) {
 
 const supervisorAlias = /^(?:manager|supervisor|\u4e3b\u7ba1|\u603b\u7ba1)$/i;
 const QUEUE_ICON='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6h11M9 12h11M9 17.5h7"/><circle cx="4.5" cy="6" r="1.2"/><circle cx="4.5" cy="12" r="1.2"/><circle cx="4.5" cy="17.5" r="1.2"/></svg>';
-// The icon identifies this queue entry. Only recipients of the same message can make an inline mention active.
-function queueTitle(create,index,targets,text,recipients=targets) {
-  const title=create('strong','queue-title',`${index+1}. `);
-  for(const role of targets){
-    const label='@'+role.name,icon=agentIconEl(role.runtime,label);
-    icon.classList.add('queue-recipient');
-    icon.setAttribute('role','img');
-    icon.setAttribute('aria-label',label);
-    title.append(icon);
-  }
+/** One queued message: who sent it to whom, then its text. Only recipients of the same message can make an inline mention active. */
+function queueRow(create,from,to,text,recipients=to) {
+  const info=create('div','message-queue-info has-route'),title=create('strong','queue-title');
   title.title=text;
   const aliases=recipients.some(role=>role.systemSupervisor)?supervisorAlias:null;
   let offset=0;
@@ -256,7 +250,8 @@ function queueTitle(create,index,targets,text,recipients=targets) {
     offset=end;
   }
   title.append(text.slice(offset));
-  return title;
+  info.append(queueRoute(create,from,to.map(role=>({kind:'role',name:role.name,runtime:role.runtime}))),title);
+  return {info,title};
 }
 
 /** Show existing dispatches without creating a separate queue; request retries reuse the ID to avoid repeated interruptions. */
@@ -358,33 +353,34 @@ function createMessageQueue({api,refreshState,create,setError,cliRecoveryUI,onUp
     for(const task of data.tasks||[]){
       if(task.projectId===projectId&&inChat(task)&&task.origin==='chat')recipients.get(task.sourceMessageId)?.push(target(task));
     }
-    for(const [i,item] of items.entries()) {
+    const senders=new Map((data.queuedSenders||[]).map(entry=>[entry.id,entry.from]));
+    for(const item of items) {
       if(item.wait) {
-        const wait=item.wait,row=create('div','message-queue-item is-wait'),info=create('div','message-queue-info');
+        const wait=item.wait,row=create('div','message-queue-item is-wait');
         if(data.capabilities?.queueOrder){row.dataset.orderId=wait.id;row.title=t('Long press to drag and reorder');}
         const names=[...new Set(wait.waitingFor.map(w=>w.roleName||byId.get(w.roleId)?.name||t('Role')))].join(t(', '));
         // Without a readable dependency list (or in the moment before the wake exists) say only that it waits.
         const label=wait.waitingFor.length?t('Waiting for results from {names} ({open}/{total} still out); the reply runs here when they are back',{names,open:wait.waitingFor.length,total:wait.total})
           :t('Waiting for results; the reply runs here when they are back');
         const owner=byId.get(wait.roleId)||{name:wait.roleName||t('Role')};
-        const title=queueTitle(create,i,[owner],label,[]);
-        info.append(title);row.append(info);list.append(row);continue;
+        const from=wait.waitingFor.map(w=>({kind:'role',name:w.roleName||byId.get(w.roleId)?.name,runtime:byId.get(w.roleId)?.runtime}));
+        row.append(queueRow(create,from,[owner],label,[]).info);list.append(row);continue;
       }
       if(item.sending){
-        const sending=item.sending,row=create('div','message-queue-item is-sending'),info=create('div','message-queue-info');
+        const sending=item.sending,row=create('div','message-queue-item is-sending');
         const targets=sending.roles.map(name=>roles.find(role=>role.name===name)||{name});
-        const title=queueTitle(create,i,targets,sending.text);
-        info.append(title,create('span','',t(sending.status)));row.append(info);list.append(row);continue;
+        const guest=shareGuestName(),{info}=queueRow(create,[guest?{kind:'guest',name:guest}:{kind:'me'}],targets,sending.text);
+        info.append(create('span','message-queue-status',t(sending.status)));row.append(info);list.append(row);continue;
       }
       const task=item.task;
       // Being added to a turn only while that turn is still going (role-steering.mjs supplementPending).
       const supplementing=Boolean(task.supplementing)&&!['succeeded','failed','interrupted','cancelled'].includes(runs.get(task.supplementing.runId)?.status);
-      const row=create('div','message-queue-item'),info=create('div','message-queue-info');
+      const row=create('div','message-queue-item');
       if(data.capabilities?.queueOrder&&!task.steering&&!supplementing&&!steeringPending.has(task.id)){row.dataset.orderId=task.id;row.title=t('Long press to drag and reorder');}
       const text=fullView?fullText.get(task.id)||task.prompt||task.title:task.title||task.prompt;
-      const title=queueTitle(create,i,[target(task)],text||'',recipients.get(task.sourceMessageId));
+      const {info,title}=queueRow(create,senders.get(task.id)||[],[target(task)],text||'',recipients.get(task.sourceMessageId));
       title.title=task.prompt||task.title||'';
-      info.append(title);row.append(info);
+      row.append(info);
       // Supervisor plans/consultations are not messages the user just sent and must not pose as a manual steering entry.
       const human=!task.planId&&!task.scheduledJobId&&!task.continuationRunId&&!task.requiresCoordination;
       if(human&&!task.steering&&!supplementing){
