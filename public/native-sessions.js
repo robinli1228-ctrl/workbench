@@ -32,6 +32,8 @@ import {createAskCard} from './ask-card.js';
 import {answerContent,answerPlainText,answerRows} from './question-answer.js';
 import {autoSave} from './auto-save.js';
 import {bootRead,bootWrite} from './boot-cache.js';
+import {mergeTurns} from './state-data.js';
+import {elapsedEl} from './elapsed.js';
 
 /** New takeover strings resolve from this page's own dictionary; every existing string keeps the global translation. */
 const t=(text,params)=>{const own=getLanguage()==='zh'&&typeof text==='string'?pageZh[text]:undefined;return own===undefined?globalT(text,params):params?own.replace(/\{(\w+)\}/g,(m,k)=>params[k]??m):own;};
@@ -69,7 +71,7 @@ function checkClamped(){
   rows.forEach(([expand],i)=>{expand.hidden=!clipped[i];});
 }
 
-export function createNativeSessionUI({api,documentPreview,getData,onModeChange,onPreview,onSelect=()=>{},onStateRefresh=async()=>{}}){
+export function createNativeSessionUI({api,documentPreview,getData,onModeChange,onPreview,onSelect=()=>{},onStateRefresh=async()=>{},pushed=()=>false}){
  const mode=document.querySelector('#navigation-mode'),list=el('nav','project-list native-session-list'),content=el('section','native-session-content panel'),side=el('section','native-session-sidebar');
  list.id='native-session-list';content.id='native-session-content';side.id='native-session-sidebar';
  document.querySelector('#project-list').after(list);document.querySelector('main.workspace').append(content);document.querySelector('#node-sidebar').append(side);
@@ -1209,8 +1211,10 @@ const hasProcess=turn=>{const rows=processRows(turn);return rows.some(r=>r.kind=
  }
  /** Text blocks of page turns by their text: the once-a-second redraw of a live reply keeps finished blocks (and their pictures) as they are. */
  const turnBlocks=new Map();
- function turnContent(turn,session,{live=false,open=false}={}){
-  const frag=document.createDocumentFragment(),all=processRows(turn,{includeFinal:true});
+ function turnContent(turn,session,options){const frag=document.createDocumentFragment();frag.append(...turnNodes(turn,session,options));return frag;}
+ /** The parts of a reply in order. Text already drawn for this turn comes back as the same node. */
+ function turnNodes(turn,session,{live=false,open=false}={}){
+  const nodes=[],all=processRows(turn,{includeFinal:true});
   const final=replyText(turn);
   if(final.trim()&&!historyContainsReply(final,all.filter(row=>row.kind==='text'||row.kind==='message').map(row=>row.text)))all.push({kind:'message',text:final});
   const paths=toolFilePaths(all.filter(row=>row.kind==='tool').map(row=>classifyStep(row.item,turn.status))),pathsKey=JSON.stringify(paths);
@@ -1222,7 +1226,7 @@ const hasProcess=turn=>{const rows=processRows(turn);return rows.some(r=>r.kind=
   const adopt=md=>{for(const card of md.querySelectorAll('.media-card')){const i=donors.findIndex(d=>d.title===card.title);if(i>=0)card.replaceWith(donors.splice(i,1)[0]);}};
   let group=[];
   const flush=()=>{if(!group.length)return;const steps=group.filter(r=>r.kind==='tool').map(r=>classifyStep(r.item,turn.status)),notes=group.filter(r=>r.kind==='log'||r.kind==='error');
-   if(steps.length||notes.length)frag.append(activityBlock({steps,notes,t,live,open,onPreview:(step,path)=>preview.open(step,path),onToggle:isOpen=>{if(!live)isOpen?openProcesses.add(turn.id):openProcesses.delete(turn.id);}}));group=[];};
+   if(steps.length||notes.length)nodes.push(activityBlock({steps,notes,t,live,open,onPreview:(step,path)=>preview.open(step,path),onToggle:isOpen=>{if(!live)isOpen?openProcesses.add(turn.id):openProcesses.delete(turn.id);}}));group=[];};
   for(const row of all){
    if(row.kind==='tool'||row.kind==='log'||row.kind==='error'){group.push(row);continue;}
    flush();const text=simplifiedCliOutput(stripAnsi(row.text||''));if(!text.trim())continue;
@@ -1230,20 +1234,38 @@ const hasProcess=turn=>{const rows=processRows(turn);return rows.some(r=>r.kind=
    const seen=(occurrences.get(text)||0)+1;occurrences.set(text,seen);const blockKey=`${seen}:${pathsKey}\u0000${text}`;
    let md=blocksBefore.get(blockKey);blocksBefore.delete(blockKey);
    if(!md){md=renderMarkdown(text);md.classList?.add('markdown-body');linkMedia(md,{...mediaContext(session),filePaths:()=>paths});documentPreview.decorate(md,{...documentContext(session),filePaths:()=>paths});adopt(md);}
-   blocksAfter.set(blockKey,md);frag.append(md);
+   blocksAfter.set(blockKey,md);nodes.push(md);
   }
   flush();
   // Background tasks go before the closing prose, where the history drawing puts them, so nothing jumps when the turn ends.
-  const tasks=taskBlock(turn,t,{live});if(tasks){const last=frag.lastChild;if(!live&&last?.classList?.contains('markdown-body'))frag.insertBefore(tasks,last);else frag.append(tasks);}
+  const tasks=taskBlock(turn,t,{live});if(tasks)nodes.splice(!live&&nodes.at(-1)?.classList?.contains('markdown-body')?-1:nodes.length,0,tasks);
   if(turn.id){turnBlocks.delete(turn.id);turnBlocks.set(turn.id,blocksAfter);if(turnBlocks.size>64)turnBlocks.delete(turnBlocks.keys().next().value);}
-  return frag;
+  return nodes;
+ }
+ /**
+  * Redraws a live reply only where it changed: a part that comes out the same stays the very same node, so a click, a text
+  * selection or an opened step in it survives. A ticking time alone is no change.
+  */
+ const drawnParts=new WeakMap(),partMarkup=node=>node.outerHTML.replace(/( data-started-at="\d+"[^>]*>| class="nt-step-time">)[^<]*/g,'$1');
+ function patchParts(box,nodes){
+  const wanted=new Set(nodes);let at=box.firstChild;
+  for(const node of nodes){
+   while(at?.classList?.contains('markdown-body')&&!wanted.has(at)){const gone=at;at=at.nextSibling;gone.remove();}
+   if(node===at){at=at.nextSibling;continue;}
+   if(node.parentNode!==box&&!node.classList.contains('markdown-body')){
+    const markup=partMarkup(node);if(at&&!wanted.has(at)&&drawnParts.get(at)===markup){if(node.steps)at.renew?.(node.steps);at=at.nextSibling;continue;}
+    drawnParts.set(node,markup);
+   }
+   box.insertBefore(node,at);
+  }
+  while(at){const gone=at;at=at.nextSibling;gone.remove();}
  }
  /** The single working line of a live turn: pulse, elapsed time, what the CLI is doing right now, Stop. */
  function workingLine(turn,onStop){
   const line=el('div','nt-working');const pulse=el('span','nt-pulse');pulse.setAttribute('aria-hidden','true');
   const {steps}=stepsOf(turn),running=[...steps].reverse().find(s=>s.running),now=running?stepTitle(running,t):null,tasks=(turn.tasks||[]).filter(x=>x.status==='running').length;
   const hint=turn.disconnectedAt?t('Device connection lost; waiting for it to return\u2026'):turn.status==='queued'?t('Waiting for the device\u2026'):turn.status==='stopping'?t('Stopping\u2026'):turn.question&&!turn.question.answered?t('Waiting for your answer\u2026'):turn.status==='starting'||!turn.phase?t('Starting the CLI\u2026'):now?`${now.verb} ${now.target}`.trim():tasks?t(tasks===1?'Waiting for 1 background task\u2026':'Waiting for {n} background tasks\u2026',{n:tasks}):turn.phase==='replying'?t('Replying\u2026'):t('Working\u2026');
-  line.append(pulse,el('span','nt-working-time',elapsedText(turn.createdAt)),el('span','nt-working-hint',hint));if(onStop)line.append(button('Stop',onStop,'secondary compact nt-stop'));return line;
+  line.append(pulse,elapsedEl(el,turn.createdAt,'nt-working-time')||el('span','nt-working-time',''),el('span','nt-working-hint',hint));if(onStop)line.append(button('Stop',onStop,'secondary compact nt-stop'));return line;
  }
  /** Takeover reuses the group-chat composer behaviour: Enter sends, Shift+Enter breaks lines, paste/drag/attach uploads files. An unconfirmed send keeps Send disabled while the same message ID is looked up; only a confirmed absence allows a retry with that ID. */
  function createTakeover(){
@@ -1254,7 +1276,7 @@ const hasProcess=turn=>{const rows=processRows(turn);return rows.some(r=>r.kind=
   const returnedKey='agent-workbench.native-returned-chat',returned=new Set(stored(returnedKey,[]));
   const saveConsent=()=>{try{sessionStorage.setItem(consentKey,JSON.stringify([...on]));sessionStorage.setItem(returnedKey,JSON.stringify([...returned]));}catch{}};
   const feed=el('div','native-takeover-feed'),shell=el('div','chat-composer-shell native-session-footer'),urls=new Map(),historyAnchors=new Map();
-  let current=null,turns=[],poll=null,historyAt=0,historyEl=null,supported=true,fetchTicket=0,refreshRequest=null,residentState='closed',settings={model:null,effort:null},controls=false;
+  let current=null,turns=[],poll=null,soonTimer=null,again=false,readAt=0,readTook=0,cursor=null,historyAt=0,historyEl=null,supported=true,fetchTicket=0,refreshRequest=null,residentState='closed',settings={model:null,effort:null},controls=false;
   const sessionKey=value=>value?`${value.nodeId}/${value.runtime}/${value.sessionId}`:'';
   const k=()=>sessionKey(current);
   /** Draft identity follows the conversation; execution receipts continue using exact native segment identities. */
@@ -1335,7 +1357,7 @@ const hasProcess=turn=>{const rows=processRows(turn);return rows.some(r=>r.kind=
    for(const row of root.querySelectorAll('[data-history-duration]')){if(row.dataset.historyDuration)row.dataset.duration=row.dataset.historyDuration;else delete row.dataset.duration;delete row.dataset.historyDuration;}}
   function detach(){suspend();clearFeedMarks(historyEl);current=null;turns=[];historyEl=null;historyAnchors.clear();feedSignature='';liveReplies.clear();feed.replaceChildren();shell.remove();revokeUrls();}
   // 切换导航只暂停读取，保留底部和历史布局，返回时不必等异步刷新才能显示。
-  function suspend(){fetchTicket++;refreshRequest=null;clearInterval(poll);poll=null;}
+  function suspend(){fetchTicket++;refreshRequest=null;clearInterval(poll);poll=null;clearTimeout(soonTimer);soonTimer=null;again=false;}
   function resume(){if(current)void refresh();}
   function attach(value,{readable,historyAt:at,history}){bindConversation(value);const same=current&&k()===`${value.nodeId}/${value.runtime}/${value.sessionId}`;current=value;historyAt=at;historyEl=history;if(!same){suspend();turns=[];settings={model:null,effort:null};historyAnchors.clear();feed.replaceChildren();}
    const worker=getData().workers?.find(w=>w.id===value.nodeId);supported=worker?.capabilities?.nativeTurns===3;
@@ -1345,7 +1367,7 @@ const hasProcess=turn=>{const rows=processRows(turn);return rows.some(r=>r.kind=
    feedSignature='';if(shell.parentNode!==content)content.append(shell);render();void refresh();recheck();
   }
   /** Turns already in native history keep their process next to the matching reply; others render as their own rows. */
-  /** While a reply runs the turns are re-read every second. When only the live replies' own content changed, just those replies are
+  /** While a reply runs the turns are read again whenever Home names this session. When only the live replies' own content changed, just those replies are
    * redrawn in place; every other row keeps its nodes, so Copy, text selection, hover and opened steps survive the refresh. */
   const liveReplies=new Map(),rowSerials=new WeakMap();let feedSignature='',rowSerial=0;
   const serialOf=row=>{if(!rowSerials.has(row))rowSerials.set(row,++rowSerial);return rowSerials.get(row);};
@@ -1382,7 +1404,7 @@ const hasProcess=turn=>{const rows=processRows(turn);return rows.some(r=>r.kind=
   }
   function renderFeed({historyChanged=false}={}){const signature=signatureOf();
    if(!historyChanged&&signature===feedSignature&&[...liveReplies.values()].every(row=>row.isConnected)){
-    for(const [id,row] of liveReplies){const whole=turns.find(x=>x.id===id);if(!whole)continue;const turn=liveTail(whole);const content=el('div','nt-turn');content.append(turnContent(turn,current,{live:true,open:true}),workingLine(turn));row.querySelector('.nt-turn')?.replaceWith(content);}
+    for(const [id,row] of liveReplies){const whole=turns.find(x=>x.id===id);if(!whole)continue;const turn=liveTail(whole),box=row.querySelector('.nt-turn');if(box)patchParts(box,[...turnNodes(turn,current,{live:true,open:true}),workingLine(turn)]);}
     return;}
    feedSignature=signature;liveReplies.clear();
    feed.replaceChildren();clearFeedMarks(historyEl);
@@ -1621,15 +1643,32 @@ const hasProcess=turn=>{const rows=processRows(turn);return rows.some(r=>r.kind=
     // A retry of exactly the content Home rejected keeps its id; any edit gets a new id, never the old one.
     d.pending={clientTurnId:sameSend(d.rejected?.payload,payload)?d.rejected.clientTurnId:crypto.randomUUID(),...payload};}
    delete d.rejected;d.sendState='sending';d.sentAt||=new Date().toISOString();const sent=d.pending;recovery.save(draftId(id));op.sending=true;render();if(k()===id)scroll.scrollTop=scroll.scrollHeight;
-   try{const turn=await api(`${endpoint(value.nodeId)}/turns`,{method:'POST',json:{runtime:value.runtime,sessionId:value.sessionId,allowAll:true,...d.pending}});drafts[draftId(id)]={text:'',attachments:[]};if(k()===id){fetchTicket++;input.value='';turns=[...turns.filter(x=>x.id!==turn.id),turn];}}
+   try{const turn=await api(`${endpoint(value.nodeId)}/turns`,{method:'POST',json:{runtime:value.runtime,sessionId:value.sessionId,allowAll:true,...d.pending}});drafts[draftId(id)]={text:'',attachments:[]};if(k()===id){fetchTicket++;input.value='';addSent(turn);soon();}}
    catch(error){if(uncertainSend(error))d.sendState='checking';else{const {clientTurnId,...payload}=sent;d.rejected={clientTurnId,payload};delete d.pending;delete d.sendState;delete d.sentAt;}op.message=t(error.message);}
    finally{op.sending=false;recovery.save(draftId(id));if(current){render();schedule();if(k()===id)scroll.scrollTop=scroll.scrollHeight;if(drafts[draftId(id)]?.pending&&drafts[draftId(id)].sendState==='checking')void verifyTurn(id);}}}
-  async function stop(turn){const op=operation();try{const next=await api(`${turnsUrl()}/${encodeURIComponent(turn.id)}/stop`,{method:'POST',json:{}});turns=turns.map(x=>x.id===next.id?next:x);render();}catch(error){op.message=t(error.message);render();}}
+  /** The answer to a send. A pushed read may have brought the turn already, and further along. */
+  const addSent=turn=>{turns=turns.some(x=>x.id===turn.id)?[...turns]:[...turns,turn];};
+  async function stop(turn){const op=operation();try{const next=await api(`${turnsUrl()}/${encodeURIComponent(turn.id)}/stop`,{method:'POST',json:{}});turns=turns.map(x=>x.id===next.id&&isLive(x)?next:x);render();soon();}catch(error){op.message=t(error.message);render();}}
   /** 同一会话代次只保留一个在途读取，慢请求完成前的轮询不再作废它。 */
-  async function refresh(){if(!current||!active())return;const id=k();if(refreshRequest?.id===id&&refreshRequest.ticket===fetchTicket)return;
-   const ticket=++fetchTicket,request=refreshRequest={id,ticket},op=operation(id);try{const result=await api(`${turnsUrl()}?${new URLSearchParams({runtime:current.runtime,sessionId:current.sessionId})}`);if(ticket!==fetchTicket||k()!==id)return;const wasActive=Boolean(activeTurn()),bottom=scroll.scrollHeight-scroll.scrollTop-scroll.clientHeight<80;supported=result.supported!==false;controls=result.controls===true;settings=result.settings||{model:null,effort:null};residentState=result.process||'closed';turns=result.items||[];queueState=result.queue||null;{const d=drafts[draftId(id)];if(d?.pending&&!op.sending&&turns.some(x=>x.clientTurnId===d.pending.clientTurnId))settleTurn(id,d.pending);}if(op.releasing&&result.process==='closed'){op.releasing=false;on.delete(id);returned.add(id);saveConsent();await onStateRefresh();if(ticket!==fetchTicket||k()!==id)return;}render();renderSide(current,current.sessionId,true);if(wasActive&&!activeTurn()&&selected)void read(selected,{quiet:true});if(bottom)scroll.scrollTop=scroll.scrollHeight;}catch(error){if(ticket!==fetchTicket||k()!==id)return;op.message=t(error.message);render();}
-   finally{if(refreshRequest===request){refreshRequest=null;if(ticket===fetchTicket&&k()===id)schedule();}}}
-  function schedule(){clearInterval(poll);poll=null;if(active()&&current&&(activeTurn()||turns.some(x=>x.status==='waiting')||operation().releasing||confirmedSends.has(draftId(k()))))poll=setInterval(()=>{if(!document.hidden)void refresh();},1000);}
+  async function refresh(){if(!current||!active())return;const id=k();if(reading())return;
+   const ticket=++fetchTicket,request=refreshRequest={id,ticket},op=operation(id),started=Date.now(),known=turns;let failed=false;try{
+   // The cursor covers exactly the turns it was read with; a turn put in locally since (a send, a stop) makes this a full read.
+   const result=await api(`${turnsUrl()}?${new URLSearchParams({runtime:current.runtime,sessionId:current.sessionId,...(cursor?.turns===known?{since:cursor.value}:{})})}`);if(ticket!==fetchTicket||k()!==id)return;const merged=turns===known?mergeTurns(known,result):null;if(!merged){cursor=null;again=true;return;}const wasActive=Boolean(activeTurn()),wasOpen=residentState,bottom=scroll.scrollHeight-scroll.scrollTop-scroll.clientHeight<80;supported=result.supported!==false;controls=result.controls===true;settings=result.settings||{model:null,effort:null};residentState=result.process||'closed';turns=merged;cursor=result.cursor?{value:result.cursor,turns}:null;queueState=result.queue||null;{const d=drafts[draftId(id)];if(d?.pending&&!op.sending&&turns.some(x=>x.clientTurnId===d.pending.clientTurnId))settleTurn(id,d.pending);}if(op.releasing&&result.process==='closed'){op.releasing=false;on.delete(id);returned.add(id);saveConsent();await onStateRefresh();if(ticket!==fetchTicket||k()!==id)return;}render();
+   // The panel is rebuilt only when the session's state moved on; steps of a reply just bring its figures up to date.
+   if(result.order&&wasActive===Boolean(activeTurn())&&wasOpen===residentState&&side.dataset.sessionKey===key(current))renderSessionSettings(current);else renderSide(current,current.sessionId,true);
+   if(wasActive&&!activeTurn()&&selected)void read(selected,{quiet:true});if(bottom)scroll.scrollTop=scroll.scrollHeight;}catch(error){failed=true;if(ticket!==fetchTicket||k()!==id)return;op.message=t(error.message);render();}
+   finally{if(refreshRequest===request){refreshRequest=null;readAt=Date.now();readTook=readAt-started;if(ticket===fetchTicket&&k()===id)schedule(failed);if(again){again=false;soon();}}}}
+  /** A read of this session is under way; what happens after Home answered it needs another one. */
+  const reading=()=>Boolean(current)&&refreshRequest?.id===k()&&refreshRequest.ticket===fetchTicket;
+  /** This session has something new: read it now, but at most every 300 ms, and no more often than a read takes (a phone's slow link). */
+  function soon(){if(!current||!active()||document.hidden||soonTimer)return;
+   if(reading()){again=true;return;}
+   soonTimer=setTimeout(()=>{soonTimer=null;if(reading())again=true;else void refresh();},Math.max(0,readAt+Math.max(300,Math.min(readTook,3000))-Date.now()));}
+  /** Home names the sessions whose replies moved on; any other change matters only while this session is busy. */
+  function output(sessions){if(current&&sessions.includes(k()))soon();}
+  function changed(){if(poll||reading())soon();}
+  /** Home announces new content; the slower read is only a net under that, and the one-second read stands in while no stream is up, or after a read that failed: its hint is used up. */
+  function schedule(failed=false){clearInterval(poll);poll=null;if(active()&&current&&(activeTurn()||turns.some(x=>x.status==='waiting')||operation().releasing||confirmedSends.has(draftId(k()))))poll=setInterval(()=>{if(!document.hidden)void refresh();},pushed()&&!failed?5000:1000);}
   /** Start chatting here without an extra permission prompt; terminal handover keeps its separate ownership checks. */
   function enable(value,{focus=true}={}){if(!value?.sessionId)return false;const id=sessionKey(value);if(!on.has(id)){on.add(id);saveConsent();}if(current&&k()===id){render();renderSide(value,value.sessionId,true);if(focus)input.focus();}return true;}
   /** Files touched by this session's page turns, newest turn first; an edit or write wins over a read of the same path. */
@@ -1650,8 +1689,8 @@ const hasProcess=turn=>{const rows=processRows(turn);return rows.some(r=>r.kind=
     const data=getData();data.nativeFast={...data.nativeFast,[id]:saved.fast};if(shown()&&saved.model)settings={...settings,model:saved.model};}
    catch(error){op.message=t(error.message);}finally{op.fast=false;if(shown()){render();renderSessionSettings(value);}}
   }
-  async function compact(){if(!current||activeTurn())return;const id=k(),op=operation(id);op.message='';try{const turn=await api(`${turnsUrl()}`,{method:'POST',json:{runtime:current.runtime,sessionId:current.sessionId,allowAll:true,clientTurnId:crypto.randomUUID(),control:'compact'}});turns=[...turns.filter(x=>x.id!==turn.id),turn];render();schedule();}catch(error){op.message=t(error.message);render();}}
-  return {feed,attach,detach,suspend,resume,isOn,enable,bindConversation,render,switchBusy:value=>{const id=sessionKey(value),op=operation(id);return releaseDisabled(value)||Boolean(drafts[draftId(id)]?.pending)||Boolean(op.verifying)||Boolean(id===k()&&turns.some(x=>x.status==='waiting'));},adopt:value=>{if(!value?.sessionId)return;on.add(sessionKey(value));saveConsent();},canChat,renderFeed,returned:markReturned,isReleasing,releaseDisabled,feedback:value=>operation(sessionKey(value)).message,release:endTakeover,refresh,recheck,
+  async function compact(){if(!current||activeTurn())return;const id=k(),op=operation(id);op.message='';try{const turn=await api(`${turnsUrl()}`,{method:'POST',json:{runtime:current.runtime,sessionId:current.sessionId,allowAll:true,clientTurnId:crypto.randomUUID(),control:'compact'}});addSent(turn);render();schedule();soon();}catch(error){op.message=t(error.message);render();}}
+  return {feed,attach,detach,suspend,resume,isOn,enable,bindConversation,render,switchBusy:value=>{const id=sessionKey(value),op=operation(id);return releaseDisabled(value)||Boolean(drafts[draftId(id)]?.pending)||Boolean(op.verifying)||Boolean(id===k()&&turns.some(x=>x.status==='waiting'));},adopt:value=>{if(!value?.sessionId)return;on.add(sessionKey(value));saveConsent();},canChat,renderFeed,returned:markReturned,isReleasing,releaseDisabled,feedback:value=>operation(sessionKey(value)).message,release:endTakeover,refresh,output,changed,recheck,
    files,contextSample,fast,toggleFast,settings:()=>settings,controls:()=>controls,busy:()=>Boolean(activeTurn()),saveSetting,compact,turns:()=>turns};
  }
  const dialog=el('dialog','settings-edit-dialog native-session-dialog');dialog.id='native-session-dialog';document.body.append(dialog);
@@ -1735,12 +1774,12 @@ const hasProcess=turn=>{const rows=processRows(turn);return rows.some(r=>r.kind=
  for(const control of switches)control.addEventListener('click',()=>selectMode(control.dataset.mode));
  mode.addEventListener('keydown',event=>{const index=event.key==='ArrowLeft'||event.key==='Home'?0:event.key==='ArrowRight'||event.key==='End'?1:null;if(index===null)return;event.preventDefault();switches[index].focus();selectMode(switches[index].dataset.mode);});
  device.addEventListener('change',()=>load());tool.addEventListener('change',()=>load());
- const refresh=()=>{if(active()&&!document.hidden&&!dialog.open&&document.body.dataset.workspaceView!=='settings')void load({quiet:true});};
+ const refresh=()=>{takeover.changed();if(active()&&!document.hidden&&!dialog.open&&document.body.dataset.workspaceView!=='settings')void load({quiet:true});};
  window.addEventListener('focus',refresh);document.addEventListener('visibilitychange',refresh);
  // Only the visible Sessions page polls; returning from iTerm also refreshes immediately.
  setInterval(()=>{if(Date.now()-lastRefresh>=30000)refresh();},30000);
  list.hidden=filters.hidden=note.hidden=content.hidden=side.hidden=true;
- return {active,showLatest:()=>jump?.follow(),// undefined: no session selected; null: the selected session is in no project.
+ return {active,output:takeover.output,changed:takeover.changed,showLatest:()=>jump?.follow(),// undefined: no session selected; null: the selected session is in no project.
   // Back on a phone closes the match bar over the transcript while it shows.
   findShown:()=>Boolean(content.querySelector('.native-find-bar')?.getClientRects().length),closeFind,
   currentProjectId:()=>selected?sessionProject(selected)?.id||null:undefined,openNew:(defaults={})=>openForm(null,defaults),sync(){const changed=populate(),visible=active();list.hidden=filters.hidden=note.hidden=side.hidden=gear.hidden=!visible;document.querySelector('#show-project-settings')?.toggleAttribute('hidden',visible);content.hidden=!visible||document.body.dataset.workspaceView==='settings';if(visible&&document.body.dataset.workspaceView!=='settings'){renderTitle();renderList();document.querySelector('#show-project-form').setAttribute('aria-label',t('New native session'));if(selected){renderSessionControls(selected);renderAgentDetails(selected);retryFailedReads(selected);}if(changed)refresh();takeover.recheck();if(selected)renderSessionSettings(selected);}else document.querySelector('#show-project-form').setAttribute('aria-label',t('New project'));},refresh};

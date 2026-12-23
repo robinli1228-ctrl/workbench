@@ -322,7 +322,7 @@ function createMobileDrawers() {
 const drawers = createMobileDrawers();
 const inspector=createWorkspaceInspector({api,documentPreview,refreshState,onError:setError,getConversationId:()=>app.selectedConversationId||app.selectedProjectId,onSideAskOpen:()=>{setInspectorMode('shown');mobilePanel('roles');},getProject:getCurrentProject,getData:()=>app.data,openDevices:()=>openSettings('devices'),openProjectFolder});
 const conversationTaskUI=createConversationTaskUI({api,getActivity:()=>({requests:app.data.requests||[],runs:app.data.runs||[]}),getScope:()=>({projectId:app.selectedProjectId,conversationId:app.selectedConversationId||app.selectedProjectId}),getRoles:()=>[...app.data.roles,...app.data.supervisorRoles],openMessage:async(scope,id)=>{mobilePanel('chat');await room.jumpMessage(scope,id);}});
-const nativeSessionUI=createNativeSessionUI({api,documentPreview,getData:()=>app.data,onModeChange:()=>{app.view='workspace';render();},onPreview:()=>mobilePanel('chat'),onStateRefresh:()=>refreshState({quiet:true})});
+const nativeSessionUI=createNativeSessionUI({api,documentPreview,getData:()=>app.data,onModeChange:()=>{app.view='workspace';render();},onPreview:()=>mobilePanel('chat'),onStateRefresh:()=>refreshState({quiet:true}),pushed:()=>live.connected()});
 sessionProjectId=()=>nativeSessionUI.currentProjectId();
 initWorkspaceColumns();
 const mobilePanel = drawers.set;
@@ -2303,7 +2303,9 @@ const live = createLiveUpdates({
   // Home sends "change" as soon as a stream opens, so what was missed meanwhile is read right away.
   onOpen: stopPolling,
   onEvent({ event, data }) {
-    if (event === 'change') void refreshState({ quiet: true, background: true });
+    if (event === 'change') { nativeSessionUI.changed(); void refreshState({ quiet: true, background: true }); }
+    // A reply on the Sessions page moved on: the page showing that session reads its changed turns.
+    if (event === 'native-output') { let sessions;try{sessions=JSON.parse(data).sessions;}catch{return;}if(Array.isArray(sessions))nativeSessionUI.output(sessions); }
     // A role's new output steps: only the runs on screen fetch their new events (live card, full-screen view, run details);
     // nothing else is re-read or redrawn, so typing is not held up by a page redraw on every step.
     if (event !== 'run-output') return;

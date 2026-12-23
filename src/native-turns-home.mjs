@@ -4,6 +4,7 @@ import { unlink } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { Attachments } from './attachments.mjs';
 import { MEDIA_CACHE_CONTROL } from './media-streams.mjs';
+import { sendBufferedResponse } from './http-response.mjs';
 import { NativeTurnsHome, nativeTurnRows, turnIdPattern } from './native-turns.mjs';
 import { assertNativeSessionIdle } from './native-sessions.mjs';
 import { nativeTerminalProject, projectTerminalLock } from './terminal-resume.mjs';
@@ -38,7 +39,7 @@ export function nativeSessionProjectId(db,record,{nodeId,runtime,sessionId}){
   return ids.size===1?[...ids][0]:folderOwner(db,[...ids]);
 }
 
-export function createHomeNativeTurns({db,dataDir,send,online,change,busy=()=>false,sessionRecord,workerQuery,gitCredential=async()=>null,fsFenced=()=>false}) {
+export function createHomeNativeTurns({db,dataDir,send,online,change,output=()=>{},busy=()=>false,sessionRecord,workerQuery,gitCredential=async()=>null,fsFenced=()=>false}) {
   const ownDb=Object.create(db,{
     get:{value:(kind,id)=>kind==='projects'&&String(id).startsWith('native:')?{id}:db.get(kind==='attachments'?'nativeTurnAttachments':kind,id)},
     put:{value:(kind,value)=>db.put(kind==='attachments'?'nativeTurnAttachments':kind,value)}
@@ -76,7 +77,7 @@ export function createHomeNativeTurns({db,dataDir,send,online,change,busy=()=>fa
     const owners=new Set(db.listProject('roleSessions',id).filter(s=>!s.historyClearedAt&&s.runtime===identity.runtime&&s.nativeSessionId===identity.sessionId&&s.nodeId===identity.nodeId).map(groupConversationIdOfSession));
     return projectNotesText(owners.size===1?conversationNotes(db,id,[...owners][0]).description:db.get('projects',id)?.description);
   };
-  const turns=new NativeTurnsHome({db,attachments,send,online,change,leases,gitCredential,fsFenced,projectNotesFor});
+  const turns=new NativeTurnsHome({db,attachments,send,online,change,output,leases,gitCredential,fsFenced,projectNotesFor});
   /** User sends and steers refresh live ownership, never infer that a process exited from an old failed turn. */
   async function refresh(nodeId,runtime,sessionId){
     const key=`${nodeId}/${runtime}/${sessionId}`,previous=db.get('nativeTakeovers',key);
@@ -167,7 +168,10 @@ export function createHomeNativeTurns({db,dataDir,send,online,change,busy=()=>fa
       json(res,{clientTurnId,exists:nativeTurnRows(db,{nodeId,runtime:q.get('runtime'),sessionId:q.get('sessionId'),clientTurnId,limit:1}).length>0});return true;}
     if(area==='turns'&&!a&&req.method==='GET'){const q=url.searchParams,[runtime,sessionId]=[q.get('runtime'),q.get('sessionId')];
       const open=turns.process(nodeId,runtime,sessionId);if(!open)finishTurns(nodeId,runtime,sessionId);
-      json(res,{items:turns.list(nodeId,runtime,sessionId),queue:turns.queueState(nodeId,runtime,sessionId),process:open?'open':'closed',supported:worker.capabilities?.nativeTurns===3,controls:worker.capabilities?.nativeControls===1,settings:turns.settings(nodeId,runtime,sessionId)});return true;}
+      // ?since= is the cursor of the page's last read of this session: only turns written since come back (see NativeTurnsHome.read).
+      const view={...turns.read(nodeId,runtime,sessionId,q.get('since')),queue:turns.queueState(nodeId,runtime,sessionId),process:open?'open':'closed',supported:worker.capabilities?.nativeTurns===3,controls:worker.capabilities?.nativeControls===1,settings:turns.settings(nodeId,runtime,sessionId)};
+      // A long running reply is read again and again, by phones too: compressed, it is a small part of its size.
+      await sendBufferedResponse(req,res,Buffer.from(JSON.stringify(view)),{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'});return true;}
     if(area==='turns'&&!a&&req.method==='POST'){const input=await body(req);if(input.allowAll!==true)throw Error('Confirm automatic tool execution before taking over this session');if(input.control&&worker.capabilities?.nativeControls!==1)throw Error('Upgrade this Worker to compact a native session');
       await refresh(nodeId,input.runtime,input.sessionId);
       const credential=input.control?null:await gitCredential(turns.settings(nodeId,input.runtime,input.sessionId),{nodeId,runtime:input.runtime,sessionId:input.sessionId});const created=turns.create(nodeId,worker,input,{gitCredential:credential});

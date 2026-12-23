@@ -14,3 +14,10 @@ export function applyStateUpdate(cache,update) {
   }
   return {projectId:update.projectId,conversationId:update.conversationId||update.projectId,cursor:update.cursor,state};
 }
+
+/** The page's turns of one session after a read: Home's full list, or the known turns with those written since (`order` names all). Null when a turn is unknown. */
+export function mergeTurns(known,{items=[],order}){
+  if(!order)return items;
+  const byId=new Map([...known,...items].map(turn=>[turn.id,turn]));
+  return order.every(id=>byId.has(id))?order.map(id=>byId.get(id)):null;
+}

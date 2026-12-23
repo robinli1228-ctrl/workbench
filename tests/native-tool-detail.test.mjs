@@ -52,7 +52,8 @@ class Node {
   remove() { if (this.parent) this.parent.children = this.parent.children.filter(c => c !== this); }
   addEventListener(type, fn) { (this.listeners[type] ||= []).push(fn); }
   fire(type) { for (const fn of this.listeners[type] || []) fn({ preventDefault() {}, stopPropagation() {} }); }
-  setAttribute() {} querySelector() { return null; }
+  setAttribute() {} querySelector(selector) { return this.all().slice(1).find(n => n.className.split(' ').includes(selector.slice(1))) || null; }
+  get outerHTML() { return `<${this.tagName} class="${this.className}">${this.textContent}${this.children.map(c => c.outerHTML).join('')}`; }
   all() { return [this, ...this.children.flatMap(c => c.all())]; }
   find(cls) { return this.all().find(n => n.className.split(' ').includes(cls)); }
 }
@@ -95,5 +96,18 @@ test('a step too large to rebuild falls back to raw chunks', async () => {
   assert.ok(box.find('nt-code'), 'raw text is shown');
   assert.ok(box.all().some(n => n.textContent === 'Load more'), 'with a Load more button');
   assert.ok(calls < 40, 'stops reading once the record is known to be too large');
+  delete globalThis.document;
+});
+
+test('an opened step of a running reply follows its output while the list stays the same', async () => {
+  globalThis.document = { createElement: tag => new Node(tag), createElementNS: (ns, tag) => new Node(tag), createDocumentFragment: () => new Node('#fragment'), addEventListener() {}, removeEventListener() {} };
+  const { activityBlock, classifyStep } = await import(pathToFileURL(join(root, 'public', 'native-transcript.js')).href);
+  const at = seconds => new Date(Date.now() - seconds * 1000).toISOString(), step = (output, seconds) => classifyStep({ id: 'c1', type: 'command_execution', command: 'npm test', status: 'inProgress', aggregatedOutput: output, startedAt: at(seconds) }, 'running');
+  const t = (text, values = {}) => text.replace(/\{(\w+)\}/g, (all, key) => values[key] ?? all), shown = box => box.all().map(n => n.textContent).join('|');
+  const box = activityBlock({ steps: [step('one', 1)], t, live: true, open: true }), row = box.find('nt-step');
+  box.renew([step('one\ntwo', 2)]); assert.ok(!box.find('nt-detail'), 'a closed step stays closed');
+  box.find('nt-step-head').fire('click'); assert.match(shown(box), /two/, 'opened now, it shows the output of now');
+  box.renew([step('one\ntwo\nthree', 3)]); assert.match(shown(box), /three/); assert.equal(box.find('nt-step'), row, 'the same row'); assert.ok(row.classList.contains('is-open'));
+  const detail = box.find('nt-detail'); box.renew([step('one\ntwo\nthree', 4)]); assert.equal(box.find('nt-detail'), detail, 'without news it is not drawn again');
   delete globalThis.document;
 });
