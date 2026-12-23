@@ -68,7 +68,7 @@ import {statMedia,streamMedia,hashMedia,receiveMedia} from './media-files.mjs';
 import {MediaPace} from './media-pace.mjs';
 import {inspectWorkspaceGit} from './workspace-git.mjs';
 import { inspectExecutionRepositories, executionConflict, verifyExecutionVersions,resolveExecutionRepositories,inspectExecutionInput,assertExecutionInputVersions,executionInputBaselines } from './execution-workspace.mjs';
-import { createRunInput, instructionDelivery,executionInstructionComponents,executionEnvironmentHint } from './run-input.mjs';
+import { createRunInput, instructionDelivery,executionInstructionComponents,executionEnvironmentHint,tellsRepositoryVersion } from './run-input.mjs';
 import { shippedConfiguration } from './execution-configuration.mjs';
 import {launchFiles} from './launch-files.mjs';
 import { inspectGitRepositoryVersion, alignRepository } from './git-version.mjs';
@@ -420,7 +420,9 @@ async function command(m) {
         resuming:Boolean(continued||m.run.resumeWorkspace&&!m.run.deliveryId||source&&m.task.mode==='read-only'),signal:reservation.signal}),folder);
       for(const repository of executionRepositories)if(repository.localRoot)await readRoot(repository.localRoot);
       const inputBaselines=executionInputBaselines(m.run,continued);
-      let inputRepositoryVersions=await inspectExecutionInput(executionRepositories,m.run.repositories||[],inputBaselines,reservation);
+      // An ordinary turn in the project folder uses no repository version: nothing compares it and the role is not told it.
+      const needsVersion=localRoot=>Boolean(inputBaselines.length||m.run.sourceInputs?.length||tellsRepositoryVersion({cwd:folder,projectRoot:m.run.projectRoot??m.project.root},localRoot));
+      let inputRepositoryVersions=await inspectExecutionInput(executionRepositories,m.run.repositories||[],inputBaselines,reservation,needsVersion);
       const workspaceRunId = continued ? continued.workspaceRunId || continued.id : c.runId;
       emit(c.runId, 'status', { status: 'starting', workspace: folder, baseCommit, workspaceRunId, repositories:executionRepositories, projectScope:m.run.projectScope, ...(source ? { sourceWorkspace: source.workspace } : {}) });
       emit(c.runId,'status',{inputRepositoryVersions,inputVersionsObservedAt:new Date().toISOString()});
