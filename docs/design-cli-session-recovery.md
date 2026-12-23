@@ -33,11 +33,11 @@ Worker 在受管启动时记录 PID、操作系统启动标识、运行用户及
 
 “暂不处理”只关闭弹窗，继续等待；“停止旧 CLI 并继续”绑定当前核验快照和已有任务，不接受用户提供的任意 PID，也不创建新业务任务。点击时重新核对，进程／归属变化要求重新确认。确认并发合并，退出未能核实时仍等待。身份未知、设备离线时按钮不可用。
 
-Home 复用原 Room/Task/Run 和设备容量规则。常规派发先查询 Worker；最后一刻发生占用竞争时，Worker 保存等待，之后重发同一 launch 命令和 Run，不重做业务派工。停止或取消在异步核验期间也生效，不能因此重新执行或泄漏容量。隔离源码任务使用与正式派发相同的独立会话绑定。
+Home 复用原 Room/Task/Run 和设备容量规则。同一会话最近一轮已干净结束（终态、未失联、进程留作复用或已确认退出；仅 `processSettled` 不算，CLI 退出后子进程可能仍在）时直接派发，不先询问 Worker；其余情况派发前先查询 Worker。Worker 收到派发时和交付输入前各核对一次，不受 Home 判断影响。Worker 发现占用时，Worker 保存等待，之后重发同一 launch 命令和 Run，不重做业务派工。停止或取消在异步核验期间也生效，不能因此重新执行或泄漏容量。隔离源码任务使用与正式派发相同的独立会话绑定。
 
 ## Admission probing
 
-Ordinary queued tasks query occupancy only after role availability, workspace, capacity and other Room admission gates pass. Each queue scan probes the first task for an identical recovery target (including project, role, device, native/platform session and prior/current Run); later tasks defer without reusing another task's result, fingerprint or consent. Different targets may progress independently. The existing five-second per-task cooldown is unchanged. Accepted launches deferred by a last-moment occupancy race retain their separate retry path, and the Worker still rechecks live ownership before launch.
+A task is dispatched without a probe when the session's last turn ended cleanly, no earlier queued task waits for the same target, and the task has no open occupancy record. Other queued tasks query occupancy only after role availability, workspace, capacity and other Room admission gates pass. Each queue scan probes the first task for an identical recovery target (including project, role, device, native/platform session and prior/current Run); later tasks defer without reusing another task's result, fingerprint or consent. Different targets may progress independently. The existing five-second per-task cooldown is unchanged. Accepted launches deferred by a last-moment occupancy race retain their separate retry path, and the Worker still rechecks live ownership before launch.
 
 A retry accepted after `CLI_RECOVERY_WAIT` emits an ordered `starting` event that explicitly clears `cliRecoveryWait`, the current recovery detail and that wait's error on both Worker and Home. This transition is limited to recovery acceptance, not every successful event. Fresh occupancy, failures and cancellation still produce their own subsequent status; existing sequence and terminal-result guards remain unchanged. Historical terminal records are not rewritten by this transition.
 

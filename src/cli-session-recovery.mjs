@@ -11,7 +11,8 @@ const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 const processRows=()=>execFileSync('ps',['-axo','pid=,ppid=,pgid='],{encoding:'utf8',timeout:3000,maxBuffer:1024*1024}).trim().split('\n').map(line=>line.trim().split(/\s+/).map(Number));
 const exec=promisify(execFile);
 
-/** A retired driver's PGID can be reused. Completion alone never releases a retained driver or a tracked child. */
+/** A retired driver's PGID can be reused. Completion alone never releases a retained driver or a tracked child.
+ * The store's openDriver condition leaves out exactly these retired Runs; change both together. */
 function needsGroupCheck(run){
   const proof=run.processIdentity;
   if(!proof?.pid||proof.pgid!==proof.pid)return false;
@@ -95,9 +96,7 @@ export class CliSessionRecovery {
   constructor({db,warmSessions,activeSessions,emit,identity=terminalProcessIdentity,stop=stopVerifiedDriver,rows=processRows,processFacts=driverProcessFacts}){Object.assign(this,{db,warmSessions,activeSessions,emit,identity,stop,rows,processFacts});this.pending=new Map();}
   records(binding){
     if(!binding?.projectId||!binding.roleId||!binding.taskId)throw Error(tr('cliRecovery.bindingChanged'));
-    return this.db.list('runs').filter(run=>run.id!==binding.runId&&run.projectId===binding.projectId&&run.roleId===binding.roleId
-      &&(binding.nativeSessionId?run.nativeSession?.id===binding.nativeSessionId:run.id===binding.priorRunId)
-      &&(!binding.roleSessionId||!run.roleSessionId||run.roleSessionId===binding.roleSessionId));
+    return this.db.openDriverRuns(binding);
   }
   /** Retire a stale record without signalling the process now occupying that PID. */
   retire(run){

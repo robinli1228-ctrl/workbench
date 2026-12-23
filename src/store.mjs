@@ -35,6 +35,12 @@ const pendingMetadataCleanup = "json_extract(data,'$.detection')='metadata' AND 
 const chatTask = "json_extract(data,'$.origin')='chat' AND json_extract(data,'$.status') IN ('ready','in_progress')";
 const schedulableRequest = "json_extract(data,'$.status') IN ('queued','waiting_call','waiting_delivery')";
 const pendingCallResult = "json_extract(data,'$.status') IN ('running','queued')";
+// Runs whose native driver could still exist. Left out: finished turns whose own driver is recorded as exited with nothing left to
+// track, the same rule as needsGroupCheck in cli-session-recovery.mjs. Anything incomplete or unusual stays in.
+const openDriver = `COALESCE(json_extract(data,'$.status') IN ('succeeded','failed','interrupted') AND json_extract(data,'$.driverState')='exited'
+  AND json_type(data,'$.processSettled')='true' AND json_type(data,'$.runtimeRetained')='false' AND json_type(data,'$.pid')='null'
+  AND (json_extract(data,'$.processIdentity.pid') IS NULL OR json_extract(data,'$.previousPid')=json_extract(data,'$.processIdentity.pid'))
+  AND COALESCE(json_array_length(data,'$.driverStopProcesses'),0)=0,0)=0`;
 const unresolvedRecovery = "COALESCE(json_extract(data,'$.state'),'')!='resolved'";
 const isolatedRun = "COALESCE(json_extract(data,'$.execution.isolated'),0) NOT IN (0,'')";
 const pendingCommand = "COALESCE(json_extract(data,'$.acked'),0) IN (0,'')";
@@ -97,7 +103,8 @@ export class Store {
       CREATE INDEX IF NOT EXISTS records_pending_approvals ON records(id) WHERE kind='approvals' AND json_extract(data,'$.status')='pending';
       CREATE INDEX IF NOT EXISTS records_launch_run ON records(json_extract(data,'$.runId')) WHERE kind='commands' AND json_extract(data,'$.type')='launch';
       CREATE INDEX IF NOT EXISTS records_pending_commands ON records(id) WHERE kind='commands' AND ${pendingCommand};
-      CREATE INDEX IF NOT EXISTS records_native_driver_read ON records(json_extract(data,'$.projectId'),json_extract(data,'$.roleId'),json_extract(data,'$.nativeSession.id')) WHERE kind='runs';`);
+      CREATE INDEX IF NOT EXISTS records_native_driver_read ON records(json_extract(data,'$.projectId'),json_extract(data,'$.roleId'),json_extract(data,'$.nativeSession.id')) WHERE kind='runs';
+      CREATE INDEX IF NOT EXISTS records_open_drivers ON records(json_extract(data,'$.projectId'),json_extract(data,'$.roleId'),json_extract(data,'$.nativeSession.id')) WHERE kind='runs' AND ${openDriver};`);
   }
   get(kind, id) { const r = this.db.prepare('SELECT data FROM records WHERE kind=? AND id=?').get(kind, id); return r ? this.decodeRecord(kind,r.data) : null; }
   /** Run input archives remain ordinary mutable records to callers, with bodies decoded only on access. */
@@ -168,6 +175,15 @@ export class Store {
     if(binding.roleSessionId){conditions.push("(json_extract(data,'$.roleSessionId') IS NULL OR json_extract(data,'$.roleSessionId')=?)");params.push(binding.roleSessionId);}
     const rows=this.db.prepare(`SELECT data FROM records INDEXED BY records_native_driver_read WHERE ${conditions.join(' AND ')} ORDER BY rowid DESC LIMIT ?`).all(...params,limit+1);
     return {records:rows.slice(0,limit).reverse().map(r=>this.decodeRecord('runs',r.data)),partial:rows.length>limit};
+  }
+  /** Every earlier Run of one role session whose driver may still exist, oldest first; its long finished history is not read. */
+  openDriverRuns(binding) {
+    const matches=run=>run.id!==binding.runId&&run.projectId===binding.projectId&&run.roleId===binding.roleId
+      &&(!binding.roleSessionId||!run.roleSessionId||run.roleSessionId===binding.roleSessionId);
+    if(!binding.nativeSessionId)return [this.get('runs',binding.priorRunId||'')].filter(run=>run&&matches(run));
+    return this.db.prepare(`SELECT data FROM records INDEXED BY records_open_drivers WHERE kind='runs' AND ${openDriver}
+      AND json_extract(data,'$.projectId')=? AND json_extract(data,'$.roleId')=? AND json_extract(data,'$.nativeSession.id')=? ORDER BY rowid`)
+      .all(binding.projectId,binding.roleId,binding.nativeSessionId).map(r=>this.decodeRecord('runs',r.data)).filter(matches);
   }
   /** Poll only live scheduling candidates; unknown Run states still reserve capacity, and history stays intact. */
   activeRuns(nodeId) {
