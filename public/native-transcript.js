@@ -2,7 +2,7 @@ import {copyText} from './role-icons.js';
 /** Session transcript rendering: one activity line per turn (expandable steps), file chips with a preview sheet, and a single working line.
  * Pure DOM helpers; the data still comes from the turn events (live-scene rows) that the Sessions page already loads. */
 import {stripAnsi} from './run-log-data.js';
-import {formatElapsed} from './elapsed.js';
+import {elapsedEl,formatElapsed} from './elapsed.js';
 import {simplifiedCliOutput} from './output-language.js';
 
 const el=(tag,cls,text)=>{const n=document.createElement(tag);if(cls)n.className=cls;if(text!==undefined)n.textContent=text;return n;};
@@ -297,6 +297,14 @@ export function activityBlock({steps,notes=[],t,live=false,duration='',open=fals
  for(const note of noteRows(notes,t)){const row=el('div',`nt-step is-${note.kind}`);const head=el('div','nt-step-head is-static');head.append(stepIcon(note.kind),el('span','nt-step-target',note.text));if(note.at)head.append(el('span','nt-step-time',clock(note.at)));if(note.count>1)head.append(el('span','nt-step-count',`\u00d7${note.count}`));row.append(head);list.append(row);}
  box.append(list);return list;};
  if(open)ensureList();
+ box.steps=steps;
+ // Kept while the same list is drawn again from newer data: opened steps and previews show the newest output, times go on.
+ box.renew=next=>steps.forEach((step,i)=>{
+  Object.assign(step,next[i]);const row=list?.children[i],when=row?.querySelector('.nt-step-time'),shown=row?.querySelector('.nt-detail');
+  if(when)when.textContent=stepTimeText(step,t);if(!shown)return;
+  const detail=stepDetail(step,t);if(detail.outerHTML===shown.outerHTML)return;
+  const scrolled=[...shown.children].map(node=>node.scrollTop);shown.replaceWith(detail);[...detail.children].forEach((node,j)=>{if(scrolled[j])node.scrollTop=scrolled[j];});
+ });
  box.addEventListener('toggle',()=>{if(box.open)ensureList();onToggle?.(box.open);});
  return box;
 }
@@ -328,9 +336,10 @@ export function taskBlock(turn,t,{live=false}={}){
    // Claude words progress as "Running <step>"; the state at the end already says it runs.
    const activity=String(x.activity||'').replace(/^Running\s+/,'');
    if(state==='running'&&activity){const now=el('span','nt-task-activity',activity);now.title=activity;row.append(now);}
-   const took=state==='running'?elapsedText(x.startedAt):Number.isFinite(x.durationMs)?elapsedText(0,x.durationMs):x.endedAt?elapsedText(x.startedAt,new Date(x.endedAt).getTime()):'';
+   const ticking=state==='running'?elapsedEl(el,x.startedAt,''):null;
+   const took=state==='running'?'':Number.isFinite(x.durationMs)?elapsedText(0,x.durationMs):x.endedAt?elapsedText(x.startedAt,new Date(x.endedAt).getTime()):'';
    const label=t(state==='running'?'Running':state==='completed'?'Finished':state==='failed'?'Failed':state==='unknown'?'Status unknown':'Stopped');
-   const end=el('span','nt-task-state');if(state==='running')end.append(el('span','nt-pulse'));end.append(el('span','',took?`${label} \u00b7 ${took}`:label));row.append(end);
+   const end=el('span','nt-task-state');if(state==='running')end.append(el('span','nt-pulse'));const text=el('span','',ticking||took?`${label} \u00b7 ${took}`:label);if(ticking)text.append(ticking);end.append(text);row.append(end);
    box.append(row);
   }
   return box;

@@ -78,6 +78,11 @@ export function nativeTurnRows(db,{nodeId,runtime,sessionId,clientTurnId,active=
  return db.db.prepare(`SELECT data FROM records WHERE ${clauses.join(' AND ')} ORDER BY rowid DESC LIMIT ?`).all(...params,limit).map(r=>JSON.parse(r.data));
 }
 
+/** The same turns as nativeTurnRows, newest first, without parsing their bodies. */
+export function nativeTurnIds(db,{nodeId,runtime,sessionId,limit=50}){
+ return db.db.prepare("SELECT id FROM records WHERE kind='nativeTurns' AND json_extract(data,'$.nodeId')=? AND json_extract(data,'$.runtime')=? AND json_extract(data,'$.sessionId')=? ORDER BY rowid DESC LIMIT ?").all(nodeId,runtime,sessionId,limit).map(r=>r.id);
+}
+
 /** Pure reducer shared by Home and tests: ordered process events plus a reply text and coarse phase. */
 export function applyNativeTurnEvent(turn,event){
  if(!turn||!event)return turn;
@@ -173,14 +178,29 @@ export function nativeTurnView(turn){
 
 /** Home side: validation, idempotent creation, occupancy checks, attachment binding and event intake. */
 export class NativeTurnsHome{
- constructor({db,send,online,change,assertIdle,attachments=null,leases=null,gitCredential=null,fsFenced=()=>false,projectNotesFor=()=>''}){Object.assign(this,{db,send,online,change,assertIdle,attachments,leases,gitCredential,fsFenced,projectNotesFor});db.db.exec("CREATE INDEX IF NOT EXISTS native_turn_session ON records(json_extract(data,'$.nodeId'),json_extract(data,'$.runtime'),json_extract(data,'$.sessionId')) WHERE kind='nativeTurns'; CREATE INDEX IF NOT EXISTS native_turn_client ON records(json_extract(data,'$.clientTurnId')) WHERE kind='nativeTurns';");
+ constructor({db,send,online,change,output=()=>{},assertIdle,attachments=null,leases=null,gitCredential=null,fsFenced=()=>false,projectNotesFor=()=>''}){Object.assign(this,{db,send,online,change,output,assertIdle,attachments,leases,gitCredential,fsFenced,projectNotesFor});
+  // Every write of a turn gets the next number, so a page that has read the session once is sent only the turns written since.
+  this.epoch=randomUUID().slice(0,8);this.writes=0;this.written=new Map();db.addRecordListener?.((kind,id)=>{if(kind==='nativeTurns')this.written.set(id,++this.writes);});
+  db.db.exec("CREATE INDEX IF NOT EXISTS native_turn_session ON records(json_extract(data,'$.nodeId'),json_extract(data,'$.runtime'),json_extract(data,'$.sessionId')) WHERE kind='nativeTurns'; CREATE INDEX IF NOT EXISTS native_turn_client ON records(json_extract(data,'$.clientTurnId')) WHERE kind='nativeTurns';");
   // Sidebar reads must not parse finished turns' event bodies on every workspace refresh.
   db.db.exec("CREATE INDEX IF NOT EXISTS native_turn_active ON records(id) WHERE kind='nativeTurns' AND json_extract(data,'$.status') IN ('starting','running','stopping')");
   // The left list also marks a session whose turn waits for the user's answer.
   db.db.exec("CREATE INDEX IF NOT EXISTS native_turn_live ON records(id) WHERE kind='nativeTurns' AND json_extract(data,'$.status') IN ('starting','running','waiting_user','stopping')");
  }
  static owner(nodeId){return `native:${nodeId}`;}
- list(nodeId,runtime,sessionId){let bytes=0;return nativeTurnRows(this.db,{nodeId,runtime,sessionId}).map(t=>{let view=nativeTurnView(t);bytes+=Buffer.byteLength(JSON.stringify(view));if(bytes>2*1024*1024)view={...view,events:[],text:view.text.slice(-4000),replyRanges:[],truncated:true};return view;}).reverse();}
+ list(nodeId,runtime,sessionId){return this.views(nativeTurnRows(this.db,{nodeId,runtime,sessionId}));}
+ /** Newest first in, oldest first out; what goes beyond 2 MB in total keeps its place without its events. */
+ views(rows){let bytes=0;return rows.map(t=>{let view=nativeTurnView(t);bytes+=Buffer.byteLength(JSON.stringify(view));if(bytes>2*1024*1024)view={...view,events:[],text:view.text.slice(-4000),replyRanges:[],truncated:true};return view;}).reverse();}
+ /**
+  * The session's turns for the page. With the cursor of an earlier read of this Home process: `order` names every turn the full
+  * list would hold, `items` carries only those written since; the page keeps the others. Without one, or after a restart: all.
+  */
+ read(nodeId,runtime,sessionId,since=null){
+  const cursor=`${this.epoch}.${this.writes}`,known=typeof since==='string'&&since.startsWith(`${this.epoch}.`)?Number(since.slice(this.epoch.length+1)):NaN;
+  if(!Number.isSafeInteger(known)||known<0||known>this.writes)return {items:this.list(nodeId,runtime,sessionId),cursor};
+  const ids=nativeTurnIds(this.db,{nodeId,runtime,sessionId});
+  return {items:this.views(ids.filter(id=>(this.written.get(id)||0)>known).map(id=>this.db.get('nativeTurns',id))),order:ids.reverse(),cursor};
+ }
  active(nodeId,runtime,sessionId){return nativeTurnRows(this.db,{nodeId,runtime,sessionId,active:true,limit:1})[0];}
  process(nodeId,runtime,sessionId){const p=this.db.get('nativeTakeovers',sessionKey(nodeId,runtime,sessionId));return this.leases&&p?.leaseId?this.leases.held(p.leaseId):p?.status==='open';}
  /** A finished turn is not permission to reuse an exiting process; only its matching lease closure releases the queue. */
@@ -473,6 +493,8 @@ export class NativeTurnsHome{
   }
   if(['supplement','supplement_failed'].includes(m.event?.kind)){const next=this.supplemented(turn,m.event);if(next!==turn)this.db.put('nativeTurns',next);this.change();return true;}
   const next=applyNativeTurnEvent(turn,m.event);if(next!==turn)this.db.put('nativeTurns',next);
+  // A step of a running reply changes nothing on other pages (no `change`): only a page showing this session reads its turns again.
+  if(next!==turn)this.output(sessionKey(nodeId,turn.runtime,turn.sessionId));
   if(next.handoffId&&next.inputDeliveryState==='accepted')this.db.put('nativeHandoffDeliveries',{id:`${nodeId}/${next.handoffId}/${turn.sessionId}`,nodeId,runtime:turn.runtime,sessionId:turn.sessionId,handoffId:next.handoffId,deliveredAt:now()});
   // Only explicit input acceptance proves delivery: interruption can also happen before any input is sent.
   // The version this turn carried is what the session now has; a newer one (notes edited since) is sent with the next turn.

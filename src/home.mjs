@@ -213,7 +213,7 @@ for (const run of db.activeRuns().filter(r => !terminal.has(r.status))) db.put('
 const sockets = new Map();
 const reconnectingNodes = new Set();
 /** Sessions-page takeover hook (src/native-turns-home.mjs). */
-const nativeTurns=createHomeNativeTurns({db,fsFenced,dataDir:data,send:(nodeId,payload)=>{if(!reconnectingNodes.has(nodeId))send(sockets.get(nodeId),{...payload,language:getLanguage()});},online:id=>sockets.get(id)?.readyState===1&&!reconnectingNodes.has(id),change:()=>change(),busy:(projectId,nodeId)=>sourceSync.busy(projectId,nodeId),sessionRecord:ownedNativeSession,
+const nativeTurns=createHomeNativeTurns({db,fsFenced,dataDir:data,send:(nodeId,payload)=>{if(!reconnectingNodes.has(nodeId))send(sockets.get(nodeId),{...payload,language:getLanguage()});},online:id=>sockets.get(id)?.readyState===1&&!reconnectingNodes.has(id),change:()=>change(),output:session=>nativeOutput(session),busy:(projectId,nodeId)=>sourceSync.busy(projectId,nodeId),sessionRecord:ownedNativeSession,
   // A hosting account becomes the Basic-auth header for the session's own repository only: the account picked for the session,
   // or else the one whose space owns the folder's HTTPS remote. SSH remotes keep the device's key, a repository in nobody's
   // space gets no token, and a session set to the device's own credentials stays that way.
@@ -251,6 +251,13 @@ const flushRunOutputs=()=>{runOutputTimer=null;if(!runOutputs.size)return;
   const frame=`event: run-output\ndata: ${JSON.stringify({runs:[...runOutputs].map(([runId,seq])=>({runId,seq}))})}\n\n`;runOutputs.clear();
   for(const r of viewers)r.write(frame);};
 const runOutput=(runId,seq)=>{runOutputs.set(runId,Math.max(seq,runOutputs.get(runId)||0));if(!runOutputTimer){runOutputTimer=setTimeout(flushRunOutputs,100);runOutputTimer.unref();}};
+// The same for replies on the Sessions page: pages are told which sessions got something new, and one showing such a session
+// reads its changed turns.
+let nativeOutputTimer=null;const nativeOutputs=new Set();
+const flushNativeOutputs=()=>{nativeOutputTimer=null;
+  const frame=`event: native-output\ndata: ${JSON.stringify({sessions:[...nativeOutputs]})}\n\n`;nativeOutputs.clear();
+  for(const r of viewers)r.write(frame);};
+const nativeOutput=session=>{nativeOutputs.add(session);if(!nativeOutputTimer){nativeOutputTimer=setTimeout(flushNativeOutputs,100);nativeOutputTimer.unref();}};
 // Token and context usage come with nearly every step and only feed counters: pages re-read for them at most every 5 seconds.
 const usageChanged=()=>{if(!usageTimer){usageTimer=setTimeout(change,5000);usageTimer.unref();}};
 const send = (ws, payload) => { if (ws?.readyState === 1) ws.send(JSON.stringify(payload)); };

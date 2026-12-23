@@ -489,7 +489,9 @@ test('the turns route reports the queue state and takes pause, order and withdra
   const hook = createHomeNativeTurns({ db, dataDir: dir, send() {}, online: () => true, change() {} }), turns = hook.turns;
   const call = async (method, path, payload = {}) => {
     let out = null; const url = new URL(`http://h${path}`);
-    const handled = await hook.http({ method }, {}, { pathname: url.pathname, url, json: (res, value) => { out = value; }, body: async () => payload });
+    // The turns read is sent by the route itself (compressed for browsers that take it), everything else through json().
+    const res = { writeHead() {}, end(bytes) { out = JSON.parse(bytes); } };
+    const handled = await hook.http({ method, headers: {} }, res, { pathname: url.pathname, url, json: (res, value) => { out = value; }, body: async () => payload });
     assert.equal(handled, true); return out;
   };
   const send = (id, text) => turns.create('n1', worker, { runtime: 'claude', sessionId: SID, clientTurnId: id, text });
@@ -498,6 +500,9 @@ test('the turns route reports the queue state and takes pause, order and withdra
   assert.deepEqual((await read()).queue, { paused: false });
   assert.equal((await call('POST', '/api/native-sessions/n1/turns/queue', { runtime: 'claude', sessionId: SID, paused: true })).queue.paused, true);
   assert.deepEqual((await read()).queue, { paused: true });
+  const { cursor, items } = await read(); assert.equal(items.length, 3);
+  const since = await call('GET', `/api/native-sessions/n1/turns?runtime=claude&sessionId=${SID}&since=${cursor}`);
+  assert.deepEqual([since.items, since.order], [[], items.map(x => x.id)]); assert.deepEqual(since.queue, { paused: true });
   const ordered = await call('POST', '/api/native-sessions/n1/turns/queue', { runtime: 'claude', sessionId: SID, order: [c.id, b.id] });
   assert.deepEqual(ordered.items.map(x => x.prompt), ['third', 'second']);
   assert.equal((await call('POST', `/api/native-sessions/n1/turns/${b.id}/withdraw`)).withdrawn, true);
