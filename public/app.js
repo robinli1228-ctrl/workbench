@@ -50,6 +50,7 @@ import { formatGitVersionStatus, formatProjectGitSummary } from './git-version.j
 import { runTimeline, runTasks, formatTokenMillions, partitionRunLog, displayRunInput, contextUsageLabel, mergeRunEvents, shouldShowFinalResult, toolStatusLabel, stripAnsi, taskRunDisplayStatus } from './run-log-data.js';
 import {createWorkspaceInspector,initWorkspaceColumns} from './workspace-inspector.js';
 import {applyStateUpdate} from './state-data.js';
+import {createLiveUpdates,createHiddenTurn} from './live-updates.js';
 import { TOKEN_KEY, readApiToken, saveApiToken } from './browser-token.js';
 import { elapsedEl, startElapsedTicker } from './elapsed.js';
 import { createBackNavigation } from './back-navigation.js';
@@ -58,7 +59,6 @@ const DRAFT_KEY = 'agent-workbench.drafts';
 const COMMAND_KEY = 'agent-workbench.commands';
 const POLL_INTERVAL = 10_000;
 const STATE_REQUEST_TIMEOUT = 20_000;
-const SSE_RETRY_INTERVAL = 15_000;
 
 const dom = {
   connectionNote: document.querySelector('#connection-note'),
@@ -112,9 +112,7 @@ const app = {
   detailRunId: null,
   loadedRunId: null,
   detailError: '',
-  eventSource: null,
   pollTimer: null,
-  sseRetryTimer: null,
   requestVersion: 0,
   loadingState: false,
   lastStateAt: null,
@@ -707,8 +705,10 @@ async function refreshState({ quiet = false, background = false } = {}) {
     // login ends. A share link's guest (its cookie can outlive the owner's login in one browser) keeps nothing instead.
     if(!app.ownerMarked){app.ownerMarked=true;void accessSession().then(session=>{if(session?.owner)markOwnerPage(session.until);else if(session)void bootClear();});}
     saveStateLater();
+    // A failed read had turned the slow re-read on beside a working stream.
+    if(live.connected())stopPolling();
     setConnection(t('Connected · {mode}', {
-      mode: t(app.token ? 'Token auth · 10 s polling' : app.pollTimer ? '10 s polling' : 'Live updates')
+      mode: t(live.connected() ? 'Live updates' : '10 s polling')
     }), 'connected');
   } catch (error) {
     if(generation!==app.stateGeneration)return;
@@ -718,7 +718,7 @@ async function refreshState({ quiet = false, background = false } = {}) {
     if (!app.lastStateAt) for (const node of document.querySelectorAll('#project-list > .list-skeleton, #chat-feed > .chat-skeleton')) node.remove();
     setError(error.message);
     setConnection('Home connection failed');
-    // SSE may stay open without another change event, so failed reads also need the polling fallback.
+    // The stream may stay open without another change event, so failed reads also need the polling fallback.
     startPolling();
   } finally {
     app.loadingState = false;
@@ -2297,24 +2297,49 @@ function formValues(form) {
   return Object.fromEntries(new FormData(form).entries());
 }
 
-/** EventSource cannot set auth headers; when a Token exists, switch explicitly to a single polling channel. */
-function connectUpdates() {
-  disconnectUpdates();
-  if (app.token) {
+/** Home announces changes over one stream; the ten-second re-read only covers the time without it. */
+const live = createLiveUpdates({
+  token: () => app.token,
+  // Home sends "change" as soon as a stream opens, so what was missed meanwhile is read right away.
+  onOpen: stopPolling,
+  onEvent({ event, data }) {
+    if (event === 'change') void refreshState({ quiet: true, background: true });
+    // A role's new output steps: only the runs on screen fetch their new events (live card, full-screen view, run details);
+    // nothing else is re-read or redrawn, so typing is not held up by a page redraw on every step.
+    if (event !== 'run-output') return;
+    let runs=[];try{runs=JSON.parse(data).runs;}catch{return;}
+    if(!Array.isArray(runs))return;
+    for(const item of runs){
+      if(typeof item?.runId!=='string'||!Number.isSafeInteger(item.seq))continue;
+      if(!nativeSessionUI.active())room.liveOutput(item.runId,item.seq);
+      if(dom.runDialog.open&&getDetailRun(getCurrentTask()?.id)?.id===item.runId)followRunDetails();
+    }
+  },
+  onDown(failures) {
     startPolling();
-    setConnection('Syncing Home…');
-    return;
+    // One retry a second later usually brings it back; only a longer interruption is worth a word.
+    if (failures > 1) setConnection('Live connection interrupted · 10 s polling');
   }
-  startSse();
+});
+const hiddenTurn = createHiddenTurn(() => live.start());
+// The installed app's window shows the attention badge while hidden, so it does not queue behind ordinary tabs.
+const appWindow = matchMedia('(display-mode: standalone)').matches || Boolean(window.WorkbenchApp);
+let hideTimer = null;
+
+function connectUpdates() {
+  live.stop();
+  startPolling();
+  followVisibility();
 }
 
-function disconnectUpdates() {
-  app.eventSource?.close();
-  app.eventSource = null;
-  clearInterval(app.pollTimer);
-  app.pollTimer = null;
-  clearTimeout(app.sseRetryTimer);
-  app.sseRetryTimer = null;
+/** In view: live. Hidden: live only if this is the one hidden tab that may be, otherwise the slow re-read. */
+function followVisibility() {
+  clearTimeout(hideTimer);
+  if (document.visibilityState !== 'hidden' || appWindow) { hiddenTurn.end(); live.start(); live.wake(); return; }
+  hiddenTurn.wait();
+  if (hiddenTurn.mine()) { live.start(); return; }
+  // Two seconds to get the turn, or to be looked at again: switching tabs does not cost a reconnect each time.
+  hideTimer = setTimeout(() => { if (!hiddenTurn.mine()) { live.stop(); startPolling(); } }, 2000);
 }
 
 function startPolling() {
@@ -2322,46 +2347,17 @@ function startPolling() {
   app.pollTimer = setInterval(() => refreshState({ quiet: true, background: true }), POLL_INTERVAL);
 }
 
+function stopPolling() {
+  clearInterval(app.pollTimer);
+  app.pollTimer = null;
+}
+
 /** A resumed PWA must verify its data immediately; this does not reload the page or discard drafts. */
 function refreshAfterActivation() {
+  live.wake();
   // The opening read comes after the saved copy is drawn (below), so it can ask Home only for what changed since.
   if (document.visibilityState === 'hidden' || !app.opened) return;
   void refreshState();
-}
-
-function startSse() {
-  if (app.token || app.eventSource) return;
-  const source = new EventSource('/api/events');
-  app.eventSource = source;
-  source.addEventListener('open', () => {
-    clearInterval(app.pollTimer);
-    app.pollTimer = null;
-    void refreshState();
-  });
-  source.addEventListener('change', () => refreshState({ quiet: true, background: true }));
-  // A role's new output steps: only the runs on screen fetch their new events (live card, full-screen view, run details);
-  // nothing else is re-read or redrawn, so typing is not held up by a page redraw on every step.
-  source.addEventListener('run-output', event => {
-    let runs=[];try{runs=JSON.parse(event.data).runs;}catch{return;}
-    if(!Array.isArray(runs))return;
-    for(const item of runs){
-      if(typeof item?.runId!=='string'||!Number.isSafeInteger(item.seq))continue;
-      if(!nativeSessionUI.active())room.liveOutput(item.runId,item.seq);
-      if(dom.runDialog.open&&getDetailRun(getCurrentTask()?.id)?.id===item.runId)followRunDetails();
-    }
-  });
-  source.onerror = () => {
-    source.close();
-    if (app.eventSource === source) app.eventSource = null;
-    setConnection('Live connection interrupted · 10 s polling');
-    startPolling();
-    if (!app.sseRetryTimer) {
-      app.sseRetryTimer = setTimeout(() => {
-        app.sseRetryTimer = null;
-        startSse();
-      }, SSE_RETRY_INTERVAL);
-    }
-  };
 }
 
 
@@ -2603,7 +2599,9 @@ dom.projectForm.addEventListener('submit', async (event) => {
   }
 });
 
-window.addEventListener('beforeunload', disconnectUpdates);
+// Not beforeunload: opening an iTerm link fires that too, and the page stays.
+window.addEventListener('pagehide', () => { live.stop(); stopPolling(); hiddenTurn.end(); });
+window.addEventListener('pageshow', event => { if (event.persisted) connectUpdates(); });
 
 /* Language setting: i18n.js owns the choice (localStorage 'wb.language'); Home keeps a copy via GET/PUT /api/language. */
 const languageSelect = document.querySelector('#language-select');
@@ -2634,6 +2632,7 @@ window.addEventListener('focus', refreshAfterActivation);
 window.addEventListener('online', refreshAfterActivation);
 window.addEventListener('pageshow', refreshAfterActivation);
 document.addEventListener('visibilitychange', refreshAfterActivation);
+document.addEventListener('visibilitychange', followVisibility);
 connectUpdates();
 // Opening the page: the copy of the last view saved in this browser is drawn at once (for the chat this tab opens at, or
 // the saved one when the tab has no place yet), then Home is asked for what changed since. A failed read keeps the copy
