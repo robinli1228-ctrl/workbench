@@ -55,13 +55,20 @@ export async function resolveExecutionRepositories({workspace,projectRoot,reposi
   return result;
 }
 
-/** One local startup snapshot; bound HEAD is a comparison, never a replacement for the actual execution version. */
-export async function inspectExecutionInput(repositories,boundRepositories=[],baselines=[],preparation) {
-  const read=preparation?.read ?? directRead;
-  const inspected=await inspectExecutionRepositories(repositories.filter(repo=>repo.localRoot),preparation),result=[];
+/**
+ * One local startup snapshot; bound HEAD is a comparison, never a replacement for the actual execution version.
+ * Reading a version starts several git processes, so `needsVersion` says, by real folder, where something uses it; the others are
+ * listed by path only.
+ */
+export async function inspectExecutionInput(repositories,boundRepositories=[],baselines=[],preparation,needsVersion=()=>true) {
+  const read=preparation?.read ?? directRead,roots=new Map(),result=[];
+  for(const repo of repositories)if(repo.localRoot)roots.set(repo.id,await read('resolve input folder',()=>realpath(repo.localRoot),repo.localRoot));
+  const used=repo=>roots.has(repo.id)&&needsVersion(roots.get(repo.id));
+  const inspected=await inspectExecutionRepositories(repositories.filter(used),preparation);
   for(const repo of repositories) {
+    const localRoot=roots.get(repo.id)||null;
+    if(localRoot&&!used(repo)) {result.push({id:repo.id,key:repo.key,localRoot});continue;}
     const value=inspected.find(item=>item.id===repo.id),binding=boundRepositories.find(item=>item.id===repo.id);
-    const localRoot=repo.localRoot?await read('resolve input folder',()=>realpath(repo.localRoot),repo.localRoot):null;
     const boundRoot=binding?.localRoot?await read('resolve bound folder',()=>realpath(binding.localRoot),binding.localRoot):null;
     const boundCommit=boundRoot===localRoot?value?.commit||null:boundRoot?await read('read bound Git revision',()=>git(boundRoot,['rev-parse','HEAD'],preparation?.signal).catch(()=>null),boundRoot):null;
     result.push({id:repo.id,key:repo.key,...value,localRoot,commit:value?.commit||null,dirty:value?.dirty??null,

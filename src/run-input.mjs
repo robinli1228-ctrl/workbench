@@ -3,6 +3,10 @@ import { executionText as tr, traditionalInput, sentText } from './input-languag
 import {customExecutionPrompt,retiredCommandGuidance} from './platform-prompts.mjs';
 import {relative,isAbsolute,resolve} from 'node:path';
 
+const outsideFolder=(cwd,path)=>{const rel=relative(cwd,path);return rel==='..'||rel.startsWith('../')||rel.startsWith('..\\')||isAbsolute(rel);};
+/** A turn is told a repository's version only for a working copy, or for a repository outside its working folder. */
+export const tellsRepositoryVersion=({cwd,projectRoot},localRoot)=>resolve(cwd)!==resolve(projectRoot||cwd)||outsideFolder(cwd,localRoot);
+
 /**
  * The environment block names only what the model cannot assume. A project directory at its own HEAD needs one line;
  * otherwise each repository is listed with its path, and, outside the project directory, its version: the version
@@ -12,18 +16,17 @@ import {relative,isAbsolute,resolve} from 'node:path';
 export function executionEnvironmentHint({cwd,projectRoot,boundary,repositories=[],inputRepositoryVersions=[],sharedDocs=null,readOnly=false,assigned=false,concurrentRoles=null,materials=null}) {
   const short=value=>String(value||'').slice(0,12);
   const atRoot=resolve(cwd)===resolve(projectRoot||cwd);
-  const outside=path=>{const rel=relative(cwd,path);return rel==='..'||rel.startsWith('../')||rel.startsWith('..\\')||isAbsolute(rel);};
   const lines=[atRoot?sentText('turnInput.envProjectIsCwd',{root:projectRoot||cwd,access:sentText(readOnly?'turnInput.envReadOnly':'turnInput.envWritable')})
     :[sentText('turnInput.envCwd',{cwd}),boundary].filter(Boolean).join('\n')];
   const versions=new Map(inputRepositoryVersions.map(v=>[v.id,v])),missing=[];
   const listed=inputRepositoryVersions.length?inputRepositoryVersions:repositories;
-  const listAll=!atRoot||listed.length>1||listed.some(r=>r.localRoot&&outside(r.localRoot));
+  const listAll=!atRoot||listed.length>1||listed.some(r=>r.localRoot&&outsideFolder(cwd,r.localRoot));
   for(const repo of listed) {
     const v=versions.get(repo.id)||repo;
     if(v.unavailable||!v.localRoot){missing.push(v.key||v.id);continue;}
     if(!listAll)continue;
     let detail='';
-    if(!atRoot||outside(v.localRoot)) {
+    if(tellsRepositoryVersion({cwd,projectRoot},v.localRoot)) {
       if(v.commit)detail+=sentText('turnInput.envRepoCommit',{commit:short(v.commit)});
       if(v.dirty)detail+=sentText('turnInput.envDirty');
       if(v.expectedCommit||assigned)detail+=sentText('turnInput.envPinned');
