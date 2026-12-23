@@ -506,7 +506,6 @@ async function command(m) {
         const prior=m.run.resumeNativeSession;
         if(!prior || prior.id!==m.run.resumeNativeSessionId || prior.runtime!==runtimeType || prior.user!==native.user || prior.home!==native.home)throw new Error(tr('worker.nativeSessionIdentityHasChanged'));
         await reservation.read('read native session history', () => findSessionHistory(prior,folder),folder);
-        await checkNativeDriver(m,reservation);
       }
       db.put('runtimeEnvironments',{id:c.runId,env:resumeEnvironment(wbEnv)});
       // File authorship without captured write evidence remains unknown; never block CLI input on a full-tree snapshot.

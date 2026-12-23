@@ -5,10 +5,19 @@ import {tr} from './i18n.mjs';
 import {taskConversationId} from './role-sessions.mjs';
 import {conversationIdOf,groupConversationIdOfSession} from './group-conversations.mjs';
 
+const terminal=new Set(['succeeded','failed','interrupted']);
+/**
+ * The Worker keeps this turn's CLI idle for reuse, or confirmed that it is gone. `processSettled` alone is not enough: a stopped or
+ * failed turn reports it when the CLI itself exits, while a child it started may still run.
+ */
+const endedCleanly=run=>Boolean(run)&&terminal.has(run.status)&&!run.controlLost&&(run.runtimeRetained===true||run.driverState==='exited');
+
 /** Check occupancy before normal dispatch, always targeting an existing task rather than creating work. */
 export class CliRecoveryHome {
   constructor({db,query,online,change}){Object.assign(this,{db,query,online,change});this.pending=new Map();this.decisions=new Map();this.stoppingTasks=new Set();}
-  binding(task){
+  binding(task){return this.target(task)?.binding||null;}
+  /** The recovery target of a task, with the last turn that ran in that session. */
+  target(task){
     if(!task||task.switchOperationId||!['ready','in_progress'].includes(task.status))return null;
     const run=this.db.get('runs',task.currentRunId||'');
     if(run&&(run.stopRequested||['stopping','succeeded','failed','interrupted'].includes(run.status)))return null;
@@ -23,9 +32,9 @@ export class CliRecoveryHome {
     const prior=this.db.get('runs',task.continuationRunId||session?.lastRunId||session?.activeRunId||'');
     if(!session?.nativeSessionId&&!prior?.nativeSession?.id)return null;
     if(session&&(session.nodeId!==role.nodeId||session.runtime!==role.runtime))return null;
-    return {taskId:task.id,projectId:task.projectId,roleId:role.id,nodeId:role.nodeId,roleSessionId:session?.id||null,
+    return {last:session?.lastRunId?this.db.get('runs',session.lastRunId):prior,binding:{taskId:task.id,projectId:task.projectId,roleId:role.id,nodeId:role.nodeId,roleSessionId:session?.id||null,
       nativeSessionId:run?.resumeNativeSessionId||session?.nativeSessionId||prior.nativeSession.id,priorRunId:task.continuationRunId||null,
-      ...(task.currentRunId?{runId:task.currentRunId}:{})};
+      ...(task.currentRunId?{runId:task.currentRunId}:{})}};
   }
   current(record){const binding=this.binding(this.db.get('tasks',record?.taskId));return binding&&JSON.stringify(binding)===JSON.stringify(record.binding);}
   reason(task){
@@ -34,11 +43,17 @@ export class CliRecoveryHome {
     if(record?.state==='ready'&&JSON.stringify(record.binding)===JSON.stringify(binding))return null;
     return record?.reason||tr('cliRecovery.checking');
   }
-  /** Probe only schedulable queue heads; defer duplicate targets without sharing task-bound results or consent. */
+  /**
+   * A clean end of the session's last turn starts the next one at once: asking first cost every start a network round trip, and
+   * the Worker checks again itself when the launch arrives and just before input. Otherwise probe only schedulable queue
+   * heads; defer duplicate targets without sharing task-bound results or consent, so later messages never overtake.
+   */
   scheduleReason(task,checked){
-    const binding=this.binding(task);if(!binding)return null;
+    const {binding,last}=this.target(task)||{};if(!binding)return null;
     const {taskId,...target}=binding,key=JSON.stringify(target);
     if(checked.has(key))return tr('cliRecovery.checking');
+    const record=this.db.get('cliRecoveries',task.id);
+    if(endedCleanly(last)&&(!record||record.state==='resolved'))return null;
     checked.add(key);void this.check(task);
     return this.reason(task);
   }
