@@ -52,6 +52,7 @@ import {MediaStreams,MEDIA_CACHE_CONTROL,cachedMediaAllowed} from './media-strea
 import {MediaCache} from './media-cache.mjs';
 import { RoleSteering } from './role-steering.mjs';
 import { queuedWaits, stampWaitSlots } from './coordination-wait.mjs';
+import { queuedSenders } from './queue-senders.mjs';
 import { WorkspaceStateFeed, workspaceScope, WORKSPACE_SUMMARY } from './workspace-state.mjs';
 import { pageSummaries } from './workspace-summaries.mjs';
 import { messageProgress, messageProgressView, reconcileCallResults } from './message-progress.mjs';
@@ -519,7 +520,7 @@ function snapshot(scope=null) {
   }
   // Keep fixed supervisors separate from editable work roles and hide the platform assistant.
   const supervisorIds=new Map(db.list('projects').filter(p=>!p.systemConfig&&p.supervisorRoleId).map(p=>[p.id,p.supervisorRoleId]));
-  return { [WORKSPACE_SUMMARY]:page?progress:null,version: tr('home.040ProjectWorkspace'), language: getLanguage(), capabilities: {nativeCatalogCache:1,roleSteering:2,groupSupplement:1,groupConversations:1,projectFolderShare:1,projectFolderBranch:1,projectTeamCopy:1,queueOrder:1,queuePause:1}, homePlatform: process.platform, queuedWaits: queuedWaits(db), projects: db.list('projects').filter(p => !p.systemConfig), projectCopies:db.list('projectCopyOperations').map(projectCopyView), conversations:db.list('projects').filter(p=>!p.systemConfig).flatMap(p=>new GroupConversations(db).list(p.id)),  roles: db.list('roles').filter(r => !r.systemSupervisor), rooms: db.list('rooms'), workspaces: db.list('workspaces'), tasks, runs:page?[...runs,...page.otherActiveRuns]:runs,
+  return { [WORKSPACE_SUMMARY]:page?progress:null,version: tr('home.040ProjectWorkspace'), language: getLanguage(), capabilities: {nativeCatalogCache:1,roleSteering:2,groupSupplement:1,groupConversations:1,projectFolderShare:1,projectFolderBranch:1,projectTeamCopy:1,queueOrder:1,queuePause:1}, homePlatform: process.platform, queuedWaits: queuedWaits(db), queuedSenders: queuedSenders(db,tasks), projects: db.list('projects').filter(p => !p.systemConfig), projectCopies:db.list('projectCopyOperations').map(projectCopyView), conversations:db.list('projects').filter(p=>!p.systemConfig).flatMap(p=>new GroupConversations(db).list(p.id)),  roles: db.list('roles').filter(r => !r.systemSupervisor), rooms: db.list('rooms'), workspaces: db.list('workspaces'), tasks, runs:page?[...runs,...page.otherActiveRuns]:runs,
     conversationRoleModels:page?db.listProject('conversationRoleModels',scope.projectId):db.list('conversationRoleModels'),
     // Page sessions with a fast choice, by the key the page uses; pushed with the state, so every open page shows a switch at once.
     nativeFast:Object.fromEntries(db.db.prepare("SELECT json_extract(data,'$.nodeId')||'/'||json_extract(data,'$.runtime')||'/'||json_extract(data,'$.sessionId') AS session,json_extract(data,'$.fast') AS fast FROM records WHERE kind='nativeSessionSettings' AND json_extract(data,'$.fast') IS NOT NULL").all().map(r=>[r.session,r.fast===1])),
@@ -672,7 +673,7 @@ function pageFileMap() {
   files['/quota-state.js']='quota-state.js';
   files['/chat-card-state.js']='chat-card-state.js';
   files['/state-data.js']='state-data.js';
-  files['/group-conversations.js']='group-conversations.js';files['/fast-replies.js']='fast-replies.js';
+  files['/group-conversations.js']='group-conversations.js';files['/fast-replies.js']='fast-replies.js';files['/queue-route.js']='queue-route.js';
   files['/project-team-copy.js']='project-team-copy.js';
   files['/execution-progress.js']='execution-progress.js';
   files['/live-scene.js']='live-scene.js';

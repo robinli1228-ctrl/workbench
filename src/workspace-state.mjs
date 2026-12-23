@@ -79,6 +79,7 @@ export function workspaceState(snapshot,requestedProjectId,requestedConversation
   state.runAlerts=state.runAlerts.filter(r=>runIds.has(r.id));
   // Only this chat's open waits; other projects' waits would leak request ids and change every page's state.
   state.queuedWaits=(snapshot.queuedWaits||[]).filter(belongs);
+  state.queuedSenders=(snapshot.queuedSenders||[]).filter(belongs);
   const taskIds=new Set(state.tasks.map(t=>t.id));state.cliRecoveries=state.cliRecoveries.filter(r=>taskIds.has(r.taskId||r.id));
   return {projectId,conversationId,state};
 }

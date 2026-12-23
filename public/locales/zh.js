@@ -2501,5 +2501,6 @@ export default {
   'Last reply was not sped up: Claude cannot serve it now': '上次没有加速：Claude 目前无法提供',
   'Upgrade Workbench on this device to use fast replies': '这台设备的 Workbench 升级后可以加速',
   'Upgrade this Worker to use fast replies': '请先升级这台设备的 Worker 再开加速',
+  '{from} to {to}': '{from} 发给 {to}',
   'The model is not known yet; available after the first reply': '还不知道当前模型，首次回复后可用',
 };

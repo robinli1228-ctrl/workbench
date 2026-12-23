@@ -739,6 +739,7 @@ function adoptState() {
       chatPage:data.chatPage,
       capabilities: data.capabilities || {},
       queuedWaits: data.queuedWaits || [],
+      queuedSenders: data.queuedSenders || [],
       conversations:data.conversations||[],
       projectCopies:data.projectCopies||[],
       projects: Array.isArray(data.projects) ? data.projects : [],
