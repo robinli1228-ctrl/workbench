@@ -29,6 +29,8 @@ const now=()=>new Date().toISOString();
 const sessionKey=(nodeId,runtime,sessionId)=>`${nodeId}/${runtime}/${sessionId}`;
 /** Queue position: the order the user dragged to, otherwise the time it was sent. */
 export const NATIVE_CAPACITY_RETRY_MS=30000;
+/** How long after a reply its idle process certainly still stands: less than NATIVE_IDLE_MS by more than a report can be late (NATIVE_RECONNECT_GRACE_MS). */
+const SETTLED_MS=NATIVE_IDLE_MS-5*60*1000;
 const queueRank=turn=>Number.isFinite(turn.queueRank)?turn.queueRank:(Date.parse(turn.createdAt)||0);
 /** Control turns: a compaction request, or the slash command that changes a resident Claude's model or effort in place. */
 const CONTROLS=new Set(['compact','model','effort']);
@@ -180,7 +182,7 @@ export function nativeTurnView(turn){
 export class NativeTurnsHome{
  constructor({db,send,online,change,output=()=>{},assertIdle,attachments=null,leases=null,gitCredential=null,fsFenced=()=>false,projectNotesFor=()=>''}){Object.assign(this,{db,send,online,change,output,assertIdle,attachments,leases,gitCredential,fsFenced,projectNotesFor});
   // Every write of a turn gets the next number, so a page that has read the session once is sent only the turns written since.
-  this.epoch=randomUUID().slice(0,8);this.writes=0;this.written=new Map();db.addRecordListener?.((kind,id)=>{if(kind==='nativeTurns')this.written.set(id,++this.writes);});
+  this.settled=new Map();this.epoch=randomUUID().slice(0,8);this.writes=0;this.written=new Map();db.addRecordListener?.((kind,id)=>{if(kind==='nativeTurns')this.written.set(id,++this.writes);});
   db.db.exec("CREATE INDEX IF NOT EXISTS native_turn_session ON records(json_extract(data,'$.nodeId'),json_extract(data,'$.runtime'),json_extract(data,'$.sessionId')) WHERE kind='nativeTurns'; CREATE INDEX IF NOT EXISTS native_turn_client ON records(json_extract(data,'$.clientTurnId')) WHERE kind='nativeTurns';");
   // Sidebar reads must not parse finished turns' event bodies on every workspace refresh.
   db.db.exec("CREATE INDEX IF NOT EXISTS native_turn_active ON records(id) WHERE kind='nativeTurns' AND json_extract(data,'$.status') IN ('starting','running','stopping')");
@@ -203,6 +205,17 @@ export class NativeTurnsHome{
  }
  active(nodeId,runtime,sessionId){return nativeTurnRows(this.db,{nodeId,runtime,sessionId,active:true,limit:1})[0];}
  process(nodeId,runtime,sessionId){const p=this.db.get('nativeTakeovers',sessionKey(nodeId,runtime,sessionId));return this.leases&&p?.leaseId?this.leases.held(p.leaseId):p?.status==='open';}
+ /**
+  * The last reply of this session ended well on the present connection, not long ago, and left its process waiting under this
+  * very lease: the next message may go to it without asking the device first. The Worker still checks the lease and the process
+  * before any input, and turns the message away if either is gone.
+  */
+ readyForNext(nodeId,runtime,sessionId,leaseId){
+  const last=this.settled.get(sessionKey(nodeId,runtime,sessionId));
+  return last?.leaseId===leaseId&&Date.now()-last.at<SETTLED_MS&&!this.active(nodeId,runtime,sessionId);
+ }
+ /** What was known of a device's processes ends with its connection. */
+ unsettle(nodeId){for(const key of this.settled.keys())if(key.startsWith(`${nodeId}/`))this.settled.delete(key);}
  /** A finished turn is not permission to reuse an exiting process; only its matching lease closure releases the queue. */
  waitsForExit(nodeId,runtime,sessionId){const p=this.db.get('nativeTakeovers',sessionKey(nodeId,runtime,sessionId));return p?.status==='retiring'&&this.process(nodeId,runtime,sessionId);}
  /** Model and effort chosen on the Sessions page for this native session; they ride on every turn message. */
@@ -356,6 +369,8 @@ export class NativeTurnsHome{
    const next=this.waiting(nodeId,runtime,sessionId)[0];if(!next)return;
    if(!next.steer&&this.queueState(nodeId,runtime,sessionId).paused)return;
    if(next.waitingReason==='device_capacity'&&!this.slotFree(nodeId,next))return;
+   // Turned away by a device about to restart: it goes out over the next connection (reconnected), not into this one again.
+   if(next.deferReason==='device_leaving')return;
    try{
     const credential=next.control||!this.gitCredential?null:await this.gitCredential(this.settings(nodeId,runtime,sessionId),{nodeId,runtime,sessionId});
     const fresh=this.db.get('nativeTurns',next.id);
@@ -465,7 +480,11 @@ export class NativeTurnsHome{
   const key=sessionKey(nodeId,runtime,sessionId),current=this.db.get('nativeTakeovers',key);
   this.cancelWaiting(nodeId,runtime,sessionId,'Takeover ended before this message was sent');
   if(this.leases){
-   if(!current||!this.process(nodeId,runtime,sessionId))return {released:true};
+   if(!current||!this.process(nodeId,runtime,sessionId)){
+    // A message on its way as the process ended is called back too: turned away, it would start a new one.
+    for(const t of nativeTurnRows(this.db,{nodeId,runtime,sessionId,active:true,limit:-1}))this.stop(nodeId,t.id);
+    return {released:true};
+   }
    this.db.put('nativeTakeovers',{...current,status:'closing',updatedAt:now()});
    this.leases.stopping(current.leaseId);
    if(this.online(nodeId))this.send(nodeId,{type:'native_takeover_release',runtime,sessionId,leaseId:current.leaseId});
@@ -480,16 +499,24 @@ export class NativeTurnsHome{
    // The CLI process going away (finished, idled out, crashed) is not the end of the queue: the next message, or a paused queue
    // once resumed, starts a fresh process. Only ending the takeover or losing the device (status 'closing') drops the queue, and
    // those paths cancelled it themselves.
-   const resumeQueue=current.status!=='closing';
+   const resumeQueue=current.status!=='closing';this.settled.delete(key);
    this.leases?.closed(nodeId,m);this.db.put('nativeTakeovers',{...current,status:'closed',reason:m.reason||null,updatedAt:now()});this.change();if(resumeQueue)void this.pump(nodeId,m.runtime,m.sessionId);return true;}
   if(m.type==='native_takeover_lease'){this.leases?.update(nodeId,m);this.change();return true;}
   const turn=this.db.get('nativeTurns',m.id);if(!turn||turn.nodeId!==nodeId)return false;
   if(m.event?.kind==='status'&&m.event.status==='deferred'){
-   if(ACTIVE.has(turn.status)){
+   // The device turned the message away before any input.
+   const waits=ACTIVE.has(turn.status);if(!waits&&turn.status!=='stopping')return true;
+   const key=sessionKey(nodeId,turn.runtime,turn.sessionId),current=this.db.get('nativeTakeovers',key),reason=m.event.deferReason||null;
+   if(!waits)this.db.put('nativeTurns',{...turn,status:'interrupted',phase:null,endedAt:now(),updatedAt:now()});
+   else if(current?.status==='closing')this.db.put('nativeTurns',{...turn,status:'cancelled',phase:null,error:'Takeover ended before this message was sent',endedAt:now(),updatedAt:now()});
+   else{
     const ranks=this.waiting(nodeId,turn.runtime,turn.sessionId).map(queueRank);
-    this.db.put('nativeTurns',{...turn,status:'waiting',phase:null,waitingReason:'device_capacity',deferReason:m.event.deferReason||null,deferredAt:now(),queueRank:Math.min(queueRank(turn),...ranks)-1,updatedAt:now()});this.change();
+    this.db.put('nativeTurns',{...turn,status:'waiting',phase:null,waitingReason:['lease_ended','device_leaving'].includes(reason)?null:'device_capacity',deferReason:reason,deferredAt:now(),queueRank:Math.min(queueRank(turn),...ranks)-1,updatedAt:now()});
    }
-   return true;
+   // The process is gone or going. Once its closure is in (it may already be), a new one takes the message.
+   if(reason==='lease_ended'&&current?.status==='open'&&this.process(nodeId,turn.runtime,turn.sessionId))this.db.put('nativeTakeovers',{...current,status:'retiring',updatedAt:now()});
+   if(!waits||reason==='lease_ended')void this.pump(nodeId,turn.runtime,turn.sessionId);
+   this.change();return true;
   }
   if(['supplement','supplement_failed'].includes(m.event?.kind)){const next=this.supplemented(turn,m.event);if(next!==turn)this.db.put('nativeTurns',next);this.change();return true;}
   const next=applyNativeTurnEvent(turn,m.event);if(next!==turn)this.db.put('nativeTurns',next);
@@ -501,6 +528,7 @@ export class NativeTurnsHome{
   if(next.instructionsVersion&&next.inputDeliveryState==='accepted'&&turn.inputDeliveryState!=='accepted'&&!(String(this.db.get('nativePageInstructions',sessionKey(nodeId,turn.runtime,turn.sessionId))?.at||'')>String(next.instructionsAt||''))){const key=sessionKey(nodeId,turn.runtime,turn.sessionId);this.db.put('nativePageInstructions',{id:key,nodeId,runtime:turn.runtime,sessionId:turn.sessionId,version:next.instructionsVersion,...(next.instructionsNotes?{notes:next.instructionsNotes}:{}),...(next.instructionsAt?{at:next.instructionsAt}:{}),deliveredAt:now()});}
   if(next.status!==turn.status){if(!ACTIVE.has(next.status)&&next.status!=='stopping'){
    const key=sessionKey(nodeId,turn.runtime,turn.sessionId),current=this.db.get('nativeTakeovers',key);
+   if(next.status==='succeeded'&&m.event.resident===true&&current?.status==='open')this.settled.set(key,{leaseId:current.leaseId,at:Date.now()});else this.settled.delete(key);
    if(this.leases&&m.event.resident===false&&current?.status==='open'&&this.process(nodeId,turn.runtime,turn.sessionId)){
     // The process is retiring however the turn ended; queued messages wait for its exit and then start a fresh process.
     this.db.put('nativeTakeovers',{...current,status:'retiring',updatedAt:now()});
@@ -523,7 +551,7 @@ export class NativeTurnsHome{
   * the Worker is not back within NATIVE_DISCONNECT_EXPIRE_MS they end as they used to.
   */
  disconnected(nodeId,{expireMs=NATIVE_DISCONNECT_EXPIRE_MS}={}){
-  let changed=false;const at=now();
+  let changed=false;const at=now();this.unsettle(nodeId);
   for(const t of nativeTurnRows(this.db,{nodeId,active:true,limit:-1}))if(!t.disconnectedAt){this.db.put('nativeTurns',{...t,disconnectedAt:at});changed=true;}
   for(const t of this.db.db.prepare("SELECT data FROM records WHERE kind='nativeTurns' AND json_extract(data,'$.nodeId')=? AND json_extract(data,'$.status')='waiting'").all(nodeId).map(r=>JSON.parse(r.data)))if(!t.disconnectedAt){this.db.put('nativeTurns',{...t,disconnectedAt:at});changed=true;}
   this.expiry??=new Map();clearTimeout(this.expiry.get(nodeId));
@@ -532,17 +560,19 @@ export class NativeTurnsHome{
  }
  /** The Worker is back and names the turns it still runs: the others ended while it was away; queued messages are sent again. */
  reconnected(nodeId,turnIds=[]){
-  clearTimeout(this.expiry?.get(nodeId));this.expiry?.delete(nodeId);
+  clearTimeout(this.expiry?.get(nodeId));this.expiry?.delete(nodeId);this.unsettle(nodeId);
   const alive=new Set(turnIds.map(String)),sessions=new Map();let changed=false;
   for(const t of nativeTurnRows(this.db,{nodeId,active:true,limit:-1})){
    if(!t.disconnectedAt)continue;
    const {disconnectedAt,...rest}=t;
    if(alive.has(t.id))this.db.put('nativeTurns',rest);
+   // Sent into a connection that was already dead, or its reports were lost with it: nobody runs it now, and nobody can say whether it was read.
+   else if(t.status==='queued')this.db.put('nativeTurns',{...rest,status:'interrupted',phase:null,error:'The connection was lost while this message was being sent; check the session before sending it again',endedAt:now(),updatedAt:now()});
    else this.db.put('nativeTurns',{...rest,status:this.leases?'stopping':'interrupted',phase:null,error:'Device reconnected without this turn',...(!this.leases?{endedAt:now()}:{})});
    changed=true;
   }
   for(const t of this.db.db.prepare("SELECT data FROM records WHERE kind='nativeTurns' AND json_extract(data,'$.nodeId')=? AND json_extract(data,'$.status')='waiting'").all(nodeId).map(r=>JSON.parse(r.data))){
-   if(t.disconnectedAt){const {disconnectedAt,...rest}=t;this.db.put('nativeTurns',rest);changed=true;}
+   if(t.disconnectedAt||t.deferReason==='device_leaving'){const {disconnectedAt,...rest}=t;this.db.put('nativeTurns',{...rest,deferReason:t.deferReason==='device_leaving'?null:t.deferReason});changed=true;}
    sessions.set(sessionKey(nodeId,t.runtime,t.sessionId),t);
   }
   if(changed)this.change();
@@ -617,6 +647,8 @@ export class NativeTurnRunner{
   state.finish=end;
   try{
    if(!NATIVE_TURN_RUNTIMES.includes(m.runtime)||!idPattern.test(m.sessionId||''))throw Error('Invalid native session');
+   // The idle CLI is just exiting: nothing of this message was given to it.
+   if(existing?.closing&&!existing.busy)throw Object.assign(Error('The previous CLI is exiting'),{code:'lease_ended'});
    if(existing?.busy||existing?.closing||[...this.turns.entries()].some(([id,t])=>id!==m.id&&t.key===key))throw Error('This session is still replying; wait or stop it first');
    this.canStart?.(m,{reusing:Boolean(existing)});
    this.leases?.reserve(m,{reusing:Boolean(existing)});
@@ -664,8 +696,9 @@ export class NativeTurnRunner{
    await state.session.start(m.control?prompt:traditionalInput(prompt));
    if(state.stopRequested)await state.session.stop();
   }catch(error){
-   // A full device is not a failure: a Home that can wait gets the turn back and starts it again once a slot frees.
-   if(['capacity_full','fs_stalled'].includes(error.code)&&m.deferCapacity){state.deferReason=error.code;end('deferred',error.message);}else end('failed',error.message);
+   // A full device is not a failure: a Home that can wait gets the turn back and starts it again once a slot frees. Nor is a
+   // process that ended just before the message came, or a Worker about to restart: Home sends it again, to the next one.
+   if(['capacity_full','fs_stalled','lease_ended','device_leaving'].includes(error.code)&&m.deferCapacity){state.deferReason=error.code;end('deferred',error.message);}else end('failed',error.message);
   }
  }
  /**

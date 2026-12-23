@@ -75,9 +75,15 @@ test('a disconnect keeps a turn running until the Worker is back or the grace ex
   assert.equal(db.get('nativeTurns', turn.id).status, 'queued');
   assert.equal(db.get('nativeTurns', turn.id).disconnectedAt, undefined);
   // The Worker reconnects without it (it restarted): the turn ended while the device was away.
+  db.put('nativeTurns', { ...db.get('nativeTurns', turn.id), status: 'running' });
   turns.disconnected('n1', { expireMs: 60000 }); turns.reconnected('n1', []);
   assert.equal(db.get('nativeTurns', turn.id).status, 'interrupted');
   assert.match(db.get('nativeTurns', turn.id).error, /reconnected without/);
+  // The same for one the device never confirmed: the note says to look before sending it again.
+  const unread = turns.create('n1', worker, { runtime: 'grok', sessionId: SID, clientTurnId: 'client-000022', text: 'lost?' });
+  turns.disconnected('n1', { expireMs: 60000 }); turns.reconnected('n1', []);
+  assert.equal(db.get('nativeTurns', unread.id).status, 'interrupted');
+  assert.match(db.get('nativeTurns', unread.id).error, /connection was lost while this message was being sent/);
   // No reconnection in time: the old ending applies.
   const second = turns.create('n1', worker, { runtime: 'grok', sessionId: SID, clientTurnId: 'client-000021', text: 'again' });
   turns.disconnected('n1', { expireMs: 60000 }); turns.expireDisconnected('n1');

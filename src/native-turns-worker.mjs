@@ -48,7 +48,7 @@ export function createWorkerNativeTurns({db,send,data,homeHttp,token,projectRoot
     reserve(m,{reusing}){
       if(!uuid.test(m.leaseId||''))throw Error('Upgrade Home to reserve a native takeover lease');
       const prior=db.get('terminalSessions',m.leaseId);
-      if(prior){if(!reusing||!held(prior)||prior.status==='stopping'||prior.runtime!==m.runtime||prior.sessionId!==m.sessionId||prior.nodeId!==nodeId)throw Error('Takeover lease is no longer reusable');return;}
+      if(prior){if(!reusing||!held(prior)||prior.status==='stopping'||prior.runtime!==m.runtime||prior.sessionId!==m.sessionId||prior.nodeId!==nodeId)throw Object.assign(Error('Takeover lease is no longer reusable'),{code:'lease_ended'});return;}
       const owner=nativeTerminalProject(db,{nodeId,runtime:m.runtime,sessionId:m.sessionId,managedProjectIds:m.managedProjectIds||[]}),projectId=owner||m.projectId||`native-tui:${m.leaseId}`;
       assertNativeSessionIdle(db,{nodeId,runtime:m.runtime,sessionId:m.sessionId,projectId});
       const lock=projectTerminalLock(db,projectId,nodeId);if(lock)throw Error('This project already has a terminal takeover');
@@ -87,7 +87,7 @@ export function createWorkerNativeTurns({db,send,data,homeHttp,token,projectRoot
     send,leases,onQuota,onFastState,
     canStart:(m,{reusing})=>{
       if(fsBlocked())throw Object.assign(Error('Worker file operations are stalled'),{code:'fs_stalled'});
-      if(isDisconnected())throw Error('This device is not connected to Home');
+      if(isDisconnected())throw Object.assign(Error('This device is not connected to Home'),{code:'device_leaving'});
       if(!runtimes().some(r=>r.type===m.runtime&&r.available&&r.supported!==false))throw Error('CLI is not available on this device');
       if(!reusing&&occupiedSlots()>=capacity())throw Object.assign(Error('Device CLI capacity is full'),{code:'capacity_full'});
     },
@@ -137,6 +137,8 @@ export function createWorkerNativeTurns({db,send,data,homeHttp,token,projectRoot
   /** Explicit send/steer checks the exact lease and PID identity without stopping a running CLI. */
   runner.refresh=({runtime,sessionId,leaseId}={})=>{
     const s=db.get('terminalSessions',leaseId);
+    // Never seen here (its first message was lost with a connection), or only as the released record a check left: nothing runs under it.
+    if((!s||!s.kind&&s.status==='released')&&!runner.holds(runtime,sessionId))return {leaseId,runtime,sessionId,processState:'released',activeIds:[],reusable:false,closing:false,paused:isDisconnected()};
     if(!s||s.kind!=='native-turn'||s.nodeId!==nodeId||s.runtime!==runtime||s.sessionId!==sessionId)throw Error('Takeover lease does not match this session');
     // The HTTP caller must settle its refresh before sending/steering; an early closed event could dispatch another queue item.
     const result=runner.check({id:leaseId,nodeId,projectId:s.projectId},{reportClosed:false});
