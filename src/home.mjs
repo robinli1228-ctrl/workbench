@@ -703,7 +703,7 @@ function pageFileMap() {
   files['/ask-card.js']='ask-card.js';
   files['/native-agent-switch.js']='native-agent-switch.js';
   files['/native-transcript.js']='native-transcript.js';
-  files['/media.js']='media.js';
+  files['/media.js']='media.js';files['/page-thumbnail.js']='page-thumbnail.js';
   files['/local-browser.js']='local-browser.js';
   files['/device-transport.js']='device-transport.js';
   files['/device-access.js']='device-access.js';

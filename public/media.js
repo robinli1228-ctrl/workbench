@@ -5,6 +5,7 @@ import {setActionIcon} from './role-icons.js';
 import {canOpenSide,openSide} from './side-preview.js';
 import {resolveToolFile} from './native-transcript.js';
 import {wildcardPath} from './markdown.js';
+import {drawPage,drawnPage,PAGE_BYTES} from './page-thumbnail.js';
 
 /**
  * One media card and one in-page viewer for group chat and native sessions. A file stays on the device that produced
@@ -173,7 +174,7 @@ export function linkMedia(root,context) {
   const folders=[...new Set([...messageFolders(root.textContent),...hrefs.filter(href=>!href.includes(' ')).flatMap(messageFolders),
     ...hrefs.filter(href=>href.includes(' ')&&/[\\/]/.test(href)&&!/^[a-z][a-z0-9+.-]*:/i.test(href)).map(href=>href.replace(/[\\/][^\\/]*$/,'')).filter(Boolean)])];
   const cardContext=folders.length&&folders.length<=4?{...context,folders}:context;
-  // Cards in a message show a preview (image thumbnail, video first frame) once the file is described.
+  // Cards in a message show a preview (the picture, or a web page drawn small) once the file is described.
   const card=path=>{const item=mediaCard(path,cardContext,{describe:described++<12,preview:true});return item;};
   for(const text of nodes){
     const value=text.textContent,exact=text.parentElement.tagName==='CODE'&&Boolean(inlineCodeMediaPath(value));
@@ -218,9 +219,9 @@ export function mediaCard(path,context,{describe=true,preview=false}={}) {
     if(!info.available){card.dataset.state=info.reason;meta.textContent=t(REASONS[info.reason]||'Unavailable');return;}
     card.dataset.state=info.copyOf?'copy':'ready';card.dataset.kind=info.kind;icon.textContent=ICON[info.kind]||ICON.file;markImageOpener(card,info.kind==='image');
     meta.textContent=[formatBytes(info.size),info.copyOf?t('Local copy'):''].filter(Boolean).join(' · ');
-    // Pictures show a thumbnail; a video's first frame is not fetched until it is opened (on a slow link every card would
-    // otherwise start a ranged read of its video).
-    if(preview&&info.url&&info.kind==='image')attachPreview(card,info,()=>describeQueued(context,resolvePath().path,{fresh:true}));
+    // Pictures and web pages show a thumbnail; a video's first frame is not fetched until it is opened (on a slow link every
+    // card would otherwise start a ranged read of its video).
+    if(preview&&info.url&&(info.kind==='image'||info.kind==='web'&&info.previewUrl&&info.size<=PAGE_BYTES))attachPreview(card,info,()=>describeQueued(context,resolvePath().path,{fresh:true}));
   };
   const describePath=async()=>{const ref=resolvePath();if(ref.reason)return {available:false,reason:ref.reason};const info=await describeQueued(context,ref.path);
     if(!bare||ref.matched||info.reason!=='media_missing')return info;
@@ -228,7 +229,11 @@ export function mediaCard(path,context,{describe=true,preview=false}={}) {
   const ref=resolvePath();
   if(ref.reason)show({available:false,reason:ref.reason});
   else if(bare&&context.loadFilePaths&&!context.filePaths?.().length){card.dataset.state='pending';meta.textContent=t('Click to locate file');}
-  else if(describe)void describePath().then(show).catch(()=>{});
+  else if(describe){
+    // The answer can be lost on a slow link; without another try the card would never show its size or preview.
+    const look=(waits=[4000,20000])=>void describePath().then(show).catch(()=>{if(waits.length)setTimeout(()=>{if(card.isConnected&&!card.dataset.state)look(waits.slice(1));},waits[0]);});
+    look();
+  }
   card.addEventListener('click',event=>{event.preventDefault();event.stopPropagation();void (async()=>{
     try{if(bare)await context.loadFilePaths?.();}catch{show({available:false,reason:'file_lookup_failed'});return;}
     let ref=resolvePath();if(ref.reason){show({available:false,reason:ref.reason});return;}
@@ -240,25 +245,33 @@ export function mediaCard(path,context,{describe=true,preview=false}={}) {
   return card;
 }
 
+/** The description each card's thumbnail was made from. A file's link is renewed every day; its size and time name the version. */
+const thumbnails=new WeakMap(),sameVersion=(a,b)=>a.size===b.size&&a.modifiedAt===b.modifiedAt&&a.sourceNodeId===b.sourceNodeId;
 /**
- * Thumbnail above the card's name: the image itself (a video's first frame when one is passed: metadata preload + a #t
- * fragment, muted, no autoplay). It streams through the same ticket URL as the viewer and only once the card is near the
- * viewport; a failure falls back to the icon.
+ * Thumbnail in place of the card's icon and name: the picture itself, or a small picture of a web page with its file name
+ * below (pages look alike). It loads only once the card is near the viewport, through the same ticket URL as the viewer,
+ * which then opens the picture from the browser's own copy. A failure falls back to the icon.
  */
 function attachPreview(card,info,renew=null) {
-  if(card.querySelector('.media-card-preview'))return;
-  const box=el('span','media-card-preview');box.dataset.kind=info.kind;box.setAttribute('aria-hidden','true');
-  const drop=()=>{box.remove();card.classList.remove('has-preview');};
-  // The file may have changed since it was described (its old link then fails): describe it again once, then give up.
-  // Each element keeps its own link: the description object is shared by every card of the same file.
-  const retry=(node,suffix='')=>{let tried=false,current=info.url;node.addEventListener('error',()=>{if(tried||!renew){drop();return;}tried=true;
-    void renew().then(fresh=>{if(fresh?.available&&fresh.url&&fresh.url!==current){current=fresh.url;node.src=`${fresh.url}${suffix}`;}else drop();}).catch(drop);});};
-  const load=()=>{
-    if(info.kind==='image'){const image=el('img');image.alt='';image.decoding='async';retry(image);image.src=info.url;box.append(image);return;}
-    const video=document.createElement('video');video.muted=true;video.playsInline=true;video.preload='metadata';video.setAttribute('playsinline','');video.disablePictureInPicture=true;
-    retry(video,'#t=0.1');video.src=`${info.url}#t=0.1`;box.append(video,el('span','media-card-play','\u25B6'));
-  };
+  const before=thumbnails.get(card);if(before&&sameVersion(before,info)){thumbnails.set(card,info);return;}
+  const web=info.kind==='web',known=web?drawnPage(info.url):undefined;
+  card.querySelector('.media-card-preview')?.remove();thumbnails.set(card,info);
+  const box=el('span','media-card-preview');box.dataset.kind=info.kind;box.dataset.icon=ICON[info.kind];box.setAttribute('aria-hidden','true');
+  // A page with nothing to show stays a plain card; anything else may load the next time the card is opened.
+  const drop=(blank=false)=>{if(!box.parentNode)return;box.remove();card.classList.remove('has-preview');if(!blank)thumbnails.delete(card);};
+  if(known===null){card.classList.remove('has-preview');return;}
+  if(web)box.append(el('span','media-card-caption',info.name));
   card.classList.add('has-preview');card.prepend(box);
+  const ready=node=>{if(node.parentNode!==box)box.prepend(node);box.classList.add('is-ready');};
+  if(known){ready(known);return;}
+  // The file may have changed since it was described (its old link then fails), or the slow link gave up partway (Home kept
+  // what arrived): describe it again and read once more, then give up.
+  const load=(of=info,last=!renew)=>{
+    const failed=()=>{if(last){drop();return;}void renew().then(fresh=>{if(!fresh?.available||!fresh.url){drop();return;}if(box.parentNode)thumbnails.set(card,fresh);load(fresh,true);}).catch(()=>drop());};
+    if(web){void drawPage(of.previewUrl,of.url).then(picture=>{if(picture)ready(picture);else drop(true);},failed);return;}
+    const image=el('img');image.alt='';image.decoding='async';image.addEventListener('load',()=>ready(image));image.addEventListener('error',()=>{image.remove();failed();});
+    image.src=of.url;box.prepend(image);
+  };
   if('IntersectionObserver' in window){const watch=new IntersectionObserver(entries=>{if(entries.some(entry=>entry.isIntersecting)){watch.disconnect();load();}},{rootMargin:'240px'});watch.observe(card);}
   else load();
 }
@@ -393,26 +406,33 @@ export function openUrlViewer(url) {
 /** The viewer streams through the ticket URL: playback starts with the first ranges, seeking fetches only what is needed. */
 export async function openMediaViewer(path,context,{at=null,from=null}={}) {
   const v=lightbox({name:baseName(path),at,from}),{version,download,stage,overlay,status,title,bytes}=v;
+  const show=info=>{
+    title.textContent=info.name||baseName(path);bytes.textContent=formatBytes(info.size);if(!at)v.setTime(info.modifiedAt);
+    const web=info.kind==='web'&&info.previewUrl;
+    download.href=info.downloadUrl;download.hidden=false;download.title=t('Download to this computer · {size}',{size:formatBytes(info.size)});
+    // A page is for viewing (and the browser's own tools in a full tab), so that place opens it in a new tab, as for addresses.
+    if(web){download.removeAttribute('download');download.href=info.previewUrl;download.target='_blank';download.rel='noopener';setActionIcon(download,'link',t('Open in new tab'));}
+    copyAction(v.copy,{url:info.url,kind:info.kind,text:info.copyOf?info.name:path});
+    if(info.kind!=='file'&&(info.kind!=='web'||web))offerSide(v,{kind:info.kind,title:info.name||baseName(path),subtitle:path,size:info.size,at:at||info.modifiedAt||null,src:web?info.previewUrl:info.url,download:web?info.previewUrl:info.downloadUrl,external:Boolean(web),...(web?{copyText:path}:{}),renew:()=>describeQueued(context,path,{fresh:true}).then(fresh=>fresh.available?(web?fresh.previewUrl:fresh.url):null)});
+  };
+  // The thumbnail is the whole picture, already here: show it at once, and check the file behind it. A lost answer changes
+  // nothing; a newer version of the file replaces the picture.
+  const known=from?.querySelector?.('.media-card-preview.is-ready[data-kind="image"]')?thumbnails.get(from):null;
+  if(known){const image=el('img','media-image');image.alt=known.name;image.src=from.querySelector('.media-card-preview > img').src;stage.prepend(image);overlay.hidden=true;show(known);}
   let info;
   // A description from the last 30 s is reused (the link the thumbnail just loaded); an older one is renewed, so a file
   // regenerated at the same path or a device that went offline is noticed. Unchanged files keep their link either way.
   try{info=await describeQueued(context,path,{maxAge:30000});}
-  catch(error){if(version===viewerVersion){overlay.hidden=true;status.hidden=false;status.textContent=t('Unable to open: {message}',{message:error.message});}throw error;}
+  catch(error){if(known)return known;if(version===viewerVersion){overlay.hidden=true;status.hidden=false;status.textContent=t('Unable to open: {message}',{message:error.message});}throw error;}
   if(version!==viewerVersion)return info;
-  title.textContent=info.name||baseName(path);
-  if(!info.available){overlay.hidden=true;status.hidden=false;status.textContent=t(REASONS[info.reason]||'Unavailable');stage.append(el('p','media-unavailable',info.reason==='source_offline'?t('The device that holds this file is offline, and there is no complete local copy to play.'):t(REASONS[info.reason]||'Unavailable')));return info;}
-  bytes.textContent=formatBytes(info.size);if(!at)v.setTime(info.modifiedAt);
-  const web=info.kind==='web'&&info.previewUrl;
-  download.href=info.downloadUrl;download.hidden=false;download.title=t('Download to this computer · {size}',{size:formatBytes(info.size)});
-  // A page is for viewing (and the browser's own tools in a full tab), so that place opens it in a new tab, as for addresses.
-  if(web){download.removeAttribute('download');download.href=info.previewUrl;download.target='_blank';download.rel='noopener';setActionIcon(download,'link',t('Open in new tab'));}
-  copyAction(v.copy,{url:info.url,kind:info.kind,text:info.copyOf?info.name:path});
-  if(info.kind!=='file'&&(info.kind!=='web'||web))offerSide(v,{kind:info.kind,title:info.name||baseName(path),subtitle:path,size:info.size,at:at||info.modifiedAt||null,src:web?info.previewUrl:info.url,download:web?info.previewUrl:info.downloadUrl,external:Boolean(web),...(web?{copyText:path}:{}),renew:()=>describeQueued(context,path,{fresh:true}).then(fresh=>fresh.available?(web?fresh.previewUrl:fresh.url):null)});
+  if(known&&info.available&&sameVersion(known,info)&&stage.querySelector('.media-image')?.naturalWidth){show(info);return info;}
+  if(known){stage.querySelector('.media-image')?.remove();overlay.hidden=false;}
+  if(!info.available){title.textContent=info.name||baseName(path);for(const action of [download,v.side,v.copy])action.hidden=true;overlay.hidden=true;status.hidden=false;status.textContent=t(REASONS[info.reason]||'Unavailable');stage.append(el('p','media-unavailable',info.reason==='source_offline'?t('The device that holds this file is offline, and there is no complete local copy to play.'):t(REASONS[info.reason]||'Unavailable')));return info;}
+  show(info);
   const summary=[info.copyOf?t('Playing the local copy on {device}; the source device is offline.',{device:info.sourceName}):t('From {device}',{device:info.sourceName}),formatBytes(info.size)].join(' · ');
   renderStage(stage,overlay,status,info,summary,path,context,version);
   return info;
 }
-
 function renderStage(stage,overlay,status,info,summary,path,context,version) {
   const fail=async media=>{
     overlay.hidden=true;slow.stop();

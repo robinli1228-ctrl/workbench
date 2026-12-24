@@ -3561,7 +3561,6 @@ body :is(.native-setting, .native-session-filters, .run-toolbar) select:not([mul
 .media-card-preview { position: relative; display: block; width: 100%; aspect-ratio: 16 / 10; overflow: hidden; border-radius: 8px; background: #eef1f6; }
 .media-card-preview > img, .media-card-preview > video { display: block; width: 100%; height: 100%; object-fit: cover; pointer-events: none; }
 .media-card-preview[data-kind="image"] > img { object-fit: contain; }
-.media-card-play { position: absolute; inset: 0; width: 36px; height: 36px; margin: auto; display: grid; place-items: center; border-radius: 50%; background: rgb(15 23 42 / 55%); color: #fff; font-size: 13px; padding-left: 2px; box-sizing: border-box; }
 .media-card.has-preview:hover .media-card-preview { filter: brightness(.97); }
 
 /* ---- Session transcript: reading layout. Dark prompt bubble; the reply column (indented past the agent icon) sits between a
@@ -3680,14 +3679,19 @@ dialog.media-lightbox .media-status { margin: 8px 16px 0; color: var(--danger); 
 .media-lightbox-name { overflow: hidden; color: var(--ink); font-size: 14px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
 .media-lightbox-size, .media-lightbox-time { flex: none; color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
 
-/* Pictures and videos named in messages show as the same thumbnail as a picture someone sent (96×72, cropped to fill, 10px
-   corners); the name is in the tooltip and at the bottom of the viewer. Other files keep their card. */
+/* Pictures and web pages named in messages show as a thumbnail (160×100, 10px corners). A picture is cropped to fill from its top, its name
+   in the tooltip and the viewer; a page is a small picture of its top at 1024 px wide, its file name along the bottom. Until the
+   thumbnail is there, the box shows the file's icon. Other files keep their card. */
 .media-card.has-preview { display: inline-block; width: auto; max-width: none; margin: 2px 6px 2px 0; padding: 0; border: 0; border-radius: 10px; background: none; vertical-align: top; }
 .media-card.has-preview:hover { background: none; }
 .media-card.has-preview .media-card-text { display: none; }
-.media-card.has-preview .media-card-preview { width: 96px; height: 72px; aspect-ratio: auto; border: 1px solid #e3e6ec; border-radius: 10px; background: #f3f5f8; }
-.media-card.has-preview .media-card-preview > img, .media-card.has-preview .media-card-preview[data-kind="image"] > img, .media-card.has-preview .media-card-preview > video { object-fit: cover; }
-.media-card.has-preview .media-card-play { width: 26px; height: 26px; font-size: 10px; }
+.media-card.has-preview .media-card-preview { width: 160px; height: 100px; aspect-ratio: auto; border: 1px solid #e3e6ec; border-radius: 10px; background: #f3f5f8; }
+.media-card.has-preview .media-card-preview > img, .media-card.has-preview .media-card-preview[data-kind="image"] > img { object-fit: cover; object-position: 50% 0; }
+.media-card-preview:not(.is-ready)::before { content: attr(data-icon); position: absolute; inset: 0; display: grid; place-items: center; color: #a3abb8; font-size: 13px; font-weight: 600; }
+.media-card-preview > canvas { display: block; width: 100%; height: 100%; }
+.media-card-preview:not(.is-ready) > img { visibility: hidden; }
+.media-card.has-preview .media-card-preview[data-kind="web"] > img { object-fit: contain; background: #fff; }
+.media-card-caption { position: absolute; inset: auto 0 0; padding: 0 7px; overflow: hidden; border-top: 1px solid #e3e6ec; background: #fff; color: var(--text-muted); font-size: 11px; line-height: 20px; text-overflow: ellipsis; white-space: nowrap; }
 .media-card.has-preview:hover .media-card-preview { filter: brightness(.96); }
 @media (max-width: 1000px) {
   #native-session-dialog .native-session-form input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]):not(.wb-select-search),
