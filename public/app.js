@@ -904,7 +904,7 @@ function renderOnlineDevices() {
     const row = create('button', 'sidebar-device');
     row.type = 'button';
     const name = workerDisplayName(worker);
-    const desktopDevice = app.data.homePlatform === 'darwin' && workerKind(worker) === 'cloud' ? (app.data.devices || []).find(device => device.nodeId === worker.id) : null;
+    const desktopDevice = windowsDesktop(worker) || (app.data.homePlatform === 'darwin' && workerKind(worker) === 'cloud' ? (app.data.devices || []).find(device => device.nodeId === worker.id) : null);
     const local=workerKind(worker)==='local';
     row.title = local ? t('Open project folder on {name}',{name}) : desktopDevice ? t('Open remote desktop for {name}', { name }) : name;
     row.setAttribute('aria-label',row.title);
@@ -943,9 +943,50 @@ function invalidateDesktopChain() {
   app.desktopChainVersion++;
 }
 
+// An explicit loopback forward belongs to this Mac. Never infer a Windows host from a
+// Linux platform or a display name, or hand an arbitrary Worker URL to the desktop shortcut.
+function windowsForwardPort(url) {
+  const port=typeof url==='string' && url.match(/^rdp:\/\/full%20address=s%3A127\.0\.0\.1%3A([1-9]\d{3,4})$/i)?.[1];
+  return port && Number(port)>=1024 && Number(port)<=65535 ? port : null;
+}
+
+function windowsDesktop(worker) {
+  if(app.data.homePlatform!=='darwin'||!['localhost','127.0.0.1','[::1]'].includes(location.hostname))return null;
+  const port=windowsForwardPort(worker.remoteDesktopUrl);
+  if(!port)return null;
+  return {id:`windows:${worker.id}`,nodeId:worker.id,name:worker.name||'Windows',windowsPort:port};
+}
+
+function desktopTargets() {
+  const hosts=(app.data.workers||[]).map(windowsDesktop).filter(Boolean);
+  return [...(app.data.devices||[]).filter(d=>d.desktopUser&&!hosts.some(h=>h.nodeId===d.nodeId)),...hosts];
+}
+
+function selectDesktop() {
+  invalidateDesktopChain();
+  resetDesktopSteps();
+  const selected=desktopTargets().find(item=>item.id===dom.desktopDevice.value);
+  const host=Boolean(selected?.windowsPort);
+  const start=document.querySelector('#start-remote-desktop');
+  const launch=document.querySelector('#launch-windows-desktop');
+  start.hidden=host;
+  start.disabled=!selected;
+  start.textContent='Open desktop';
+  launch.hidden=!host;
+  launch.removeAttribute('href');
+  if(host)launch.href=`rdp://full%20address=s%3A127.0.0.1%3A${selected.windowsPort}`;
+  document.querySelector('#windows-desktop-info').hidden=!host;
+  document.querySelector('#windows-desktop-address').textContent=host?`127.0.0.1:${selected.windowsPort}`:'';
+  dom.desktopDialog.querySelector('.remote-desktop-steps').hidden=host||!selected;
+  document.querySelector('#desktop-linux-note').hidden=host||!selected;
+  if(host)dom.desktopFeedback.textContent='If Windows App does not open, add a PC using the address above.';
+  else if(selected)dom.desktopFeedback.textContent='Click "Open desktop" to start checking the selected server.';
+  else dom.desktopFeedback.textContent=dom.desktopDevice.disabled?'Remote desktop is not configured; edit the cloud device in Basic Settings.':'Select a device to connect.';
+}
+
 /** The device card, online icon and the shortcut beside settings share the same connection instructions. */
 function openRemoteDesktop(device = null) {
-  if (!device?.desktopUser) {
+  if (!device?.desktopUser && !device?.windowsPort) {
     openSettings('devices');
     setError('First click "Edit" next to the cloud device name, enter the remote desktop username and save the connection info.');
     return;
@@ -955,29 +996,25 @@ function openRemoteDesktop(device = null) {
 
 function openDesktopDialog(device = null) {
   invalidateDesktopChain();
-  const devices = (app.data.devices || []).filter(item => item.desktopUser);
+  const devices = desktopTargets();
   const select = dom.desktopDevice;
-  const pick = document.createElement('option'); pick.value = ''; pick.textContent = 'Select a server'; pick.disabled = true; pick.hidden = true;
+  const pick = document.createElement('option'); pick.value = ''; pick.textContent = 'Select a device'; pick.disabled = true; pick.hidden = true;
   select.replaceChildren(pick, ...devices.map(item => {
     const option = document.createElement('option'); option.value = item.id; option.textContent = item.name || item.host;
     return option;
   }));
-  // Opened from a device, that device is the choice and the connection starts; the general button waits for one, even with a single server.
+  // A device card selects its own target. The general button waits for an explicit choice, even with one device.
   select.value = devices.some(item => item.id === device?.id) ? device.id : '';
   select.disabled = !devices.length;// An earlier check that was closed midway leaves it disabled.
-  resetDesktopSteps();
-  const start = document.querySelector('#start-remote-desktop');
-  start.disabled = !select.value;
-  start.textContent = 'Open desktop';
-  dom.desktopFeedback.textContent = devices.length ? 'Select a server, then click "Open desktop".' : 'Remote desktop is not configured; edit the cloud device in Basic Settings.';
+  selectDesktop();
   if (!dom.desktopDialog.open) dom.desktopDialog.showModal();
-  if (select.value) void startDesktopChain();
+  if (select.value && !device?.windowsPort) void startDesktopChain();
 }
 
 /** A step is marked done only after the backend completes it; launching the Windows App does not imply the user has signed in. */
 async function startDesktopChain() {
   const id = dom.desktopDevice.value;
-  if (!id) return;
+  if (!id || !desktopTargets().some(item=>item.id===id && item.desktopUser)) return;
   const version = ++app.desktopChainVersion;
   const current = () => version === app.desktopChainVersion && dom.desktopDialog.open && dom.desktopDevice.value === id;
   const start = document.querySelector('#start-remote-desktop');
@@ -1376,11 +1413,12 @@ function renderSettingsDevices() {
     setActionIcon(edit,'edit');
     head.append(edit);
     if (!worker.online) head.append(platformUI.deleteDeviceButton(entry));
-    if (app.data.homePlatform === 'darwin' && workerKind(worker) === 'cloud' && device) {
+    const hostDesktop=windowsDesktop(worker);
+    if (hostDesktop || (app.data.homePlatform === 'darwin' && workerKind(worker) === 'cloud' && device)) {
       const desktop = create('button', 'secondary compact device-open-desktop', 'Open remote desktop');
       desktop.type = 'button';
       setActionIcon(desktop,'desktop',t('Open remote desktop for {v}', { v: workerDisplayName(worker) }));
-      desktop.addEventListener('click', () => void openRemoteDesktop(device, desktop));
+      desktop.addEventListener('click', () => void openRemoteDesktop(hostDesktop || device, desktop));
       head.append(desktop);
     }
     const meta = create('div', 'worker-meta');
@@ -1393,7 +1431,7 @@ function renderSettingsDevices() {
     const detail = platformUI.deviceDetails(entry);
     const actions = create('div', 'device-actions');
     const remoteDesktopUrl = typeof worker.remoteDesktopUrl === 'string' ? worker.remoteDesktopUrl.trim() : '';
-    if (remoteDesktopUrl) {
+    if (remoteDesktopUrl && !windowsForwardPort(remoteDesktopUrl)) {
       const remoteDesktop = create('a', 'secondary compact device-remote-desktop', 'Open remote desktop');
       remoteDesktop.href = remoteDesktopUrl;
       remoteDesktop.target = '_blank';
@@ -2471,7 +2509,11 @@ window.addEventListener('storage', event => {
 document.querySelector('#show-app-settings')?.addEventListener('click', () => openSettings('general'));
 document.querySelector('#show-remote-desktop')?.addEventListener('click', () => openDesktopDialog());
 document.querySelector('#start-remote-desktop')?.addEventListener('click', () => void startDesktopChain());
-document.querySelector('#remote-desktop-device')?.addEventListener('change', () => { invalidateDesktopChain(); resetDesktopSteps(); document.querySelector('#start-remote-desktop').disabled = !dom.desktopDevice.value; dom.desktopFeedback.textContent = 'Click "Open desktop" to start checking the selected server.'; });
+document.querySelector('#remote-desktop-device')?.addEventListener('change',selectDesktop);
+document.querySelector('#copy-desktop-address')?.addEventListener('click',async event=>{
+  try {await copyText(event.currentTarget,document.querySelector('#windows-desktop-address').textContent);}
+  catch {dom.desktopFeedback.textContent='Copy failed. Allow clipboard access, or select the text and copy it manually.';}
+});
 for (const id of ['#close-remote-desktop-dialog', '#dismiss-remote-desktop-dialog']) document.querySelector(id)?.addEventListener('click', () => dom.desktopDialog.close());
 dom.desktopDialog.addEventListener('close', invalidateDesktopChain);
 document.querySelector('#show-token-usage')?.addEventListener('click', () => openSettings('usage'));
