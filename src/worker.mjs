@@ -996,7 +996,7 @@ async function query(m,emit=send) {
       if(runtime==='claude'&&(typeof input.newSessionId!=='string'||!/^[0-9a-f-]{36}$/i.test(input.newSessionId)))throw new Error('Upgrade Home to branch Claude sessions');
       const base=typeof input.title==='string'?input.title.trim():'';if(!base||base.length>110)throw new Error('Session title is required and must be at most 110 characters');
       const record=input.record||registeredNativeSession(db,runtime,input.sessionId);if(!record)throw new Error('Session is not registered with Workbench');
-      const history=await readNativeSession(runtime,input.sessionId,{record});
+      const history=await readNativeSession(runtime,input.sessionId,{record,metadataOnly:true});
       const source=await projectRoot(history.workspace||record.workspace);
       const roots=await Promise.all((await folderAccess.allowedRoots()).map(root=>realpath(root).catch(()=>root)));
       const target=await branchTarget(source,roots),size=await copyFolder(source,target);
@@ -1089,7 +1089,7 @@ async function query(m,emit=send) {
       const freshId=input.sessionId?null:input.freshSessionId||null;
       if(!input.sessionId&&['claude','grok'].includes(runtime)&&!freshId)throw Error('Upgrade Home to create an exact native session ID');
       nativeTuiArgs(runtime,{id:input.sessionId,freshId,allowAll:input.allowAll??false});
-      const history=input.sessionId?await readNativeSession(runtime,input.sessionId,{record}):null;
+      const history=input.sessionId?await readNativeSession(runtime,input.sessionId,{record,metadataOnly:true}):null;
       if(history?.workspace&&input.workspace&&await realpath(input.workspace)!==await realpath(history.workspace))throw Error('Resume must use the original working folder');
       const workspace=m.action==='native_terminal_preview'&&input.folderCandidate?.scope===`native:${input.entryId}`
         ?await folderAccess.run({scope:input.folderCandidate.scope,active:true,previewOnly:true,grant:input.folderCandidate},()=>projectRoot(input.workspace))

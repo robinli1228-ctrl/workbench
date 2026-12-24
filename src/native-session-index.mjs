@@ -3,6 +3,7 @@ import { constants, existsSync, renameSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { relative, isAbsolute } from 'node:path';
 import { TextIndex, queryVariants } from './text-index.mjs';
+import { compressedStamp, openHistory } from './codex-rollout.mjs';
 import { historyMessages, registeredNativeHistoryFile, listNativeSessions } from './native-sessions.mjs';
 import { cleanUserText } from '../public/history-prompt.js';
 
@@ -59,7 +60,7 @@ export class NativeSessionIndex {
   async progress(keys) {
     let done = 0, total = 0;
     for (const row of this.#rows(keys)) {
-      const size = await stat(row.path).then(info => info.size, () => row.offset);
+      const size = await stat(row.path).then(info => row.path.endsWith('.jsonl.zst') && row.ino === compressedStamp(info) ? row.size : info.size, () => row.offset);
       total += size; done += row.complete && size === row.size ? size : Math.min(row.offset, size);
     }
     return total ? done / total : 1;
@@ -98,7 +99,17 @@ export class NativeSessionIndex {
       let info;
       try { info = await safeStat(row); } catch { continue; }
       // The same file: identity holds, it did not shrink, and the start already read is unchanged (a growing file keeps it).
-      const ino = `${info.dev}:${info.ino}`, [headLength, headHash] = String(row.head || '0:').split(':');
+      const compressed = row.path.endsWith('.jsonl.zst');
+      const ino = compressed ? compressedStamp(info) : `${info.dev}:${info.ino}`;
+      if (compressed) {
+        // Never inflate already indexed archives just to check freshness.
+        if (row.complete && row.ino === ino) continue;
+        try {
+          const reader = await openHistory(row.path, row.session);
+          try { info = await reader.stat(); } finally { await reader.close(); }
+        } catch { continue; }
+      }
+      const [headLength, headHash] = String(row.head || '0:').split(':');
       const same = row.ino === ino && info.size >= row.offset && (await headOf(row.path, Number(headLength) || 0)) === headHash;
       let offset = row.offset;
       if (row.ino && !same) { this.index.removeRun(row.key); offset = 0; }
@@ -116,7 +127,7 @@ export class NativeSessionIndex {
 
   /** Indexes complete lines between two offsets; returns where the next read starts, or null when the source left meanwhile. */
   async #read(row, from, to) {
-    const handle = await open(row.path, constants.O_RDONLY | constants.O_NOFOLLOW);
+    const handle = await openHistory(row.path, row.session);
     let position = from, carry = Buffer.alloc(0), lineStart = from, skipping = false;
     const tracked = () => Boolean(this.index.db.prepare('SELECT 1 FROM sources WHERE key=?').get(row.key));
     try {
@@ -186,14 +197,14 @@ function messagesOf(row, line, offset) {
 
 /** A hash of the first `length` bytes (at most 4 KB) of a file. */
 async function headOf(path, length) {
-  const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+  const handle = await openHistory(path);
   try { const buffer = Buffer.alloc(Math.min(4096, length)); const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0); return createHash('sha256').update(buffer.subarray(0, bytesRead)).digest('hex'); }
   finally { await handle.close(); }
 }
 
 /** One message's text around the first match, for a result card (the index stores folded text only). */
 export async function snippetAt(path, runtime, offset, index, query, width = 70) {
-  const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+  const handle = await openHistory(path);
   try {
     // Read the line in growing pieces (most messages are short), up to the line limit.
     let size = 65536, line = null;
