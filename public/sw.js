@@ -1,4 +1,4 @@
-const CACHE = 'agent-workbench-static-v257-unread-marks';
+const CACHE = 'agent-workbench-static-v258-file-previews';
 const STATIC = [
   '/render-budget.js', '/device-transport.js',
   '/native-side-ask.js', '/group-side-ask.js', '/source-sync-audit.js',
@@ -22,7 +22,7 @@ const STATIC = [
   '/data-settings.js',
   '/', '/styles.css', '/delivery-summary.js', '/app.js', '/native-sessions.js', '/list-order.js', '/select-controls.js', '/mention-input.js', '/context-usage.js', '/manifest.webmanifest', '/app-icon.png', '/app-icon-192.png', '/retired-commands.js',
   '/platform-admin.js', '/configuration-information.js', '/project-space.js', '/platform-memory.js', '/token-usage.js', '/run-log-data.js', '/room.js', '/ask-card.js',
-  '/markdown.js', '/media.js', '/local-browser.js', '/device-access.js', '/project-settings.js', '/role-icons.js', '/settings-page.js',
+  '/markdown.js', '/media.js', '/page-thumbnail.js', '/local-browser.js', '/device-access.js', '/project-settings.js', '/role-icons.js', '/settings-page.js',
   '/supervisor-settings.js', '/elapsed.js', '/time-text.js', '/send-state.js', '/permission-scope.js', '/role-templates.js', '/role-switch.js', '/role-history.js', '/project-setup.js', '/history-view.js', '/scheduled-jobs.js',
   '/git-version.js', '/agent-codex.png', '/agent-antigravity.png',
   '/document.html', '/document.js', '/workspace-inspector.js', '/concurrent-writes.js', '/state-data.js', '/execution-progress.js', '/live-scene.js', '/live-updates.js',
