@@ -1,4 +1,5 @@
 import { dirname } from 'node:path';
+import { realpath, stat } from 'node:fs/promises';
 
 /** Three per-role scopes; a missing value keeps the role's legacy behavior unchanged. */
 export const PERMISSION_SCOPES=['project','device','device-approval'];
@@ -24,6 +25,18 @@ export function permissionScopeIssue(worker,runtime,scope) {
   const offered=worker?.capabilities?.permissionScopes?.[runtime];
   if(!Array.isArray(offered))return 'worker_unsupported';
   return offered.includes(scope)?null:'scope_unsupported';
+}
+
+/**
+ * On Linux the sandbox re-executes Codex. Standalone installs can live outside the Node prefix.
+ * Only the concrete executable belongs in the read list, never its containing directory.
+ */
+export async function codexToolRoots(scope, toolRoots, executable) {
+  if(process.platform!=='linux'||!['project','device-approval'].includes(scope)||!executable)return toolRoots;
+  const path=await realpath(executable);
+  const info=await stat(path);
+  if(!info.isFile()||!(info.mode&0o111))throw new Error('Expected a regular Codex executable');
+  return [...toolRoots,path];
 }
 
 /** Codex App Server thread options for a frozen scope. Project scope replaces the legacy sandbox with a named permission

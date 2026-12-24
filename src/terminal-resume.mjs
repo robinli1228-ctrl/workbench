@@ -9,7 +9,7 @@ import { createInterface } from 'node:readline';
 import { Store } from './store.mjs';
 import { tr } from './i18n.mjs';
 import {syncError} from './source-sync-manifest.mjs';
-import { terminalPermissionArgs } from './role-permissions.mjs';
+import { terminalPermissionArgs, codexToolRoots } from './role-permissions.mjs';
 
 const sessionPattern = /^[a-zA-Z0-9][a-zA-Z0-9_-]{7,127}$/;
 const quote = value => `'${String(value).replaceAll("'", "'\\''")}'`;
@@ -384,10 +384,15 @@ async function runTerminal(dbPath,id) {
     if(owner&&owner!==before.projectId)throw Error('Native session ownership changed; return this link and prepare it again');
     (await import('./native-sessions.mjs')).assertNativeSessionIdle(db,{nodeId:before.nodeId,runtime:before.nativeSession.runtime,sessionId:before.nativeSession.id,workspace:before.workspace,projectId:before.projectId,claimId:id});
   }
+  // Interactive terminals have no child yet. Resolve the saved launcher at use time, before claiming the lease.
+  const settings=before.kind==='new'?before.roleSettings:before;
+  const toolRoots=before.nativeSession.runtime==='codex'&&before.kind!=='native'
+    ?await codexToolRoots(settings.permissionScope,settings.toolRoots||[],before.nativeSession.binary)
+    :settings.toolRoots;
   const session=claimTerminalSession(db,id,process.pid);
   // WB_NATIVE_HELLO: the Worker runs this launcher itself for a session opened on the Sessions page; the CLI answers "Hi" headlessly instead of opening a TUI.
   const hello=process.env.WB_NATIVE_HELLO==='1'&&session.kind==='native';
-  let args=session.kind==='native'?(await import('./native-sessions.mjs')).nativeTuiArgs(session.nativeSession.runtime,{id:session.nativeSession.id,...session.nativeOptions}):session.kind==='new'?freshTerminalArgs({...session.roleSettings,runtime:session.nativeSession.runtime,workspace:session.workspace}):[...resumeArgs(session.nativeSession.runtime,session.nativeSession.id),...(session.resumeModel?['-m',session.resumeModel]:[]),...(scopedTerminalArgs(session.nativeSession.runtime,session.permissionScope,session.toolRoots)||[])];
+  let args=session.kind==='native'?(await import('./native-sessions.mjs')).nativeTuiArgs(session.nativeSession.runtime,{id:session.nativeSession.id,...session.nativeOptions}):session.kind==='new'?freshTerminalArgs({...session.roleSettings,toolRoots,runtime:session.nativeSession.runtime,workspace:session.workspace}):[...resumeArgs(session.nativeSession.runtime,session.nativeSession.id),...(session.resumeModel?['-m',session.resumeModel]:[]),...(scopedTerminalArgs(session.nativeSession.runtime,session.permissionScope,toolRoots)||[])];
   console.log(session.kind==='new'||session.kind==='native'&&!session.nativeSession.id?tr('roleTerminal.startingNew',{workspace:session.workspace}):tr('terminalResume.resumingOriginalSessionDirectoryPlatform', { id: session.nativeSession.id, workspace: session.workspace }));
   const env={...session.privateEnv};
   for(const key of ['TERM','COLORTERM','TERM_PROGRAM','TERM_PROGRAM_VERSION'])if(process.env[key])env[key]=process.env[key];

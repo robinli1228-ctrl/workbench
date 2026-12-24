@@ -4,7 +4,7 @@ import { promisify } from 'node:util';
 import { tr } from './i18n.mjs';
 import { executionText } from './input-language.mjs';
 import { contextSample } from './context-usage.mjs';
-import { codexPermissionOptions } from './role-permissions.mjs';
+import { codexPermissionOptions, codexToolRoots } from './role-permissions.mjs';
 import { normalizeRuntimeQuota } from './runtime-quota.mjs';
 
 const git = promisify(execFile);
@@ -166,7 +166,9 @@ export class CodexSession {
     // Loaded-thread resume ignores environment overrides. Retain the process and native ID, but release this idle subscription before reloading.
     if(this.minimalInstructions&&this.threadId)await this.request('thread/unsubscribe',{threadId:this.threadId});
     const writableRoots = [...new Set([...this.writableRoots, ...await gitMetadataRoots([this.cwd, ...this.writableRoots])])];
-    const scoped = this.permissionScope ? codexPermissionOptions(this.permissionScope, { toolRoots: this.toolRoots, writeRoots: writableRoots }) : null;
+    // After initialize, /proc follows the actual app server through symlinks and exec-based launchers.
+    const toolRoots = await codexToolRoots(this.permissionScope, this.toolRoots, this.proc?.pid && `/proc/${this.proc.pid}/exe`);
+    const scoped = this.permissionScope ? codexPermissionOptions(this.permissionScope, { toolRoots, writeRoots: writableRoots }) : null;
     if (this.permissionScope && !scoped) throw new Error(`Unsupported permission scope: ${this.permissionScope}`);
     const options = {
       cwd: this.cwd, model: this.model, approvalPolicy: scoped ? scoped.approvalPolicy : this.autoApprove ? 'never' : 'untrusted',
