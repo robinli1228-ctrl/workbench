@@ -957,18 +957,21 @@ function openDesktopDialog(device = null) {
   invalidateDesktopChain();
   const devices = (app.data.devices || []).filter(item => item.desktopUser);
   const select = dom.desktopDevice;
-  select.replaceChildren(...devices.map(item => {
+  const pick = document.createElement('option'); pick.value = ''; pick.textContent = 'Select a server'; pick.disabled = true; pick.hidden = true;
+  select.replaceChildren(pick, ...devices.map(item => {
     const option = document.createElement('option'); option.value = item.id; option.textContent = item.name || item.host;
     return option;
   }));
-  if (device && devices.some(item => item.id === device.id)) select.value = device.id;
+  // Opened from a device, that device is the choice and the connection starts; the general button waits for one, even with a single server.
+  select.value = devices.some(item => item.id === device?.id) ? device.id : '';
+  select.disabled = !devices.length;// An earlier check that was closed midway leaves it disabled.
   resetDesktopSteps();
   const start = document.querySelector('#start-remote-desktop');
-  start.disabled = !devices.length;
+  start.disabled = !select.value;
   start.textContent = 'Open desktop';
-  dom.desktopFeedback.textContent = devices.length ? 'After the connection check, the Windows App opens; use the saved server connection there.' : 'Remote desktop is not configured; edit the cloud device in Basic Settings.';
+  dom.desktopFeedback.textContent = devices.length ? 'Select a server, then click "Open desktop".' : 'Remote desktop is not configured; edit the cloud device in Basic Settings.';
   if (!dom.desktopDialog.open) dom.desktopDialog.showModal();
-  if (devices.length === 1 || device) void startDesktopChain();
+  if (select.value) void startDesktopChain();
 }
 
 /** A step is marked done only after the backend completes it; launching the Windows App does not imply the user has signed in. */
@@ -2468,7 +2471,7 @@ window.addEventListener('storage', event => {
 document.querySelector('#show-app-settings')?.addEventListener('click', () => openSettings('general'));
 document.querySelector('#show-remote-desktop')?.addEventListener('click', () => openDesktopDialog());
 document.querySelector('#start-remote-desktop')?.addEventListener('click', () => void startDesktopChain());
-document.querySelector('#remote-desktop-device')?.addEventListener('change', () => { invalidateDesktopChain(); resetDesktopSteps(); dom.desktopFeedback.textContent = 'Click "Open desktop" to start checking the selected server.'; });
+document.querySelector('#remote-desktop-device')?.addEventListener('change', () => { invalidateDesktopChain(); resetDesktopSteps(); document.querySelector('#start-remote-desktop').disabled = !dom.desktopDevice.value; dom.desktopFeedback.textContent = 'Click "Open desktop" to start checking the selected server.'; });
 for (const id of ['#close-remote-desktop-dialog', '#dismiss-remote-desktop-dialog']) document.querySelector(id)?.addEventListener('click', () => dom.desktopDialog.close());
 dom.desktopDialog.addEventListener('close', invalidateDesktopChain);
 document.querySelector('#show-token-usage')?.addEventListener('click', () => openSettings('usage'));
