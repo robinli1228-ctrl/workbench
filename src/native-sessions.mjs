@@ -1,5 +1,5 @@
-import {readdir,open,realpath,stat,lstat} from 'node:fs/promises';
-import {constants} from 'node:fs';
+import {readdir,realpath,stat,lstat} from 'node:fs/promises';
+import {codexHeader,compressedStamp,openHistory} from './codex-rollout.mjs';
 import {homedir} from 'node:os';
 import {createHash} from 'node:crypto';
 import {DatabaseSync} from 'node:sqlite';
@@ -35,7 +35,7 @@ function historyRoots(runtime,env){
 /** Bounded reads avoid loading complete transcripts; partial JSON lines are deliberately discarded. */
 async function readWindow(file,root,tail=false,limit=131072){
  if(!inside(await realpath(root),await realpath(file)))throw Error('History outside CLI directory');
- const h=await open(file,constants.O_RDONLY|constants.O_NOFOLLOW);
+ const h=await openHistory(file);
  try{const info=await h.stat();if(!info.isFile())throw Error('Not a history file');const start=tail?Math.max(0,info.size-limit):0,b=Buffer.alloc(Math.min(info.size,limit));const{bytesRead}=await h.read(b,0,b.length,start);let text=b.subarray(0,bytesRead).toString('utf8');if(start)text=text.slice(text.indexOf('\n')+1);return {text,partial:info.size>limit,modifiedAt:info.mtime.toISOString()};}finally{await h.close();}
 }
 const jsonLines=text=>text.split('\n').flatMap(line=>{try{return [JSON.parse(line)];}catch{return [];}});
@@ -126,7 +126,12 @@ async function registeredFile(runtime,id,env,record){
   for(const name of indexes){
    const path=join(home,name);if(!(await lstat(path)).isFile())continue;
    const db=new DatabaseSync(path,{readOnly:true});
-   try{const row=db.prepare('SELECT rollout_path FROM threads WHERE id=?').get(id);if(row?.rollout_path&&basename(row.rollout_path).endsWith(`-${id}.jsonl`))paths.push(row.rollout_path);}
+   try{
+    const path=db.prepare('SELECT rollout_path FROM threads WHERE id=?').get(id)?.rollout_path;
+    // Codex normally keeps the plain path in SQLite after compression. Prefer a live writer's plain file.
+    const plain=path?.endsWith('.zst')?path.slice(0,-4):path;
+    if(plain&&basename(plain).endsWith(`-${id}.jsonl`))paths.push(plain,plain+'.zst');
+   }
    finally{db.close();}
    if(paths.length)break;
   }
@@ -142,7 +147,9 @@ async function registeredFile(runtime,id,env,record){
   const root=roots.find(root=>inside(root,path));if(!root)throw Error('History outside CLI directory');
   let info;try{info=await lstat(path);}catch(error){if(error.code==='ENOENT')continue;throw error;}
   if(!info.isFile()||!inside(await realpath(root),await realpath(path)))throw Error('History outside CLI directory');
-  files.push({id,path,root,modifiedAt:info.mtime.toISOString()});
+  const file={id,path,root,modifiedAt:info.mtime.toISOString()};
+  if(runtime==='codex')return file;
+  files.push(file);
  }
  return files.sort((a,b)=>b.modifiedAt.localeCompare(a.modifiedAt))[0]||null;
 }
@@ -150,7 +157,9 @@ async function registeredFile(runtime,id,env,record){
 /** Shared by registered history reads and saved terminal/managed resume admission. */
 export async function registeredNativeHistoryFile(runtime,id,{env=process.env,record}={}){
  if(!idPattern.test(id||''))throw Error('Invalid native session ID');
- return registeredFile(runtime,id,env,record);
+ const file=await registeredFile(runtime,id,env,record);
+ if(file?.path.endsWith('.jsonl.zst'))await describe(runtime,file);
+ return file;
 }
 
 /** Worker-side provenance comes from durable Workbench records, never transcript contents or titles. */
@@ -166,7 +175,7 @@ export function registeredNativeSession(db,runtime,sessionId){
 async function describeUncached(runtime,file){
  const row={id:file.id,runtime,title:file.id,workspace:null,modifiedAt:file.modifiedAt,previewAvailable:!file.path.endsWith('.db')&&!file.path.endsWith('.pb')};
  if(!row.previewAvailable)return row;
- const lines=jsonLines((await readWindow(file.path,file.root)).text);
+ const lines=jsonLines(file.path.endsWith('.jsonl.zst')?await codexHeader(file.path,file.id):(await readWindow(file.path,file.root)).text);
  row.workspace=lines.find(x=>x.type==='session_meta')?.payload?.cwd||lines.find(x=>typeof x.cwd==='string')?.cwd||null;
  row.title=messagesFrom(lines,runtime).find(m=>m.role==='user')?.text.replace(/\s+/g,' ').slice(0,100)||file.id;
  if(runtime==='grok'){
@@ -235,8 +244,13 @@ export async function listNativeSessions(runtime,{env=process.env,limit=100,scop
  */
 export const HISTORY_PAGE=Object.freeze({prompts:45,bytes:786432,window:6291456,scan:12582912,line:33554432,lookback:33554432,lookbackChunk:1048576});
 
+// Page offsets count decoded bytes. For a compressed file pin the entire source revision instead.
+function sameSource(info,after,minimum){
+ return info.compressedRevision?info.compressedRevision===compressedStamp(after)
+  :after.dev===info.dev&&after.ino===info.ino&&after.size>=minimum;
+}
 const historyHash=value=>createHash('sha256').update(value).digest('hex');
-const historyKey=(runtime,id,file,info)=>historyHash(JSON.stringify([runtime,id,file.path,info.dev,info.ino,info.birthtimeMs]));
+const historyKey=(runtime,id,file,info)=>historyHash(JSON.stringify([runtime,id,file.path,info.dev,info.ino,info.birthtimeMs,...(info.compressedRevision?[info.compressedRevision]:[])]));
 /** Preserve lightweight classification without shipping commands, edits or outputs in collapsed history. */
 function previewTool(row,detailRef){
  const {input,output,...small}=row;
@@ -273,12 +287,12 @@ export async function readNativeToolDetail(runtime,id,{env=process.env,record=nu
  if(!Number.isSafeInteger(token.start)||token.start<0||token.length<1||token.length>HISTORY_PAGE.line)throw Error('Invalid native tool detail reference');
  const file=await registeredFile(runtime,id,env,record);if(!file)throw Error('Registered native session history is unavailable; no external histories were scanned');
  if(!inside(await realpath(file.root),await realpath(file.path)))throw Error('History outside CLI directory');
- const h=await open(file.path,constants.O_RDONLY|constants.O_NOFOLLOW);
+ const h=await openHistory(file.path,id);
  try{
   const info=await h.stat();if(!info.isFile()||token.start+token.length>info.size)throw Error('Native history changed; refresh history before opening tool details.');
   const bytes=Buffer.alloc(token.length),read=await h.read(bytes,0,bytes.length,token.start);
   const after=await stat(file.path),digest=createHash('sha256').update(bytes).digest();
-  if(read.bytesRead!==bytes.length||!toolRecordHash(historyKey(runtime,id,file,info),encoded.subarray(0,17),digest).equals(encoded.subarray(17))||after.dev!==info.dev||after.ino!==info.ino)throw Error('Native history changed; refresh history before opening tool details.');
+  if(read.bytesRead!==bytes.length||!toolRecordHash(historyKey(runtime,id,file,info),encoded.subarray(0,17),digest).equals(encoded.subarray(17))||!sameSource(info,after,0))throw Error('Native history changed; refresh history before opening tool details.');
   const row=messagesFrom(jsonLines(bytes.toString('utf8')),runtime,{fullTools:true})[token.index];
   if(!row||!['tool_call','tool_result'].includes(row.role))throw Error('Invalid native tool detail reference');
   const text=row.role==='tool_call'?JSON.stringify({name:row.name,input:row.input},null,2):row.output;
@@ -354,7 +368,7 @@ async function lineStartAt(h,offset,budget){
  * Cursors select offsets only inside this exact vendor file; each page has bounded I/O and wire size. */
 async function historyPage(file,runtime,id,cursor,snapshot,limits=HISTORY_PAGE,{delta=false,toolPreview=false}={}){
  if(!inside(await realpath(file.root),await realpath(file.path)))throw Error('History outside CLI directory');
- const h=await open(file.path,constants.O_RDONLY|constants.O_NOFOLLOW),hash=value=>createHash('sha256').update(value).digest('hex');
+ const h=await openHistory(file.path,id),hash=value=>createHash('sha256').update(value).digest('hex');
  try{
   const info=await h.stat();if(!info.isFile())throw Error('Not a history file');
   const key=historyKey(runtime,id,file,info);
@@ -385,7 +399,7 @@ async function historyPage(file,runtime,id,cursor,snapshot,limits=HISTORY_PAGE,{
    }
    if(start!==null&&weight<=limits.bytes){
     const tailNow=await tailAt(to),after=await stat(file.path);
-    if(after.dev!==info.dev||after.ino!==info.ino||after.size<to)throw Error('Native history changed; reopen the session to read it again.');
+    if(!sameSource(info,after,to))throw Error('Native history changed; reopen the session to read it again.');
     return {messages,historyPage:1,...(toolPreview?{toolPreview:1}:{}),delta:true,historySnapshot:Buffer.from(JSON.stringify({v:1,key,size:to,end:to,tail:tailNow})).toString('base64url'),
      ...(rows.length?{sessionConfiguration:sessionConfiguration(rows,runtime)}:{})};
    }
@@ -416,7 +430,7 @@ async function historyPage(file,runtime,id,cursor,snapshot,limits=HISTORY_PAGE,{
   const firstPrompt=messages.findIndex(m=>m.role==='user'&&isHistoryPrompt(m.text));
   const midTurn=next>0&&messages.slice(0,firstPrompt<0?messages.length:firstPrompt).some(m=>m.role==='assistant'||m.role==='tool_call');
   const turnStartedAt=midTurn?await promptBefore(h,runtime,next,limits,{key,mark:tailAt}):null;
-  const after=await stat(file.path);if(after.dev!==info.dev||after.ino!==info.ino||after.size<size)throw Error('Native history changed; reopen the session to read it again.');
+  const after=await stat(file.path);if(!sameSource(info,after,size))throw Error('Native history changed; reopen the session to read it again.');
   const encode=offset=>Buffer.from(JSON.stringify({v:1,key,size,end:offset,tail})).toString('base64url');
   return {messages,historyPage:1,...(toolPreview?{toolPreview:1}:{}),historySnapshot:encode(size),...(deltaFallback?{deltaFallback:true}:{}),hasMore:next>0,nextCursor:next>0?encode(next):null,partial:next>0,...(turnStartedAt?{turnStartedAt}:{}),
    ...(!messages.length&&next>0?{notice:'No displayable messages in this portion. Earlier history remains; click Load older history to continue.'}:{}),
@@ -425,10 +439,12 @@ async function historyPage(file,runtime,id,cursor,snapshot,limits=HISTORY_PAGE,{
 }
 
 /** Resume and preview resolve an exact native ID on the selected device, never a filename from the client. */
-export async function readNativeSession(runtime,id,{env=process.env,record=null,historyPage:paged=false,cursor=null,snapshot=null,delta=false,toolPreview=false,pageLimits=HISTORY_PAGE}={}){
+export async function readNativeSession(runtime,id,{env=process.env,record=null,metadataOnly=false,historyPage:paged=false,cursor=null,snapshot=null,delta=false,toolPreview=false,pageLimits=HISTORY_PAGE}={}){
  if(!idPattern.test(id||''))throw Error('Invalid native session ID');
  const file=await registeredFile(runtime,id,env,record);if(!file)throw Error('Registered native session history is unavailable; no external histories were scanned');
- const info=await describe(runtime,file);if(!info.previewAvailable)return {...info,messages:[],notice:'This CLI history format has no text preview. Continue in the native terminal.'};
+ const info=await describe(runtime,file);
+ if(metadataOnly)return info;
+ if(!info.previewAvailable)return {...info,messages:[],notice:'This CLI history format has no text preview. Continue in the native terminal.'};
  if(paged)return {...info,...await historyPage(file,runtime,id,cursor,snapshot,toolPreview?{...pageLimits,prompts:Math.min(15,pageLimits.prompts)}:pageLimits,{delta:Boolean(snapshot&&delta),toolPreview})};
  const window=await readWindow(file.path,file.root,true,524288),rows=jsonLines(window.text),messages=messagesFrom(rows,runtime);
  const texts=messages.filter(m=>m.role==='user'||m.role==='assistant'),from=texts.length>80?messages.indexOf(texts.at(-80)):0;

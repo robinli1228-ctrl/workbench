@@ -113,7 +113,7 @@ export function createWorkerNativeTurns({db,send,data,homeHttp,token,projectRoot
       return {files,images};
     },
     resolveSession:async(runtime,sessionId,{message:m})=>{
-      const history=await readNativeSession(runtime,sessionId,{record:m.record||registeredNativeSession(db,runtime,sessionId)});
+      const history=await readNativeSession(runtime,sessionId,{metadataOnly:true,record:m.record||registeredNativeSession(db,runtime,sessionId)});
       const savedWorkspace=nativeAgentSessionWorkspace(db,{runtime,sessionId,historyWorkspace:history.workspace});if(!savedWorkspace)return {workspace:null};
       const workspace=await projectRoot(savedWorkspace),projects=[];
       if(workspace!==savedWorkspace)throw Error('Successor working directory changed');
