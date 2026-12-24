@@ -26,6 +26,7 @@ import {renderModelUsageNotice} from './model-usage.js';
 import {chatRoleModel,saveChatRoleModel,roleConfigured} from './group-conversations.js';
 import {fastShown,roleFast} from './fast-replies.js';
 import {queueRoute} from './queue-route.js';
+import {callInTurn,keepTurnCalls,turnCallsByRun,turnCallsEl} from './turn-calls.js';
 import {createMentionInput,roleMentionRanges} from './mention-input.js';
 import { elapsedEl, formatElapsed } from './elapsed.js';
 import {createLocalBrowser} from './local-browser.js';
@@ -747,7 +748,7 @@ export function createRoomUI({ api, showChatPage, documentPreview, refreshState,
   function adoptSent(ownerId, stored) {
     if (!stored?.id || !histories.has(ownerId)) return;
     const history = histories.get(ownerId);
-    if (!history.messages.some(m => m.id === stored.id)) histories.set(ownerId, { ...history, messages: [...history.messages, stored].slice(-50) });
+    if (!history.messages.some(m => m.id === stored.id)) histories.set(ownerId, { ...history, messages: [...history.messages, stored] });
   }
   // Home starts the reply within a second or two; a polling page would otherwise learn of it only on its next poll.
   const followSend = () => { for (const ms of [1000, 3000, 6000]) setTimeout(() => void refreshState({ quiet: true }).catch(() => {}), ms); };
@@ -996,8 +997,8 @@ export function createRoomUI({ api, showChatPage, documentPreview, refreshState,
     const scrollTop=scroller.scrollTop,atBottom=jump?.following()||scroller.scrollHeight-scroller.clientHeight-scrollTop<120;
     const previewScroll=new Map();
     for(const preview of old.querySelectorAll('.chat-reply-preview'))if(preview.scrollTop||preview.scrollLeft)previewScroll.set(preview.dataset.previewKey,{top:preview.scrollTop,left:preview.scrollLeft});
-    drawnMarkup.set(node,markup);old.replaceWith(node);
-    if(previewScroll.size)node.querySelectorAll('.chat-reply-preview').forEach(preview=>{const position=previewScroll.get(preview.dataset.previewKey);if(position){preview.scrollTop=position.top;preview.scrollLeft=position.left;}});
+    const shown=keepTurnCalls(old,node);drawnMarkup.set(shown,markup);drawnLiveText.set(shown,drawnLiveText.get(node));if(shown!==old)old.replaceWith(shown);
+    if(previewScroll.size)shown.querySelectorAll('.chat-reply-preview').forEach(preview=>{const position=previewScroll.get(preview.dataset.previewKey);if(position){preview.scrollTop=position.top;preview.scrollLeft=position.left;}});
     highlightLatestChatCard(feed);
     scroller.scrollTop=atBottom?scroller.scrollHeight:scrollTop;
     updateLiveFullscreen();
@@ -1128,6 +1129,9 @@ export function createRoomUI({ api, showChatPage, documentPreview, refreshState,
     if(message.localSend==='stored')return {kind,status:'Completed'};
     if(message.localSend)return {kind,status:{sending:'Sending…',checking:'Checking…',offline:'Waiting for network…',failed:'Not sent'}[message.localSend]||'Sending…',state:message.localSend==='failed'?'failed':'waiting'};
     if(message.kind==='answer')return {kind:'Answer',status:'Completed'};
+    // The card of a turn that wrote nothing itself and only called other roles.
+    if(message.callsOnly){const run=data.runs?.find(item=>item.id===message.runId),startedAt=partStart(run),ms=Date.parse(run?.finishedAt)-Date.parse(startedAt);
+      return {kind:'Instruction',status:'Completed',duration:Number.isFinite(ms)&&ms>=0?formatElapsed(ms):'',startedAt,done:true};}
     if(message.kind==='question_ask'){const ms=Date.parse(message.createdAt)-Date.parse(message.partStart);return {kind:'Question',status:'Answered',duration:Number.isFinite(ms)&&ms>=0?formatElapsed(ms):'',startedAt:message.partStart||null,done:true};}
     const run=message.sender==='agent'&&message.runId?data.runs?.find(item=>item.id===message.runId)||null:null;
     // Only the run's own execution counts, never its queue time or a missing historical time.
@@ -1200,6 +1204,17 @@ export function createRoomUI({ api, showChatPage, documentPreview, refreshState,
     preview.append(markdown ? renderLinkedMarkdown(text,runId) : create('div', 'chat-message-text', simplifiedCliOutput(text)));
     return preview;
   }
+
+  // What a turn sent to other roles sits folded in its card; the lines the user opened stay open while this page lives.
+  const openTurns = new Set();
+  /** The turn's calls for its card; `sent` is Home's record of them (see turnCallsByRun). */
+  function turnCallsBlock(runId, sent) {
+    if (!sent?.items.length) return null;
+    const text = item => simplifiedCliOutput(messageDisplayText(item.text, item.to));
+    return turnCallsEl(create, { items: sent.items, open: openTurns.has(runId), onToggle: open => { openTurns[open ? 'add' : 'delete'](runId); if (open) jump?.release(); },
+      text, body: item => renderLinkedMarkdown(text(item), runId), runtimeOf: role => (data.roles || []).find(r => r.id === role.id || !role.id && r.projectId === projectId && r.name === role.name)?.runtime });
+  }
+  const turnCallsOf = runId => turnCallsByRun(histories.get(scopeId)?.messages || [], histories.get(scopeId)?.calls).get(runId);
 
   let messageFullscreen, fullscreenView;
   /** Full-screen and side views keep the same text, attachments and originating Run links. */
@@ -1306,7 +1321,7 @@ export function createRoomUI({ api, showChatPage, documentPreview, refreshState,
     if(task.backgroundFollowup||run?.backgroundFollowup){const approvals=run?renderApprovalsInline(run):null;if(!recoveryButton)return approvals;const entry=create('div','chat-approvals');if(approvals)entry.append(approvals);entry.append(recoveryButton);return entry;}
     if (run && messages.some(m => m.id === `result-${run.id}` && m.runId === run.id)) return null;
     const role = task.roleSnapshot || {};
-    // A turn that only handed work off and waits shows nothing here: the handoff cards carry the work and the queue lists
+    // A turn that only handed work off and waits shows nothing here: the card of what it sent carries the work and the queue lists
     // the wait, where its continuation will run.
     if (quietHandoff(run, data)) return null;
     const row = create('article', 'chat-row agent is-live');
@@ -1318,7 +1333,9 @@ export function createRoomUI({ api, showChatPage, documentPreview, refreshState,
     nameLine.translate=false;nameLine.title=nameLine.textContent;
     // The time sits on the name line outside the card, like every other message.
     const header = create('div', 'chat-message-header');
-    const sentAt = partStart(run) || run?.createdAt || task.createdAt;
+    const sent = run && turnCallsOf(run.id);
+    // A card that moved below the reply of a role it called shows that moment, so times read down the page in order.
+    const sentAt = [partStart(run) || run?.createdAt || task.createdAt, sent?.replyAt].filter(Boolean).sort().at(-1);
     const time = create('time', '', formatTime(sentAt));
     if (sentAt) { time.dateTime = sentAt; time.title = fullTimeText(sentAt); }
     header.append(nameLine);
@@ -1390,7 +1407,10 @@ export function createRoomUI({ api, showChatPage, documentPreview, refreshState,
     const actionBar = create('div', 'chat-card-actions'); actionBar.append(...actions);
     // The CLI occupancy check stays available as one more icon in the row, instead of a box standing in for the body.
     if (recoveryButton) actionBar.append(recoveryButton);
-    footer.append(status, actionBar); bubble.append(footer);
+    footer.append(status, actionBar);
+    const callsBlock = run && turnCallsBlock(run.id, sent);
+    if (callsBlock) bubble.append(callsBlock);
+    bubble.append(footer);
     row.append(col);
     if (run && ['starting', 'running', 'waiting_user', 'stopping'].includes(run.status)) void pullLive(run.id);
     drawnLiveText.set(row,preview);return row;
@@ -1400,7 +1420,7 @@ export function createRoomUI({ api, showChatPage, documentPreview, refreshState,
     const agent = m.sender === 'agent';
     // People: a share-link guest by the name they typed; the owner by the current user name (Basic Settings), else "Me".
     const humanName = m.sender === 'human' && !m.scheduledJobId ? (m.guest ? m.senderName : String(data.settings?.ownerName || '').trim()) : '';
-    const handoff = m.kind === 'handoff' && m.handoff;
+    const handoff = m.kind === 'handoff' && !m.callsOnly && m.handoff;
     const replyDirection=dialogueReplyDirection(m,messages,data);
     const discussion=discussionDisplay(m,data);
     // What the question buttons send (revisions, question, run) is part of the drawing, so a kept node never sends stale values.
@@ -1416,7 +1436,8 @@ export function createRoomUI({ api, showChatPage, documentPreview, refreshState,
     const col = create('div', 'chat-col');
     const header = create('div', 'chat-message-header');
     // A role's card shows when its run started (the footer says how long it took); other cards their send time.
-    const cardMeta=messageCardMeta(m),shownAt=cardMeta.startedAt||m.createdAt;
+    // One that sits below the reply of a role it called shows that moment instead, so times read down the page in order.
+    const cardMeta=messageCardMeta(m),placedAt=(m.callsOnly||m.id===`result-${m.runId}`)&&String(m.orderAt||''),shownAt=placedAt>String(cardMeta.startedAt||m.createdAt)?placedAt:cardMeta.startedAt||m.createdAt;
     const time = create('time', '', formatTime(shownAt));
     if (shownAt) { time.dateTime = shownAt; time.title = fullTimeText(shownAt); }
     if (cardMeta.startedAt) time.title = t('Started {start} · sent {sent}', { start: fullTimeText(cardMeta.startedAt), sent: fullTimeText(m.createdAt) });
@@ -1443,7 +1464,7 @@ export function createRoomUI({ api, showChatPage, documentPreview, refreshState,
       top.append(quote);
       bubble.append(top);
     }
-    const recipients=m.synthetic?[]:messageRecipients(m,replyDirection);
+    const recipients=m.synthetic||m.callsOnly?[]:messageRecipients(m,replyDirection);
     const bodyText=messageDisplayText(handoff?m.handoff.summary||m.text:m.text,recipients);
     let body;
     // The user's answer to a role's question: the role it answers, then each question with its answer.
@@ -1451,7 +1472,7 @@ export function createRoomUI({ api, showChatPage, documentPreview, refreshState,
     // A role's question: what it said first (if anything), then the questions with their options.
     else if(m.kind==='question_ask'&&m.questions?.length){body=m.lead?replyPreview(m.lead,true,m.runId,`message:${m.id}`):create('div','chat-reply-preview');
       const asked=create('div','chat-message-text qa-asked-box');asked.append(questionsContent(m.questions));body.append(asked);}
-    else body=replyPreview(bodyText,handoff||agent,m.runId,`message:${m.id}`);
+    else if(!m.callsOnly)body=replyPreview(bodyText,handoff||agent,m.runId,`message:${m.id}`);
     if(recipients.length){
       const list=create('span','chat-recipient-list');list.translate=false;
       for(const recipient of recipients)list.append(create('span','chat-recipient role-mention-token',`@${recipient.name}`),document.createTextNode(' '));
@@ -1459,7 +1480,7 @@ export function createRoomUI({ api, showChatPage, documentPreview, refreshState,
       // Ordinary Markdown paragraphs accept the inline prefix; lists and code blocks keep their own structure.
       (content.classList.contains('markdown-body')&&first?.tagName==='P'?first:content).prepend(list);
     }
-    bubble.append(body);
+    if(body)bubble.append(body);
     // A device is back after an outage: one click puts "@role continue" in the composer for the roles it stopped.
     // Roles that already ran again after the notice need no reminder.
     const toContinue=system&&m.kind==='connection_restored'?(m.continueRoles||[]).filter(name=>!(data.runs||[]).some(r=>r.projectId===m.projectId&&(r.roleSnapshot?.name===name)&&String(r.createdAt||'')>String(m.createdAt||''))):[];
@@ -1510,7 +1531,9 @@ export function createRoomUI({ api, showChatPage, documentPreview, refreshState,
       if(cardMeta.duration){const took=create('span','elapsed-time',cardMeta.duration);took.title=t('Took {time}',{time:cardMeta.duration});kindEl.append(took);}
     }else kindEl.textContent=kindLabel+(cardMeta.duration?` · ${cardMeta.duration}`:'');
     footer.append(kindEl);
-    const actionBar=create('div','chat-card-actions');actionBar.append(...actions);footer.append(actionBar);bubble.append(footer);
+    const actionBar=create('div','chat-card-actions');actionBar.append(...actions);footer.append(actionBar);
+    const callsBlock=m.calls&&turnCallsBlock(m.runId,m.calls);if(callsBlock)bubble.append(callsBlock);
+    bubble.append(footer);
     col.append(bubble);
     row.append(col);
     return row;
@@ -1564,11 +1587,12 @@ export function createRoomUI({ api, showChatPage, documentPreview, refreshState,
       replyDirection,discussion,messageRecipients(m,replyDirection).map(r=>[r.id,r.name]),messageCardMeta(m),m.runId?filePathsFor(m.runId):null]);
   }
   // A clicked card may change itself (a busy button, a cleared icon after a failed stop): it is drawn afresh next time.
-  feed.addEventListener('click',event=>{const node=event.target.closest?.('[data-entry-key]');if(node){drawnMarkup.delete(node);drawnSignature.delete(node);}},true);
+  // The line of calls keeps its own state, so opening it is no reason to draw the card again.
+  feed.addEventListener('click',event=>{if(event.target.closest?.('.turn-calls'))return;const node=event.target.closest?.('[data-entry-key]');if(node){drawnMarkup.delete(node);drawnSignature.delete(node);}},true);
   function renderMessages() {
     cliRecoveryUI.refresh();
     const history = histories.get(scopeId), stored = history?.messages || [];
-    const echo = pendingEcho(scopeId, stored), messages = (echo ? [...stored, echo].slice(-50) : stored).filter(m => !inQueue(m)).map(startedAt);
+    const echo = pendingEcho(scopeId, stored), messages = (echo ? [...stored, echo] : stored).filter(m => !inQueue(m)).map(startedAt);
     const scrollTop = scroller.scrollTop;
     // A chat just switched to opens at its latest message and follows it until the reader scrolls up.
     const atBottom = jump?.following() || scroller.scrollHeight - scroller.clientHeight - scrollTop < 120;
@@ -1596,10 +1620,14 @@ export function createRoomUI({ api, showChatPage, documentPreview, refreshState,
     const liveTasks=new Map(),sourceOf=new Map();
     for(const m of messages)for(const id of m.taskIds||[]){sourceOf.set(id,m);const task=data.tasks?.find(t=>t.id===id);if(task)liveTasks.set(task.id,task);}
     const triggerAt=(run,task,source)=>{let at=String(run?.createdAt||task?.createdAt||'');if(source&&orderOf(source)>at)at=orderOf(source);return at;};
+    // What a turn sent to other roles is drawn in that turn's card, not as cards of its own.
+    const turns=turnCallsByRun(messages,history?.calls);
     messages.forEach((m,i)=>{
+      if(callInTurn(m))return;
+      const calls=m.id===`result-${m.runId}`&&turns.get(m.runId);if(calls)m={...m,calls};
       const run=m.runId&&m.id===`result-${m.runId}`?data.runs?.find(r=>r.id===m.runId):null,task=run&&data.tasks?.find(t=>t.id===run.taskId);
       const source=run&&(sourceOf.get(run.taskId)||messages.find(item=>item.id===(task?.sourceMessageId||m.replyToId)));
-      entries.push({key:`m:${m.id}`,at:run?triggerAt(run,task,source)||orderOf(m):orderOf(m),rank:run?2:0,seq:typeof m.orderSeq==='number'?m.orderSeq:i,signature:()=>messageSignature(m,messages),node:()=>renderMessageRow(m,messages)});
+      entries.push({key:`m:${m.id}`,at:run?[triggerAt(run,task,source),orderOf(m)].sort().at(-1):orderOf(m),rank:run?2:0,seq:typeof m.orderSeq==='number'?m.orderSeq:i,signature:()=>messageSignature(m,messages),node:()=>renderMessageRow(m,messages)});
     });
     for(const item of notices)entries.push({key:`n:${item.request.id}`,at:String(item.request.createdAt||item.at||''),rank:1,seq:0,node:()=>renderResumeNotice(item.request,item.at)});
     for(const task of unlinkedLiveTasks(messages,data.tasks || [],data.runs || [],projectId))liveTasks.set(task.id,task);
@@ -1619,7 +1647,7 @@ export function createRoomUI({ api, showChatPage, documentPreview, refreshState,
       const run=data.runs?.find(r=>r.id===task.currentRunId),source=sourceOf.get(task.id)||(task.sourceMessageId&&messages.find(m=>m.id===task.sourceMessageId));
       // Each run is its own card. Before it starts, the card sits right under the message that asked for it (when that is
       // loaded; a relayed or older source keeps the card at its own time), so queued work never shows above its question.
-      const at=triggerAt(run,task,source);
+      const at=[triggerAt(run,task,source),run&&turns.get(run.id)?.replyAt||''].sort().at(-1);
       // 已显示的正文保留到本轮正式回复读回，不能用超时推断历史已到达。
       if(run&&reportedRunIds.has(run.id))continue;
       const hold=waitsForResult(run);
@@ -1637,10 +1665,20 @@ export function createRoomUI({ api, showChatPage, documentPreview, refreshState,
       entries.push({key,at:old.dataset.entryAt||String(run?.createdAt||''),rank:2,seq:0,hold,missingRun:!run,
         node:retained=>renderLiveBubble({...task,id:task?.id||run?.taskId,currentRunId:id,roleSnapshot:task?.roleSnapshot||run?.roleSnapshot},messages,retained)});
     }
+    // A turn that ended without words of its own (it only handed work off, then waits) keeps one card for what it sent.
+    // When its reply is on another page, that page's card has them.
+    for(const [runId,sent] of turns){
+      const base=messages.find(m=>callInTurn(m)&&m.runId===runId),run=data.runs?.find(r=>r.id===runId),task=data.tasks?.find(item=>item.id===run?.taskId);
+      if(!base||sent.replied||reportedRunIds.has(runId)||entries.some(entry=>entry.key===`run:${runId}`)&&!quietHandoff(run,data)&&!run?.backgroundFollowup&&!task?.backgroundFollowup)continue;
+      const at=[run?triggerAt(run,task,sourceOf.get(run.taskId)):orderOf(base),sent.replyAt||''].sort().at(-1);
+      const card={...base,callsOnly:true,calls:sent,orderAt:at,text:sent.items.map(item=>messageDisplayText(item.text,item.to)).join('\n\n')};
+      entries.push({key:`m:calls-${runId}`,at,rank:2,seq:0,signature:()=>messageSignature(card,messages),node:()=>renderMessageRow(card,messages)});
+    }
+    const entryRun=entry=>entry.key.match(/^(?:m:result-|m:calls-|run:)(.+)$/s)?.[1]||null;
     // Answered questions split a role's card: the part up to each question and the user's answer come first, at their times,
     // and the role's card (its reply, or the live card) moves to its last answer.
     for(const entry of [...entries]){
-      const runId=entry.key.startsWith('m:result-')?entry.key.slice(9):entry.key.startsWith('run:')?entry.key.slice(4):null;
+      const runId=entryRun(entry);if(entry.key===`run:${runId}`&&entries.some(other=>other.key===`m:calls-${runId}`))continue;
       const run=runId&&data.runs?.find(r=>r.id===runId),list=run?answeredQuestions(run.id):[];if(!list.length)continue;
       // The first question card takes the run's own place, even when a redraw kept the card's later (moved) time; at the
       // same time a question card comes before its answer, and both before the role's card.
@@ -1654,8 +1692,9 @@ export function createRoomUI({ api, showChatPage, documentPreview, refreshState,
     }
     // A message added to a running turn shows at the time it was taken; the role's card that answers it moves below it.
     for(const entry of entries){
-      const runId=entry.key.startsWith('m:result-')?entry.key.slice(9):entry.key.startsWith('run:')?entry.key.slice(4):null;if(!runId)continue;
-      const merged=(data.tasks||[]).filter(t=>t.mergedIntoRunId===runId&&t.mergedAt).map(t=>String(t.mergedAt)).sort().at(-1);
+      const runId=entryRun(entry);if(!runId)continue;
+      // One added by another role shows in that role's card, so nothing here needs to move below it.
+      const merged=(data.tasks||[]).filter(t=>t.mergedIntoRunId===runId&&t.mergedAt&&!data.requests?.find(r=>r.id===t.requestId)?.sourceRunId).map(t=>String(t.mergedAt)).sort().at(-1);
       if(merged&&entry.at<merged)entry.at=merged;
     }
     entries.sort((a,b)=>a.at.localeCompare(b.at)||a.rank-b.rank||a.seq-b.seq);
@@ -1673,7 +1712,7 @@ export function createRoomUI({ api, showChatPage, documentPreview, refreshState,
     entries.push({key:'queue',node:()=>renderSessionQueue(data.sessionQueues?.[projectId],{create,api,refreshState,projectId,roleName:id=>(data.roles||[]).find(r=>r.id===id)?.name||id})});
     // Keyed update: a node whose freshly drawn markup is unchanged stays in place (no flash, images and selection survive);
     // only changed entries are swapped and nodes are moved only when the order changed.
-    let next=[];
+    let next=[];const redrawn=new Set();
     liveEntries.clear();for(const entry of entries)if(entry.key.startsWith('run:'))liveEntries.set(entry.key,entry);
     for(const entry of entries){
       const old=previous.get(entry.key);
@@ -1684,7 +1723,8 @@ export function createRoomUI({ api, showChatPage, documentPreview, refreshState,
       const node=entry.node(entry.hold&&old?drawnLiveText.get(old)||'':'');if(!node)continue;
       node.dataset.entryKey=entry.key;node.dataset.entryScope=scopeId;node.dataset.entryAt=entry.at||'';const markup=liveMarkup(node);
       if(old&&drawnMarkup.get(old)===markup){if(signature)drawnSignature.set(old,signature);next.push(old);continue;}
-      drawnMarkup.set(node,markup);if(signature)drawnSignature.set(node,signature);next.push(node);
+      const card=keepTurnCalls(old,node);if(card===old)redrawn.add(card);
+      drawnMarkup.set(card,markup);drawnSignature.delete(card);if(signature)drawnSignature.set(card,signature);if(drawnLiveText.has(node))drawnLiveText.set(card,drawnLiveText.get(node));next.push(card);
     }
     // A chat being opened at its latest message shows its newest cards in the first frame; the older ones (laid out above,
     // out of sight) are added a frame later, so a long chat does not hold up the switch.
@@ -1695,7 +1735,7 @@ export function createRoomUI({ api, showChatPage, documentPreview, refreshState,
     }
     // Drop what is gone first, then insert or move only what is out of place: a kept node is never taken out, so its
     // animations, playback and selection go on.
-    let moved=false;
+    let moved=redrawn.size>0;
     const keep=new Set(next),left=new Map();
     for(const node of [...feed.children])if(!keep.has(node)){
       if(node.dataset.entryScope&&node.dataset.entryScope!==scopeId){const scope=left.get(node.dataset.entryScope)||new Map();scope.set(node.dataset.entryKey,node);left.set(node.dataset.entryScope,scope);}
@@ -1709,7 +1749,7 @@ export function createRoomUI({ api, showChatPage, documentPreview, refreshState,
     while(cursor){const after=cursor.nextElementSibling;cursor.remove();cursor=after;moved=true;}
     // Nothing changed in the feed: no scroll position to restore and nothing to measure, so no layout is forced.
     if(!moved)return void updateLiveFullscreen();
-    if(previewScroll.size)for(const node of next)if(!previous.has(node.dataset.entryKey)||previous.get(node.dataset.entryKey)!==node)node.querySelectorAll('.chat-reply-preview').forEach(preview => {
+    if(previewScroll.size)for(const node of next)if(!previous.has(node.dataset.entryKey)||previous.get(node.dataset.entryKey)!==node||redrawn.has(node))node.querySelectorAll('.chat-reply-preview').forEach(preview => {
       const position = previewScroll.get(preview.dataset.previewKey);
       if (position) { preview.scrollTop = position.top; preview.scrollLeft = position.left; }
     });
@@ -2312,23 +2352,34 @@ export function createRoomUI({ api, showChatPage, documentPreview, refreshState,
     }
     finally { savingRole = false; document.querySelector('#role-save').textContent = t(editingRoleSnapshot ? 'Save' : 'Create role'); renderModelOptions(); }
   });
+  /** The card a message is drawn in: its own, or for a call the card of the turn that made it. */
+  function messageNode(id){
+    const nodes=[...feed.querySelectorAll('[data-message-id]')],own=nodes.find(n=>n.dataset.messageId===id);if(own)return own;
+    const history=histories.get(scopeId),runId=[...turnCallsByRun(history?.messages||[],history?.calls)].find(([,sent])=>sent.items.some(item=>item.id===id))?.[0];
+    return runId?[...feed.children].find(n=>[`m:result-${runId}`,`m:calls-${runId}`,`run:${runId}`].includes(n.dataset.entryKey)&&n.querySelector('.turn-calls'))||null:null;
+  }
+  function revealMessage(id){
+    const node=messageNode(id);if(!node)return false;
+    node.tabIndex=-1;node.focus({preventScroll:true});
+    const call=()=>[...node.querySelectorAll('.turn-calls-item')].find(n=>n.dataset.callId===id),line=node.querySelector('.turn-calls-toggle');
+    if(line?.getAttribute('aria-expanded')==='false'&&id.startsWith('call:')){line.click();for(const motion of line.parentElement.getAnimations?.()||[])motion.finish();}
+    (call()||node).scrollIntoView({block:'center'});return true;
+  }
   async function jumpMessage(target,id){
     if(target.projectId!==projectId||target.conversationId!==conversationId)return;
     jump?.release();
     if(heldBack?.scope===scopeId)renderMessages();
     const owner=scopeId;
     if(data.chatPage){
-      const find=()=>[...feed.querySelectorAll('[data-message-id]')].find(n=>n.dataset.messageId===id);
+      const find=()=>messageNode(id);
       if(!find()&&!await navigatePage({through:id}))return;
-      const node=find();
-      if(node){node.tabIndex=-1;node.focus({preventScroll:true});node.scrollIntoView({block:'center'});return;}
+      if(revealMessage(id))return;
       throw new Error(t('Message is not in the loaded history. Use Load older messages to continue.'));
     }
     // Explicit navigation uses the existing paginated history, never a background history scan.
     for(let page=0;page<100;page++){
       if(owner!==scopeId)return;
-      const node=[...feed.querySelectorAll('[data-message-id]')].find(n=>n.dataset.messageId===id);
-      if(node){node.tabIndex=-1;node.focus({preventScroll:true});node.scrollIntoView({block:'center'});return;}
+      if(revealMessage(id))return;
       const history=histories.get(owner);if(!history?.hasMore||!history.nextBefore)break;
       const before=history.nextBefore;
       const result=await api(`/api/projects/${encodeURIComponent(target.projectId)}/messages?${new URLSearchParams({conversationId:target.conversationId,before})}`);

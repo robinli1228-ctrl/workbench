@@ -236,7 +236,7 @@ Role sidebar cards retain their DOM nodes when their display dependencies are un
 
 ### Group chat history
 
-Group chats open at the latest 50 messages. Use the earlier and newer controls to read one page at a time, or return directly to the latest page. Running tasks and pending questions remain accessible while browsing. Closing execution details releases the transcript from the page. The full record is available on demand.
+Group chats open at the latest 50 messages; what a role sends to other roles is folded to one line inside its own reply and is not counted. Click the line to read it all. Use the earlier and newer controls to read one page at a time, or return directly to the latest page. Running tasks and pending questions remain accessible while browsing. Closing execution details releases the transcript from the page. The full record is available on demand.
 
 ### Group chat models
 

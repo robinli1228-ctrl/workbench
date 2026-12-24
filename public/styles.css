@@ -3561,7 +3561,6 @@ body :is(.native-setting, .native-session-filters, .run-toolbar) select:not([mul
 .media-card-preview { position: relative; display: block; width: 100%; aspect-ratio: 16 / 10; overflow: hidden; border-radius: 8px; background: #eef1f6; }
 .media-card-preview > img, .media-card-preview > video { display: block; width: 100%; height: 100%; object-fit: cover; pointer-events: none; }
 .media-card-preview[data-kind="image"] > img { object-fit: contain; }
-.media-card-play { position: absolute; inset: 0; width: 36px; height: 36px; margin: auto; display: grid; place-items: center; border-radius: 50%; background: rgb(15 23 42 / 55%); color: #fff; font-size: 13px; padding-left: 2px; box-sizing: border-box; }
 .media-card.has-preview:hover .media-card-preview { filter: brightness(.97); }
 
 /* ---- Session transcript: reading layout. Dark prompt bubble; the reply column (indented past the agent icon) sits between a
@@ -3680,14 +3679,19 @@ dialog.media-lightbox .media-status { margin: 8px 16px 0; color: var(--danger); 
 .media-lightbox-name { overflow: hidden; color: var(--ink); font-size: 14px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
 .media-lightbox-size, .media-lightbox-time { flex: none; color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
 
-/* Pictures and videos named in messages show as the same thumbnail as a picture someone sent (96×72, cropped to fill, 10px
-   corners); the name is in the tooltip and at the bottom of the viewer. Other files keep their card. */
+/* Pictures and web pages named in messages show as a thumbnail (160×100, 10px corners). A picture is cropped to fill from its top, its name
+   in the tooltip and the viewer; a page is a small picture of its top at 1024 px wide, its file name along the bottom. Until the
+   thumbnail is there, the box shows the file's icon. Other files keep their card. */
 .media-card.has-preview { display: inline-block; width: auto; max-width: none; margin: 2px 6px 2px 0; padding: 0; border: 0; border-radius: 10px; background: none; vertical-align: top; }
 .media-card.has-preview:hover { background: none; }
 .media-card.has-preview .media-card-text { display: none; }
-.media-card.has-preview .media-card-preview { width: 96px; height: 72px; aspect-ratio: auto; border: 1px solid #e3e6ec; border-radius: 10px; background: #f3f5f8; }
-.media-card.has-preview .media-card-preview > img, .media-card.has-preview .media-card-preview[data-kind="image"] > img, .media-card.has-preview .media-card-preview > video { object-fit: cover; }
-.media-card.has-preview .media-card-play { width: 26px; height: 26px; font-size: 10px; }
+.media-card.has-preview .media-card-preview { width: 160px; height: 100px; aspect-ratio: auto; border: 1px solid #e3e6ec; border-radius: 10px; background: #f3f5f8; }
+.media-card.has-preview .media-card-preview > img, .media-card.has-preview .media-card-preview[data-kind="image"] > img { object-fit: cover; object-position: 50% 0; }
+.media-card-preview:not(.is-ready)::before { content: attr(data-icon); position: absolute; inset: 0; display: grid; place-items: center; color: #a3abb8; font-size: 13px; font-weight: 600; }
+.media-card-preview > canvas { display: block; width: 100%; height: 100%; }
+.media-card-preview:not(.is-ready) > img { visibility: hidden; }
+.media-card.has-preview .media-card-preview[data-kind="web"] > img { object-fit: contain; background: #fff; }
+.media-card-caption { position: absolute; inset: auto 0 0; padding: 0 7px; overflow: hidden; border-top: 1px solid #e3e6ec; background: #fff; color: var(--text-muted); font-size: 11px; line-height: 20px; text-overflow: ellipsis; white-space: nowrap; }
 .media-card.has-preview:hover .media-card-preview { filter: brightness(.96); }
 @media (max-width: 1000px) {
   #native-session-dialog .native-session-form input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]):not(.wb-select-search),
@@ -4588,6 +4592,12 @@ html[data-share-mode="ro"] #chat-form, html[data-share-mode="ro"] .native-sessio
 }
 .project-item.is-asking .list-run-status { display: grid; place-items: center; color: #2f6fdb; animation: list-ask-breathe 2s ease-in-out infinite; }
 .project-item.is-asking .list-run-status svg { width: 15px; height: 15px; stroke-width: 2.2; }
+/* A finished reply not read yet: a white check on green, in the spinner's place. */
+.project-item.is-unread .project-item-copy.has-status > .list-run-status { display: grid; place-items: center; width: 16px; height: 16px; border-radius: 50%; background: #7fd3a9; color: #fff; }
+.project-item.is-unread .list-run-status svg { width: 11px; height: 11px; stroke-width: 3.2; }
+@media (min-width: 1001px) {
+  body[data-project-sidebar="collapsed"] .project-item.is-unread::after { content: ''; display: block; position: absolute; top: 5px; right: 5px; left: auto; width: 9px; height: 9px; border-radius: 50%; background: #7fd3a9; box-shadow: 0 0 0 2px #fff; }
+}
 @keyframes list-ask-breathe { 0%, 100% { opacity: .35; transform: scale(.88); } 50% { opacity: 1; transform: scale(1.08); } }
 @media (prefers-reduced-motion: reduce) { .project-item.is-asking .list-run-status { animation: none; } }
 
@@ -4935,3 +4945,48 @@ body[data-workspace-view="settings"] #native-session-content { display: none; }
   .message-queue-info.has-route { flex-wrap: wrap; gap: 5px 10px; }
   .message-queue-info.has-route .queue-title { flex: 1 0 100%; max-width: 100%; }
 }
+
+/* What a turn sent to other roles: under its reply, set off by a hairline, one line until opened. */
+.chat-col:has(> .chat-bubble > .turn-calls) { width: 100%; }
+.turn-calls { position: relative; margin: 8px -6px 0; padding: 2px 0; }
+.turn-calls::before, .turn-calls-item + .turn-calls-item::before { content: ''; position: absolute; top: 0; left: 6px; right: 6px; height: 1px; background: var(--card-hairline); }
+.turn-calls:first-child { margin-top: -4px; }
+.turn-calls:first-child::before { content: none; }
+.turn-calls + .chat-card-footer { margin-top: 0; }
+.turn-calls-fold { position: relative; border-radius: var(--r-sm); transition: background .15s; }
+.turn-calls-fold:not(.is-open) { cursor: pointer; }
+.turn-calls-fold.is-moving { overflow: hidden; }
+.turn-calls-fold:not(.is-open):hover { background: rgb(79 91 206 / 5%); }
+.turn-calls-peek { display: flex; align-items: center; height: 29px; padding: 0 34px 0 8px; }
+.is-open > .turn-calls-peek, .turn-calls-fold:not(.is-open) > .turn-calls-list { display: none; }
+.turn-calls-first { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-muted); font-size: 13px; line-height: 21px; }
+.turn-calls-count { flex: none; min-width: 18px; height: 18px; margin-left: 10px; padding: 0 5px; box-sizing: border-box; border-radius: 9px; background: rgb(79 91 206 / 9%); color: var(--accent-dark); font-size: 11px; font-weight: 600; line-height: 18px; text-align: center; font-variant-numeric: tabular-nums; }
+.turn-calls-toggle { position: absolute; top: 0; right: 2px; display: grid; place-items: center; width: 30px; height: 29px; min-height: 0; padding: 0; border: 0; border-radius: var(--r-sm); background: none; box-shadow: none; color: var(--text-muted); cursor: pointer; }
+.turn-calls-toggle svg { width: 16px; height: 16px; opacity: .6; transition: transform .22s cubic-bezier(.2, .7, .2, 1); }
+.turn-calls-toggle:hover svg { opacity: 1; }
+.is-open > .turn-calls-toggle:hover { background: rgb(79 91 206 / 7%); }
+.turn-calls-toggle[aria-expanded="true"] svg { transform: rotate(180deg); }
+.turn-calls-toggle:focus-visible { outline: 2px solid rgb(79 91 206 / 45%); outline-offset: -2px; }
+/* The whole group fades, so overlapping icons do not show through each other. */
+.turn-calls-faces { display: flex; flex: none; margin-right: 10px; opacity: .7; }
+.turn-calls-face { display: grid; place-items: center; flex: none; width: 18px; height: 18px; overflow: hidden; border-radius: 5.5px; background: #fff; box-shadow: 0 0 0 1px rgb(16 24 40 / 8%); }
+.turn-calls-peek .turn-calls-face + .turn-calls-face { margin-left: -4px; box-shadow: 0 0 0 2px #fff; }
+.turn-calls-face .role-icon { display: grid; place-items: center; width: 100%; height: 100%; margin: 0; border: 0; border-radius: inherit; background: none; box-shadow: none; }
+.turn-calls-face :is(svg, img) { display: block; width: 100%; height: 100%; }
+/* Several recipients stack, so every text starts on the same line. */
+.turn-calls-item { position: relative; display: flex; align-items: flex-start; padding: 4px 34px 8px 8px; }
+.turn-calls-item + .turn-calls-item { padding-top: 9px; padding-right: 8px; }
+.turn-calls-item .turn-calls-faces { flex-direction: column; gap: 5px; margin-top: 1.5px; }
+.turn-calls-text { flex: 1 1 0; min-width: 0; overflow-x: auto; overflow-wrap: anywhere; color: var(--text-body); font-size: 13px; line-height: 21px; }
+.turn-calls-text .markdown-body :is(h1, h2, h3, h4, h5, h6) { margin: 0 0 6px; font-size: 13px; line-height: 21px; }
+/* When it was sent: only under the pointer, in a place kept free for it, so nothing moves. */
+.turn-calls .turn-calls-time { display: none; }
+@media (hover: hover) {
+  .turn-calls .turn-calls-time { display: block; flex: none; margin-left: 12px; font-size: 11px; line-height: 21px; opacity: 0; transition: opacity .12s; }
+  .turn-calls-fold:hover > .turn-calls-peek .turn-calls-time, .turn-calls-item:hover > .turn-calls-time { opacity: 1; }
+  .turn-calls-item > .turn-calls-time { position: absolute; top: 4px; right: 38px; }
+  .turn-calls-item + .turn-calls-item > .turn-calls-time { top: 9px; right: 10px; }
+  .turn-calls-item { padding-right: 82px; }
+  .turn-calls-item + .turn-calls-item { padding-right: 54px; }
+}
+@media (prefers-reduced-motion: reduce) { .turn-calls-toggle svg { transition: none; } }
