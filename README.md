@@ -81,6 +81,8 @@ The Sessions view lets you browse and continue supported native CLI conversation
 
 Workbench can reopen a registered Codex conversation after Codex compresses its history to `.jsonl.zst`. It checks the original thread ID and lets Codex resume in the same workspace. Use a Codex CLI with compressed history support and a Node.js build with Zstandard (verified with Node 22.22.1). If the history is unavailable, Workbench keeps the existing binding and stops before sending the prompt.
 
+Linux and WSL Workers support standalone Codex installations outside the Node.js directory. A project-scoped role can run the Codex sandbox helper without granting access to the rest of the installation folder.
+
 When a role or a Sessions-page CLI asks you a question with its question tool, your answer is shown as your own message ("Reply to the question from …", each question with your answer) between the part of its reply before the question and the part after it. Claude and Codex also support side questions for a separate discussion alongside the main flow. History, side-question, and quota capabilities vary by CLI.
 
 ### Hand work between your computer and servers
