@@ -1,11 +1,11 @@
-const CACHE = 'agent-workbench-static-v255-session-send';
+const CACHE = 'agent-workbench-static-v256-turn-calls';
 const STATIC = [
   '/render-budget.js', '/device-transport.js',
   '/native-side-ask.js', '/group-side-ask.js', '/source-sync-audit.js',
   '/conversation-tasks.js', '/conversation-task-state.js',
   '/remote-access-settings.js',
   '/share-mode.js', '/jump-to-bottom.js', '/last-place.js', '/auto-save.js', '/notification-settings.js', '/back-navigation.js', '/boot-cache.js', '/share-settings.js',
-  '/group-conversations.js', '/fast-replies.js', '/queue-route.js',
+  '/group-conversations.js', '/fast-replies.js', '/queue-route.js', '/turn-calls.js',
   '/model-usage.js',
   '/quota-state.js',
   '/chat-card-state.js',

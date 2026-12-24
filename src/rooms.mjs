@@ -25,6 +25,7 @@ import { ConversationContext } from './conversation-context.mjs';
 import {RoleDiscussions} from './role-discussions.mjs';
 import {ProactiveFollowup,followupFor,privateFollowup} from './proactive-followup.mjs';
 import {legacyContinuationFeedback,waitQueueKey} from './coordination-wait.mjs';
+import {turnCalls,turnOrder} from './turn-calls.mjs';
 
 const now = () => new Date().toISOString();
 
@@ -436,7 +437,9 @@ export class Rooms {
     const revision=this.db.readRevision(['roomMessages','rooms','roles','tasks','coordinationRequests']);
     const key=JSON.stringify([projectId,conversationId,cursor]);
     if(revision!=null && this.lastPage?.revision===revision && this.lastPage.key===key)return this.lastPage.page;
-    const window=this.db.chatWindow(projectId,conversationId,cursor);
+    // A call is drawn in the card of the turn that made it: a page ending at the call ends at that turn's reply.
+    const target=cursor?.through&&this.db.get('roomMessages',cursor.through),host=target?.kind==='handoff'&&target.runId?`result-${target.runId}`:'';
+    const window=this.db.chatWindow(projectId,conversationId,host&&this.db.get('roomMessages',host)?{through:host}:cursor);
     const page={...this.decoratePage(projectId,conversationId,window,!window.nextAfter),projectId,conversationId};
     if(revision!=null)this.lastPage={key,revision,page};
     return page;
@@ -464,7 +467,13 @@ export class Rooms {
         liveReplySources[task.id]=source?this.quoteSummary(source):null;
       }
     }
-    return { ...page, messages, liveReplySources };
+    // What each turn on this page sent to other roles, whole, even when some of it lies outside the visible page.
+    const turns=new Set(messages.filter(m=>m.sender==='agent'&&m.runId).map(m=>m.runId)),calls={};
+    if(includeLive)for(const run of this.db.activeRuns())if(run.projectId===projectId&&conversationIdOf(run)===conversationId)turns.add(run.id);
+    for(const runId of turns){const sent=turnCalls(this.db,runId);if(sent)calls[runId]=sent;}
+    // Their text is in `calls`, so the messages themselves go without it.
+    const listed=new Set(Object.values(calls).flatMap(sent=>sent.items.map(item=>item.id)));
+    return { ...page, messages:messages.map(m=>listed.has(m.id)?{...m,text:'',handoff:{...m.handoff,summary:''}}:m), liveReplySources, calls };
   }
 
   /** Quote metadata carries no private prompt or file contents; the original stays behind the history endpoint. */
@@ -705,11 +714,12 @@ export class Rooms {
         : tr('rooms.text', { p1: run.status === 'interrupted' ? tr('rooms.runStopped') : tr('rooms.runFailed'), p2: cliFailureText(run.error) || tr('rooms.seeRunDetails'), p3: !run.explicitPublish && run.result ? tr('rooms.existingOutput', { result: run.result }) : '' });
       // A turn stopped by a used-up quota that will carry on after the reset says when, and how to call it off.
       const resume=run.status==='failed'&&this.db.list('scheduledJobs').find(job=>job.autoContinue?.runId===run.id);
-      const source=this.replySourceFor(run);
+      const source=this.replySourceFor(run),sent=this.db.turnCalls(run.id);
       this.db.put('roomMessages', { id, projectId: run.projectId, conversationId:conversationIdOf(run), sender: 'agent', senderName: run.roleSnapshot.name,
         ...(run.explicitPublish?{kind:question?'user_question':'technical_notice'}:{}),
         roleId: run.roleId, text:resume?.nextRunAt?`${text}\n\n${tr('rooms.quotaContinueAt',{time:shortTime(resume.nextRunAt)})}`:text, replyToId: source?.id||null,
-        runId: run.id, taskIds: [], createdAt: now() });
+        // A turn that called other roles sits below the replies it got while it was going.
+        runId: run.id, taskIds: [], createdAt: now(), ...(sent.length?{orderAt:turnOrder(this.db,run,sent,run.finishedAt)}:{}) });
       this.touch(run.projectId,conversationIdOf(run));
     });
   }

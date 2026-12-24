@@ -1058,6 +1058,7 @@ export default {
   'Skip': '跳过',
   'Started {start} · sent {sent}': '开始于 {start} · 发出于 {sent}',
   'Took {time}': '用时 {time}',
+  'Sent to other roles: {count}': '发给其他角色的 {count} 条',
   'Instruction': '指令',
   'Transfer': '转交',
   'Notice': '通知',

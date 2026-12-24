@@ -44,6 +44,8 @@ const openDriver = `COALESCE(json_extract(data,'$.status') IN ('succeeded','fail
 const unresolvedRecovery = "COALESCE(json_extract(data,'$.state'),'')!='resolved'";
 const isolatedRun = "COALESCE(json_extract(data,'$.execution.isolated'),0) NOT IN (0,'')";
 const pendingCommand = "COALESCE(json_extract(data,'$.acked'),0) IN (0,'')";
+// A call a turn made to other roles, shown inside that turn's card.
+const turnCall = "json_extract(data,'$.kind')='handoff'", turnCallRun = "json_extract(data,'$.runId')";
 
 // Legacy messages with no conversation ID belong to the project's original chat.
 const roomProject = "json_extract(data,'$.projectId')";
@@ -102,6 +104,7 @@ export class Store {
       CREATE INDEX IF NOT EXISTS records_unresolved_recoveries ON records(id) WHERE kind='cliRecoveries' AND ${unresolvedRecovery};
       CREATE INDEX IF NOT EXISTS records_pending_approvals ON records(id) WHERE kind='approvals' AND json_extract(data,'$.status')='pending';
       CREATE INDEX IF NOT EXISTS records_launch_run ON records(json_extract(data,'$.runId')) WHERE kind='commands' AND json_extract(data,'$.type')='launch';
+      CREATE INDEX IF NOT EXISTS records_turn_calls ON records(${turnCallRun}) WHERE kind='roomMessages' AND ${turnCall};
       CREATE INDEX IF NOT EXISTS records_pending_commands ON records(id) WHERE kind='commands' AND ${pendingCommand};
       CREATE INDEX IF NOT EXISTS records_native_driver_read ON records(json_extract(data,'$.projectId'),json_extract(data,'$.roleId'),json_extract(data,'$.nativeSession.id')) WHERE kind='runs';
       CREATE INDEX IF NOT EXISTS records_open_drivers ON records(json_extract(data,'$.projectId'),json_extract(data,'$.roleId'),json_extract(data,'$.nativeSession.id')) WHERE kind='runs' AND ${openDriver};`);
@@ -351,10 +354,11 @@ export class Store {
               CASE WHEN json_extract(m.data,'$.sender')='agent' AND m.id='result-'||json_extract(m.data,'$.runId')
                 THEN (SELECT json_extract(data,'$.createdAt') FROM records WHERE kind='runs' AND id=json_extract(m.data,'$.runId')) END,
               json_extract(m.data,'$.createdAt'),'') AS at,
-            COALESCE(r.seq,m.rowid) AS seq, COALESCE(r.seq,0) AS receipt
+            COALESCE(r.seq,m.rowid) AS seq, COALESCE(r.seq,0) AS receipt,
+            COALESCE(json_extract(m.data,'$.kind')='handoff' AND json_extract(m.data,'$.runId') IS NOT NULL,0) AS inturn
           FROM records m LEFT JOIN room_message_receipts r ON r.message_id=m.id
           WHERE m.kind='roomMessages' AND COALESCE(json_extract(m.data,'$.visibility'),'')!='internal';
-        CREATE TEMP TABLE IF NOT EXISTS chat_keys(id TEXT PRIMARY KEY,project TEXT,chat TEXT,at TEXT,seq INTEGER,receipt INTEGER);
+        CREATE TEMP TABLE IF NOT EXISTS chat_keys(id TEXT PRIMARY KEY,project TEXT,chat TEXT,at TEXT,seq INTEGER,receipt INTEGER,inturn INTEGER);
         CREATE INDEX IF NOT EXISTS temp.chat_order ON chat_keys(project,chat,at,seq,id);
         CREATE INDEX IF NOT EXISTS temp.chat_receipts ON chat_keys(project,chat,receipt);
         DELETE FROM chat_keys;
@@ -376,8 +380,10 @@ export class Store {
     if (cursor && !anchor) throw new Error(tr('rooms.historyCursorNotFound'));
     const boundary = anchor ? `AND (at,seq,id) ${after ? '>' : through ? '<=' : '<'} (?,?,?)` : '';
     const direction = after ? 'ASC' : 'DESC';
-    const keys = this.db.prepare(`SELECT id,at,seq FROM chat_keys WHERE project=? AND chat=? ${boundary}
-      ORDER BY at ${direction},seq ${direction},id ${direction} LIMIT 50`).all(...scope,...(anchor ? [anchor.at,anchor.seq,anchor.id] : []));
+    // A page is 50 cards. Calls are drawn in the card of the turn that made them, so they come along without being counted.
+    const read = (rest, limit, params) => this.db.prepare(`SELECT id,at,seq FROM chat_keys WHERE project=? AND chat=? ${boundary} ${rest}
+      ORDER BY at ${direction},seq ${direction},id ${direction} LIMIT ${limit}`).all(...scope,...(anchor ? [anchor.at,anchor.seq,anchor.id] : []),...params);
+    const last = read('AND inturn=0',50,[])[49], keys = last ? read(`AND (at,seq,id) ${after ? '<=' : '>='} (?,?,?)`,-1,[last.at,last.seq,last.id]) : read('',-1,[]);
     if (!after) keys.reverse();
     const beyond = (edge,operator) => Boolean(edge && this.db.prepare(
       `SELECT 1 FROM chat_keys WHERE project=? AND chat=? AND (at,seq,id) ${operator} (?,?,?) LIMIT 1`
@@ -387,6 +393,12 @@ export class Store {
     return {messages,receiptCursor,hasMore:beyond(keys[0],'<'),nextBefore:keys[0]?.id,
       nextAfter:beyond(keys.at(-1),'>') ? keys.at(-1).id : null};
   }
+
+  /** The visible calls one turn made to other roles, in the order it sent them. */
+  turnCalls(runId){return this.db.prepare(`SELECT data FROM records INDEXED BY records_turn_calls WHERE kind='roomMessages' AND ${turnCall} AND ${turnCallRun}=? ORDER BY rowid`).all(runId).map(r=>JSON.parse(r.data)).filter(m=>m.visibility!=='internal');}
+  /** Replies of turns that called other roles and have no saved place in the chat yet. */
+  unplacedTurnReplies(){return this.db.prepare(`SELECT m.data FROM (SELECT DISTINCT ${turnCallRun} AS run FROM records INDEXED BY records_turn_calls WHERE kind='roomMessages' AND ${turnCall}) c
+    JOIN records m ON m.kind='roomMessages' AND m.id='result-'||c.run WHERE json_extract(m.data,'$.orderAt') IS NULL`).all().map(r=>JSON.parse(r.data));}
 
   /** A monotonic Home receipt survives edits, imports, deletion and restarts without trusting a device timestamp. */
   /** Home receipt order per message: the tie-breaker for messages created in the same millisecond. */
