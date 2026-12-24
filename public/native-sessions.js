@@ -1,5 +1,6 @@
 import { trackLoading } from './load-bar.js';
 import {rememberPlace} from './last-place.js';
+import {sessionRow} from './unread-marks.js';
 import {attachJumpToBottom} from './jump-to-bottom.js';
 import {copyText,bindCopyFeedback,stateBlock as sharedState} from './role-icons.js';
 import {t as globalT,dateLocale,getLanguage} from './i18n.js';
@@ -71,7 +72,7 @@ function checkClamped(){
   rows.forEach(([expand],i)=>{expand.hidden=!clipped[i];});
 }
 
-export function createNativeSessionUI({api,documentPreview,getData,onModeChange,onPreview,onSelect=()=>{},onStateRefresh=async()=>{},pushed=()=>false}){
+export function createNativeSessionUI({api,documentPreview,getData,onModeChange,onPreview,onSelect=()=>{},onStateRefresh=async()=>{},pushed=()=>false,unread=null,reading=()=>false}){
  const mode=document.querySelector('#navigation-mode'),list=el('nav','project-list native-session-list'),content=el('section','native-session-content panel'),side=el('section','native-session-sidebar');
  list.id='native-session-list';content.id='native-session-content';side.id='native-session-sidebar';
  document.querySelector('#project-list').after(list);document.querySelector('main.workspace').append(content);document.querySelector('#node-sidebar').append(side);
@@ -495,22 +496,25 @@ export function createNativeSessionUI({api,documentPreview,getData,onModeChange,
   const marks=item=>Boolean(nativeId(item))?activity.filter(run=>run.nodeId===item.nodeId&&run.runtime===item.runtime&&run.sessionId===nativeId(item)):[];
   // Running wins over asking; a session whose only live turn waits for the user's answer shows the breathing question mark.
   const isRunning=item=>marks(item).some(run=>!run.waiting),isAsking=item=>!isRunning(item)&&marks(item).some(run=>run.waiting);
-  const roster=getData().workers||[],ordered=listOrder.ordered(groupNativeSessions(items),group=>group.id.startsWith('conversation:')?group.id:key(group.latest)),signature=JSON.stringify([new Date().toDateString(),key(selected),ordered,activity,roster.map(w=>[w.id,w.name,w.platform,w.nodeKind])]);
+  // The open session is no news; a finished one shows the check once nothing in it runs or asks.
+  const rowOf=item=>sessionRow({...item,sessionId:nativeId(item)}),isUnread=item=>Boolean(nativeId(item)&&unread?.has(rowOf(item)));
+  if(selected&&nativeId(selected)&&reading())unread?.opened(rowOf(selected));
+  const roster=getData().workers||[],ordered=listOrder.ordered(groupNativeSessions(items),group=>group.id.startsWith('conversation:')?group.id:key(group.latest)),signature=JSON.stringify([new Date().toDateString(),key(selected),ordered,activity,items.filter(isUnread).map(key),roster.map(w=>[w.id,w.name,w.platform,w.nodeKind])]);
   if(signature===listSignature)return;listSignature=signature;
   const byId=new Map(roster.map(w=>[w.id,w])),cloudNumbers=new Map(roster.filter(w=>workerKind(w)==='cloud').map((w,index)=>[w.id,index+1]));
   const scroll=list.scrollTop;list.replaceChildren();
-  const row=(item,latest)=>{
-   const running=isRunning(item),waiting=isAsking(item),state=running?` · ${t('In progress')}`:waiting?` · ${t('Waiting for your answer')}`:'';
-   const b=el('button',`project-item${key(selected)===key(item)?' active':''}${running?' is-running':''}${waiting?' is-asking':''}`);b.type='button';b.dataset.orderId=key(item);b.title=`${displayTitle(item)}\n${workerName(item.nodeId)}${state}`;
+  const row=(item,latest,olderActive=false)=>{
+   const running=isRunning(item),waiting=isAsking(item),done=!running&&!waiting&&!olderActive&&isUnread(item),state=running?` · ${t('In progress')}`:waiting?` · ${t('Waiting for your answer')}`:done?` · ${t('New reply, not read yet')}`:'';
+   const b=el('button',`project-item${key(selected)===key(item)?' active':''}${running?' is-running':''}${waiting?' is-asking':''}${done?' is-unread':''}`);b.type='button';b.dataset.orderId=key(item);b.title=`${displayTitle(item)}\n${workerName(item.nodeId)}${state}`;
    b.setAttribute('aria-label',`${displayTitle(item)}${state}`);
    // Two lines with a right column: title | device, time | running spinner (drawn by CSS when the row is running).
    const copy=el('span','project-item-copy has-status'),title=el('strong','',simplifiedCliOutput(displayTitle(item)));title.translate=false;
    const worker=byId.get(item.nodeId),deviceIcon=worker?machineIconEl(worker,cloudNumbers.get(item.nodeId)):el('span','');deviceIcon.classList.add('native-session-device','list-device-slot');
    const when=el('small','native-session-time',time(item.createdAt||item.modifiedAt));when.dataset.at=item.createdAt||item.modifiedAt||'';when.translate=false;
-   const status=el('span','list-run-status');status.setAttribute('aria-hidden','true');if(waiting)status.innerHTML=UI_ICON.question;copy.append(title,deviceIcon,when,status);b.append(agentIconEl(item.runtime),copy);b.addEventListener('click',()=>read(item));if(!latest)delete b.dataset.orderId;return b;
+   const status=el('span','list-run-status');status.setAttribute('aria-hidden','true');if(waiting||done)status.innerHTML=UI_ICON[waiting?'question':'check'];copy.append(title,deviceIcon,when,status);b.append(agentIconEl(item.runtime),copy);b.addEventListener('click',()=>read(item));if(!latest)delete b.dataset.orderId;return b;
   };
   for(const group of ordered){
-   const entry=row(group.latest,true);
+   const entry=row(group.latest,true,group.history.some(item=>isRunning(item)||isAsking(item)));
    if(group.id.startsWith('conversation:'))entry.dataset.orderId=group.id;
    if(group.history.some(item=>key(item)===key(selected)))entry.classList.add('active');
    if(group.history.some(isRunning)){entry.classList.remove('is-asking');entry.querySelector('.list-run-status').replaceChildren();entry.classList.add('is-running');entry.title+=` · ${t('An older session is running')}`;}
@@ -1779,7 +1783,7 @@ const hasProcess=turn=>{const rows=processRows(turn);return rows.some(r=>r.kind=
  // Only the visible Sessions page polls; returning from iTerm also refreshes immediately.
  setInterval(()=>{if(Date.now()-lastRefresh>=30000)refresh();},30000);
  list.hidden=filters.hidden=note.hidden=content.hidden=side.hidden=true;
- return {active,output:takeover.output,changed:takeover.changed,showLatest:()=>jump?.follow(),// undefined: no session selected; null: the selected session is in no project.
+ return {active,renderList,output:takeover.output,changed:takeover.changed,showLatest:()=>jump?.follow(),// undefined: no session selected; null: the selected session is in no project.
   // Back on a phone closes the match bar over the transcript while it shows.
   findShown:()=>Boolean(content.querySelector('.native-find-bar')?.getClientRects().length),closeFind,
   currentProjectId:()=>selected?sessionProject(selected)?.id||null:undefined,openNew:(defaults={})=>openForm(null,defaults),sync(){const changed=populate(),visible=active();list.hidden=filters.hidden=note.hidden=side.hidden=gear.hidden=!visible;document.querySelector('#show-project-settings')?.toggleAttribute('hidden',visible);content.hidden=!visible||document.body.dataset.workspaceView==='settings';if(visible&&document.body.dataset.workspaceView!=='settings'){renderTitle();renderList();document.querySelector('#show-project-form').setAttribute('aria-label',t('New native session'));if(selected){renderSessionControls(selected);renderAgentDetails(selected);retryFailedReads(selected);}if(changed)refresh();takeover.recheck();if(selected)renderSessionSettings(selected);}else document.querySelector('#show-project-form').setAttribute('aria-label',t('New project'));},refresh};

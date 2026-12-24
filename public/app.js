@@ -3,6 +3,7 @@ import {parseQuotaResetDate} from './quota-state.js';
 // First: a share link points the saved selection at the shared chat or session before anything below reads it.
 import './share-mode.js';
 import {rememberPlace} from './last-place.js';
+import {createUnreadMarks} from './unread-marks.js';
 import {copyText,pendingAction,bindPendingAction,bindCopyFeedback} from './role-icons.js';
 import {createSharePanel} from './share-settings.js';
 import {createDocumentPreview} from './side-preview.js';
@@ -322,7 +323,8 @@ function createMobileDrawers() {
 const drawers = createMobileDrawers();
 const inspector=createWorkspaceInspector({api,documentPreview,refreshState,onError:setError,getConversationId:()=>app.selectedConversationId||app.selectedProjectId,onSideAskOpen:()=>{setInspectorMode('shown');mobilePanel('roles');},getProject:getCurrentProject,getData:()=>app.data,openDevices:()=>openSettings('devices'),openProjectFolder});
 const conversationTaskUI=createConversationTaskUI({api,getActivity:()=>({requests:app.data.requests||[],runs:app.data.runs||[]}),getScope:()=>({projectId:app.selectedProjectId,conversationId:app.selectedConversationId||app.selectedProjectId}),getRoles:()=>[...app.data.roles,...app.data.supervisorRoles],openMessage:async(scope,id)=>{mobilePanel('chat');await room.jumpMessage(scope,id);}});
-const nativeSessionUI=createNativeSessionUI({api,documentPreview,getData:()=>app.data,onModeChange:()=>{app.view='workspace';render();},onPreview:()=>mobilePanel('chat'),onStateRefresh:()=>refreshState({quiet:true}),pushed:()=>live.connected()});
+const unread=createUnreadMarks();
+const nativeSessionUI=createNativeSessionUI({api,documentPreview,getData:()=>app.data,onModeChange:()=>{app.view='workspace';render();},onPreview:()=>mobilePanel('chat'),onStateRefresh:()=>refreshState({quiet:true}),pushed:()=>live.connected(),unread,reading:()=>reading('sessions')});
 sessionProjectId=()=>nativeSessionUI.currentProjectId();
 initWorkspaceColumns();
 const mobilePanel = drawers.set;
@@ -337,14 +339,17 @@ const desktopAttention=createDesktopAttention({api,openChat:async item=>{
   if(nativeSessionUI.active())document.querySelector('button[data-mode="groups"]').click();
   selectProject(item.projectId,item.conversationId); closeSettings(); mobilePanel('chat'); render(); await refreshState({quiet:true});
 }});
+/** Whether the open chat or session is in front: not a background tab, the settings or another phone panel. */
+const reading=mode=>document.visibilityState==='visible'&&document.body.dataset.navigationMode===mode&&app.view!=='settings'&&!(drawers.isMobile()&&document.body.dataset.mobilePanel!=='chat');
 const reportChatRead=createChatReadReporter({api, snapshot:()=>{
-  if(document.documentElement.dataset.share || document.visibilityState!=='visible' ||
-      document.body.dataset.navigationMode!=='groups' || app.view==='settings' || (drawers.isMobile() && document.body.dataset.mobilePanel!=='chat') || document.querySelector('dialog[open]'))return null;
+  if(document.documentElement.dataset.share || !reading('groups') || document.querySelector('dialog[open]'))return null;
   return room.readReceipt(app.selectedProjectId,app.selectedConversationId||app.selectedProjectId);
 }, changed:()=>desktopAttention.refresh()});
 document.addEventListener('visibilitychange',reportChatRead);
 document.addEventListener('workbench:mobile-panel',reportChatRead);
 document.addEventListener('close',reportChatRead,true);
+// Back in front of the reader: the lists drop the open row's mark as they are drawn.
+for(const type of ['visibilitychange','workbench:mobile-panel'])document.addEventListener(type,()=>{renderProjects();if(nativeSessionUI.active())nativeSessionUI.renderList();});
 // Home skips notifying the group chat this page shows while it is visible; a share link never reports.
 const presence=startPresence({api,configured:()=>!document.documentElement.dataset.share&&notificationUI.configured(),
   chat:()=>document.body.dataset.navigationMode==='groups'&&app.view!=='settings'&&app.selectedProjectId?{projectId:app.selectedProjectId,conversationId:app.selectedConversationId||app.selectedProjectId}:null});
@@ -382,7 +387,7 @@ function closeSettings() {
   app.view = 'workspace';
   if(app.stateCache?.state.fullHistory)void refreshState({quiet:true});
   dom.taskList.replaceChildren();
-  renderWorkspace();
+  renderWorkspace();renderProjects();
   nativeSessionUI.sync();
 }
 
@@ -773,6 +778,8 @@ function adoptState() {
       hostingAccounts:data.hostingAccounts||[],devices:data.devices||[],repositoryOperations:data.repositoryOperations||[],
       version: data.version || '', homePlatform: data.homePlatform || ''
     };
+    // The copy drawn while the page opens is old: only what Home says counts.
+    if(app.opened&&!document.documentElement.dataset.share)unread.update(app.data.sidebarExecutions,app.data.workers);
     reconcileSelection();
     render();
 }
@@ -835,11 +842,12 @@ function renderProjects() {
   const icons = projectIconAssignments(app.data.projects);
   // Running wins over asking: a chat with one run working and another waiting for an answer shows the spinner.
   const marks=app.data.sidebarExecutions||[],executing=new Set(marks.filter(item=>!item.waiting).flatMap(item=>item.conversationIds||item.projectIds)),asking=new Set(marks.filter(item=>item.waiting).flatMap(item=>item.conversationIds||item.projectIds));
+  if(reading('groups'))unread.opened(app.selectedConversationId||app.selectedProjectId);
   const conversations=app.data.conversations?.length?app.data.conversations:app.data.projects.map(p=>({id:p.id,projectId:p.id,title:p.name,isDefault:true}));
   for (const chat of projectOrder.ordered(conversations)) {
     const project=app.data.projects.find(p=>p.id===chat.projectId);if(!project)continue;
-    const active=chat.id===(app.selectedConversationId||app.selectedProjectId),running=executing.has(chat.id),waiting=!running&&asking.has(chat.id);
-    const button = create('button', `project-item${active ? ' active' : ''}${running?' is-running':''}${waiting?' is-asking':''}`);
+    const active=chat.id===(app.selectedConversationId||app.selectedProjectId),running=executing.has(chat.id),waiting=!running&&asking.has(chat.id),done=!running&&!waiting&&unread.has(chat.id);
+    const button = create('button', `project-item${active ? ' active' : ''}${running?' is-running':''}${waiting?' is-asking':''}${done?' is-unread':''}`);
     button.type = 'button';
     button.dataset.orderId=chat.id;
     // Names, titles and accessible labels are user data; the count below is translated explicitly.
@@ -848,9 +856,9 @@ function renderProjects() {
     const icon = projectIconEl(icons[project.id]);
     // Same right column as the session list: nothing beside the name, the running spinner beside the second line.
     const copy = create('span', 'project-item-copy has-status'), status = create('span', 'list-run-status');
-    status.setAttribute('aria-hidden', 'true');if(waiting)status.innerHTML=UI_ICON.question;
+    status.setAttribute('aria-hidden', 'true');if(waiting||done)status.innerHTML=UI_ICON[waiting?'question':'check'];
     copy.append(create('strong', '', chat.title), create('span', 'list-device-slot'), create('small', '', chat.isDefault?(project.supervisorRoleId ? t(count===1?'{count} code repository':'{count} code repositories', { count }) : t(count===1?'{count} node workspace':'{count} node workspaces', { count })):project.name), status);
-    button.title = `${chat.title} · ${project.name}${running?` · ${t('In progress')}`:waiting?` · ${t('Waiting for your answer')}`:''}`;
+    button.title = `${chat.title} · ${project.name}${running?` · ${t('In progress')}`:waiting?` · ${t('Waiting for your answer')}`:done?` · ${t('New reply, not read yet')}`:''}`;
     button.setAttribute('aria-label', button.title);
     if (active) button.setAttribute('aria-current', 'page');
     button.append(icon, copy);
