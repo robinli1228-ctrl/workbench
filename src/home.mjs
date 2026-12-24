@@ -75,6 +75,7 @@ import { ExecutionPlans, schedulingRules } from './execution-plans.mjs';
 import { History } from './history.mjs';
 import { HistoryIndex } from './history-index.mjs';
 import { archiveHistoricalReceipts, wakeCallOutcomes } from './result-receipts.mjs';
+import {placeEarlierTurns} from './turn-calls.mjs';
 import { wakeTaskReturns } from './task-return.mjs';
 import { ScheduledJobs } from './scheduled-jobs.mjs';
 import { ConnectionNotices } from './connection-notices.mjs';
@@ -207,6 +208,7 @@ db.transaction(()=>{
   calls.closeSteeredWaits();
   calls.recoverTerminalRuns();
   for (const run of db.list('runs').filter(r=>terminal.has(r.status))) rooms.complete(run);
+  placeEarlierTurns(db);
   archiveHistoricalReceipts(db);
 });
 for (const run of db.activeRuns().filter(r => !terminal.has(r.status))) db.put('runs', { ...run, status: run.status === 'stopping' ? 'stopping' : 'reconciling' });
@@ -680,7 +682,7 @@ function pageFileMap() {
   files['/quota-state.js']='quota-state.js';
   files['/chat-card-state.js']='chat-card-state.js';
   files['/state-data.js']='state-data.js';
-  files['/group-conversations.js']='group-conversations.js';files['/fast-replies.js']='fast-replies.js';files['/queue-route.js']='queue-route.js';
+  files['/group-conversations.js']='group-conversations.js';files['/fast-replies.js']='fast-replies.js';files['/queue-route.js']='queue-route.js';files['/turn-calls.js']='turn-calls.js';
   files['/project-team-copy.js']='project-team-copy.js';
   files['/execution-progress.js']='execution-progress.js';
   files['/live-scene.js']='live-scene.js';

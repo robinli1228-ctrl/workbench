@@ -4935,3 +4935,48 @@ body[data-workspace-view="settings"] #native-session-content { display: none; }
   .message-queue-info.has-route { flex-wrap: wrap; gap: 5px 10px; }
   .message-queue-info.has-route .queue-title { flex: 1 0 100%; max-width: 100%; }
 }
+
+/* What a turn sent to other roles: under its reply, set off by a hairline, one line until opened. */
+.chat-col:has(> .chat-bubble > .turn-calls) { width: 100%; }
+.turn-calls { position: relative; margin: 8px -6px 0; padding: 2px 0; }
+.turn-calls::before, .turn-calls-item + .turn-calls-item::before { content: ''; position: absolute; top: 0; left: 6px; right: 6px; height: 1px; background: var(--card-hairline); }
+.turn-calls:first-child { margin-top: -4px; }
+.turn-calls:first-child::before { content: none; }
+.turn-calls + .chat-card-footer { margin-top: 0; }
+.turn-calls-fold { position: relative; border-radius: var(--r-sm); transition: background .15s; }
+.turn-calls-fold:not(.is-open) { cursor: pointer; }
+.turn-calls-fold.is-moving { overflow: hidden; }
+.turn-calls-fold:not(.is-open):hover { background: rgb(79 91 206 / 5%); }
+.turn-calls-peek { display: flex; align-items: center; height: 29px; padding: 0 34px 0 8px; }
+.is-open > .turn-calls-peek, .turn-calls-fold:not(.is-open) > .turn-calls-list { display: none; }
+.turn-calls-first { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-muted); font-size: 13px; line-height: 21px; }
+.turn-calls-count { flex: none; min-width: 18px; height: 18px; margin-left: 10px; padding: 0 5px; box-sizing: border-box; border-radius: 9px; background: rgb(79 91 206 / 9%); color: var(--accent-dark); font-size: 11px; font-weight: 600; line-height: 18px; text-align: center; font-variant-numeric: tabular-nums; }
+.turn-calls-toggle { position: absolute; top: 0; right: 2px; display: grid; place-items: center; width: 30px; height: 29px; min-height: 0; padding: 0; border: 0; border-radius: var(--r-sm); background: none; box-shadow: none; color: var(--text-muted); cursor: pointer; }
+.turn-calls-toggle svg { width: 16px; height: 16px; opacity: .6; transition: transform .22s cubic-bezier(.2, .7, .2, 1); }
+.turn-calls-toggle:hover svg { opacity: 1; }
+.is-open > .turn-calls-toggle:hover { background: rgb(79 91 206 / 7%); }
+.turn-calls-toggle[aria-expanded="true"] svg { transform: rotate(180deg); }
+.turn-calls-toggle:focus-visible { outline: 2px solid rgb(79 91 206 / 45%); outline-offset: -2px; }
+/* The whole group fades, so overlapping icons do not show through each other. */
+.turn-calls-faces { display: flex; flex: none; margin-right: 10px; opacity: .7; }
+.turn-calls-face { display: grid; place-items: center; flex: none; width: 18px; height: 18px; overflow: hidden; border-radius: 5.5px; background: #fff; box-shadow: 0 0 0 1px rgb(16 24 40 / 8%); }
+.turn-calls-peek .turn-calls-face + .turn-calls-face { margin-left: -4px; box-shadow: 0 0 0 2px #fff; }
+.turn-calls-face .role-icon { display: grid; place-items: center; width: 100%; height: 100%; margin: 0; border: 0; border-radius: inherit; background: none; box-shadow: none; }
+.turn-calls-face :is(svg, img) { display: block; width: 100%; height: 100%; }
+/* Several recipients stack, so every text starts on the same line. */
+.turn-calls-item { position: relative; display: flex; align-items: flex-start; padding: 4px 34px 8px 8px; }
+.turn-calls-item + .turn-calls-item { padding-top: 9px; padding-right: 8px; }
+.turn-calls-item .turn-calls-faces { flex-direction: column; gap: 5px; margin-top: 1.5px; }
+.turn-calls-text { flex: 1 1 0; min-width: 0; overflow-x: auto; overflow-wrap: anywhere; color: var(--text-body); font-size: 13px; line-height: 21px; }
+.turn-calls-text .markdown-body :is(h1, h2, h3, h4, h5, h6) { margin: 0 0 6px; font-size: 13px; line-height: 21px; }
+/* When it was sent: only under the pointer, in a place kept free for it, so nothing moves. */
+.turn-calls .turn-calls-time { display: none; }
+@media (hover: hover) {
+  .turn-calls .turn-calls-time { display: block; flex: none; margin-left: 12px; font-size: 11px; line-height: 21px; opacity: 0; transition: opacity .12s; }
+  .turn-calls-fold:hover > .turn-calls-peek .turn-calls-time, .turn-calls-item:hover > .turn-calls-time { opacity: 1; }
+  .turn-calls-item > .turn-calls-time { position: absolute; top: 4px; right: 38px; }
+  .turn-calls-item + .turn-calls-item > .turn-calls-time { top: 9px; right: 10px; }
+  .turn-calls-item { padding-right: 82px; }
+  .turn-calls-item + .turn-calls-item { padding-right: 54px; }
+}
+@media (prefers-reduced-motion: reduce) { .turn-calls-toggle svg { transition: none; } }
