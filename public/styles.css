@@ -270,6 +270,10 @@ button.compact { min-height: 34px; padding-inline: 12px; }
 .remote-desktop-dialog .dialog-heading h2 { margin: 3px 0 0; color: #213e5b; font-size: 18px; }
 .remote-desktop-dialog > label { display: block; margin: 0 0 7px; color: var(--text-muted); font-size: 12px; font-weight: 600; }
 .remote-desktop-dialog > select { width: 100%; }
+#windows-desktop-info { margin: 16px 0 12px; padding: 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface, #fff); font-size: 14px; }
+#windows-desktop-info .desktop-address { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-top: 8px; }
+#windows-desktop-info p { margin: 10px 0 0; font-size: 13px; line-height: 1.6; color: var(--text-muted); }
+#launch-windows-desktop { display: inline-flex; align-items: center; justify-content: center; min-height: 36px; padding: 0 16px; border-radius: 9px; color: #fff; background: var(--accent-fill); font-size: 14px; font-weight: 600; text-decoration: none; }
 .remote-desktop-steps { display: grid; gap: 8px; margin: 18px 0 14px; padding: 0; list-style: none; }
 .remote-desktop-steps li { display: flex; align-items: center; gap: 10px; min-height: 40px; padding: 8px 11px; border: 1px solid #e2eaf3; border-radius: 8px; color: var(--text-muted); background: #f8fafc; font-size: 12px; }
 .remote-desktop-steps li::before { content: ''; flex: 0 0 8px; width: 8px; height: 8px; border-radius: 50%; background: #afbdca; }

@@ -71,9 +71,14 @@
 
         <div class="global-error" id="global-error" role="alert" hidden></div>
         <dialog id="remote-desktop-dialog" class="settings-edit-dialog remote-desktop-dialog" aria-labelledby="remote-desktop-title">
-          <div class="dialog-heading"><div><p class="eyebrow">REMOTE DESKTOP</p><h2 id="remote-desktop-title">Open Cloud Desktop</h2></div><button class="icon-button" id="close-remote-desktop-dialog" type="button" aria-label="Close">×</button></div>
-          <label for="remote-desktop-device">Server</label>
+          <div class="dialog-heading"><div><p class="eyebrow">REMOTE DESKTOP</p><h2 id="remote-desktop-title">Open remote desktop</h2></div><button class="icon-button" id="close-remote-desktop-dialog" type="button" aria-label="Close">×</button></div>
+          <label for="remote-desktop-device">Device</label>
           <select id="remote-desktop-device"></select>
+          <section id="windows-desktop-info" hidden>
+            <strong>Windows desktop</strong>
+            <div class="desktop-address"><code id="windows-desktop-address"></code><button type="button" id="copy-desktop-address" class="secondary compact">Copy address</button></div>
+            <p>Sign in to the Windows host with your Windows password. Signing in locks the local screen.</p>
+          </section>
           <ol class="remote-desktop-steps" aria-label="Connection steps">
             <li id="desktop-step-check" data-state="waiting"><span>Check server remote desktop</span><small>Waiting</small></li>
             <li id="desktop-step-tunnel" data-state="waiting"><span>Create local SSH tunnel</span><small>Waiting</small></li>
@@ -81,8 +86,8 @@
             <li id="desktop-step-connect" data-state="waiting"><span>Click the saved connection in the App</span><small>Your action</small></li>
           </ol>
           <p id="remote-desktop-feedback" role="status"></p>
-          <p class="workspace-note">To free desktop resources, normally close Firefox and log out of XFCE; the xrdp service stays on. This page does not sign in automatically or detect whether you have entered the desktop.</p>
-          <div class="form-actions"><button class="secondary" id="dismiss-remote-desktop-dialog" type="button">Close</button><button class="primary" id="start-remote-desktop" type="button">Open desktop</button></div>
+          <p class="workspace-note" id="desktop-linux-note">To free desktop resources, normally close Firefox and log out of XFCE; the xrdp service stays on. This page does not sign in automatically or detect whether you have entered the desktop.</p>
+          <div class="form-actions"><button class="secondary" id="dismiss-remote-desktop-dialog" type="button">Close</button><a class="primary" id="launch-windows-desktop" hidden>Open Windows App</a><button class="primary" id="start-remote-desktop" type="button">Open desktop</button></div>
         </dialog>
 
         <section class="empty-state" id="empty-state" hidden>

@@ -18,6 +18,16 @@ export function normalizeRemoteDesktopUrl(value) {
   return url;
 }
 
+/**
+ * An operator can forward a Windows host's RDP port to the Mac running Home. Advertise
+ * only the loopback address. The escaped colons keep the Windows App URI valid in browsers.
+ */
+export function windowsDesktopUrl(port) {
+  const value=String(port??'').trim();
+  if(!/^\d{4,5}$/.test(value)||Number(value)<1024||Number(value)>65535)return '';
+  return `rdp://full%20address=s%3A127.0.0.1%3A${Number(value)}`;
+}
+
 /** Desktop connections target registered devices only and always bind to the local loopback address. */
 export function normalizeDesktopConfig(input) {
   const desktopUser = String(input?.desktopUser || '').trim();
