@@ -4588,6 +4588,12 @@ html[data-share-mode="ro"] #chat-form, html[data-share-mode="ro"] .native-sessio
 }
 .project-item.is-asking .list-run-status { display: grid; place-items: center; color: #2f6fdb; animation: list-ask-breathe 2s ease-in-out infinite; }
 .project-item.is-asking .list-run-status svg { width: 15px; height: 15px; stroke-width: 2.2; }
+/* A finished reply not read yet: a white check on green, in the spinner's place. */
+.project-item.is-unread .project-item-copy.has-status > .list-run-status { display: grid; place-items: center; width: 16px; height: 16px; border-radius: 50%; background: #7fd3a9; color: #fff; }
+.project-item.is-unread .list-run-status svg { width: 11px; height: 11px; stroke-width: 3.2; }
+@media (min-width: 1001px) {
+  body[data-project-sidebar="collapsed"] .project-item.is-unread::after { content: ''; display: block; position: absolute; top: 5px; right: 5px; left: auto; width: 9px; height: 9px; border-radius: 50%; background: #7fd3a9; box-shadow: 0 0 0 2px #fff; }
+}
 @keyframes list-ask-breathe { 0%, 100% { opacity: .35; transform: scale(.88); } 50% { opacity: 1; transform: scale(1.08); } }
 @media (prefers-reduced-motion: reduce) { .project-item.is-asking .list-run-status { animation: none; } }
 
