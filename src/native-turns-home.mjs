@@ -39,7 +39,7 @@ export function nativeSessionProjectId(db,record,{nodeId,runtime,sessionId}){
   return ids.size===1?[...ids][0]:folderOwner(db,[...ids]);
 }
 
-export function createHomeNativeTurns({db,dataDir,send,online,change,output=()=>{},busy=()=>false,sessionRecord,workerQuery,silentFor=()=>Infinity,gitCredential=async()=>null,fsFenced=()=>false}) {
+export function createHomeNativeTurns({db,dataDir,send,online,change,output=()=>{},onTurn=()=>{},busy=()=>false,sessionRecord,workerQuery,silentFor=()=>Infinity,gitCredential=async()=>null,fsFenced=()=>false}) {
   const ownDb=Object.create(db,{
     get:{value:(kind,id)=>kind==='projects'&&String(id).startsWith('native:')?{id}:db.get(kind==='attachments'?'nativeTurnAttachments':kind,id)},
     put:{value:(kind,value)=>db.put(kind==='attachments'?'nativeTurnAttachments':kind,value)}
@@ -79,7 +79,7 @@ export function createHomeNativeTurns({db,dataDir,send,online,change,output=()=>
     const owners=new Set(db.listProject('roleSessions',id).filter(s=>!s.historyClearedAt&&s.runtime===identity.runtime&&s.nativeSessionId===identity.sessionId&&s.nodeId===identity.nodeId).map(groupConversationIdOfSession));
     return projectNotesText(owners.size===1?conversationNotes(db,id,[...owners][0]).description:db.get('projects',id)?.description);
   };
-  const turns=new NativeTurnsHome({db,attachments,send,online,change,output,leases,gitCredential,fsFenced,projectNotesFor});
+  const turns=new NativeTurnsHome({db,attachments,send,online,change,output,onTurn,leases,gitCredential,fsFenced,projectNotesFor});
   /**
    * User sends and steers refresh live ownership, never infer that a process exited from an old failed turn. That question costs a
    * round trip to the device before the message leaves, so it is skipped right after a reply that ended well (readyForNext), as

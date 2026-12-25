@@ -324,7 +324,7 @@ const drawers = createMobileDrawers();
 const inspector=createWorkspaceInspector({api,documentPreview,refreshState,onError:setError,getConversationId:()=>app.selectedConversationId||app.selectedProjectId,onSideAskOpen:()=>{setInspectorMode('shown');mobilePanel('roles');},getProject:getCurrentProject,getData:()=>app.data,openDevices:()=>openSettings('devices'),openProjectFolder});
 const conversationTaskUI=createConversationTaskUI({api,getActivity:()=>({requests:app.data.requests||[],runs:app.data.runs||[]}),getScope:()=>({projectId:app.selectedProjectId,conversationId:app.selectedConversationId||app.selectedProjectId}),getRoles:()=>[...app.data.roles,...app.data.supervisorRoles],openMessage:async(scope,id)=>{mobilePanel('chat');await room.jumpMessage(scope,id);}});
 const unread=createUnreadMarks();
-const nativeSessionUI=createNativeSessionUI({api,documentPreview,getData:()=>app.data,onModeChange:()=>{app.view='workspace';render();},onPreview:()=>mobilePanel('chat'),onStateRefresh:()=>refreshState({quiet:true}),pushed:()=>live.connected(),unread,reading:()=>reading('sessions')});
+const nativeSessionUI=createNativeSessionUI({api,documentPreview,getData:()=>app.data,onModeChange:()=>{app.view='workspace';render();},onPreview:()=>mobilePanel('chat'),onStateRefresh:()=>refreshState({quiet:true}),pushed:()=>live.connected(),unread,reading:()=>reading('sessions'),onSelect:()=>setTimeout(()=>desktopAttention.viewed())});
 sessionProjectId=()=>nativeSessionUI.currentProjectId();
 initWorkspaceColumns();
 const mobilePanel = drawers.set;
@@ -338,7 +338,11 @@ const notificationUI=createNotificationSettings({api});
 const desktopAttention=createDesktopAttention({api,openChat:async item=>{
   if(nativeSessionUI.active())document.querySelector('button[data-mode="groups"]').click();
   selectProject(item.projectId,item.conversationId); closeSettings(); mobilePanel('chat'); render(); await refreshState({quiet:true});
-}});
+},openSession:async item=>{
+  // The sessions come first, or the group chat behind the settings or the drawer would count as read.
+  const opened=nativeSessionUI.open(item); if(app.view==='settings')closeSettings();
+  mobilePanel('chat'); await opened.catch(error=>setError(t(error.message)));
+},sessionInView:()=>reading('sessions')?nativeSessionUI.current():null});
 /** Whether the open chat or session is in front: not a background tab, the settings or another phone panel. */
 const reading=mode=>document.visibilityState==='visible'&&document.body.dataset.navigationMode===mode&&app.view!=='settings'&&!(drawers.isMobile()&&document.body.dataset.mobilePanel!=='chat');
 const reportChatRead=createChatReadReporter({api, snapshot:()=>{

@@ -182,7 +182,7 @@ export function nativeTurnView(turn){
 
 /** Home side: validation, idempotent creation, occupancy checks, attachment binding and event intake. */
 export class NativeTurnsHome{
- constructor({db,send,online,change,output=()=>{},assertIdle,attachments=null,leases=null,gitCredential=null,fsFenced=()=>false,projectNotesFor=()=>''}){Object.assign(this,{db,send,online,change,output,assertIdle,attachments,leases,gitCredential,fsFenced,projectNotesFor});
+ constructor({db,send,online,change,output=()=>{},onTurn=()=>{},assertIdle,attachments=null,leases=null,gitCredential=null,fsFenced=()=>false,projectNotesFor=()=>''}){Object.assign(this,{db,send,online,change,output,onTurn,assertIdle,attachments,leases,gitCredential,fsFenced,projectNotesFor});
   // Every write of a turn gets the next number, so a page that has read the session once is sent only the turns written since.
   this.settled=new Map();this.epoch=randomUUID().slice(0,8);this.writes=0;this.written=new Map();db.addRecordListener?.((kind,id)=>{if(kind==='nativeTurns')this.written.set(id,++this.writes);});
   db.db.exec("CREATE INDEX IF NOT EXISTS native_turn_session ON records(json_extract(data,'$.nodeId'),json_extract(data,'$.runtime'),json_extract(data,'$.sessionId')) WHERE kind='nativeTurns'; CREATE INDEX IF NOT EXISTS native_turn_client ON records(json_extract(data,'$.clientTurnId')) WHERE kind='nativeTurns';");
@@ -306,9 +306,9 @@ export class NativeTurnsHome{
   if(this.active(nodeId,runtime,sessionId)||this.waitsForExit(nodeId,runtime,sessionId)||waiting.length||this.queueState(nodeId,runtime,sessionId).paused){
    // A same-millisecond send must follow the user's reordered ranks, not fall back between them by its timestamp.
    turn.queueRank=Math.max(Date.parse(turn.createdAt),...waiting.map(t=>queueRank(t)+1));
-   this.db.put('nativeTurns',turn);this.change();void this.pump(nodeId,runtime,sessionId);return nativeTurnView(turn);
+   this.db.put('nativeTurns',turn);this.onTurn(turn);this.change();void this.pump(nodeId,runtime,sessionId);return nativeTurnView(turn);
   }
-  return nativeTurnView(this.dispatch(turn,{gitCredential}));
+  const sent=this.dispatch(turn,{gitCredential});this.onTurn(sent);return nativeTurnView(sent);
  }
  /** Reserve the resident process and hand the turn to the Worker; the only place a turn leaves the queue. */
  dispatch(turn,{gitCredential=null}={}){
@@ -385,7 +385,7 @@ export class NativeTurnsHome{
    }catch(error){
     const fresh=this.db.get('nativeTurns',next.id);
     // A cancelled or concurrently dispatched message must not be resurrected by a late credential error.
-    if(fresh?.status==='waiting'){this.db.put('nativeTurns',{...fresh,status:'failed',error:error.message,endedAt:now(),updatedAt:now()});this.change();}
+    if(fresh?.status==='waiting'){this.db.put('nativeTurns',{...fresh,status:'failed',error:error.message,endedAt:now(),updatedAt:now()});this.onTurn(this.db.get('nativeTurns',next.id));this.change();}
    }
   }
  }
@@ -535,6 +535,7 @@ export class NativeTurnsHome{
   // The version this turn carried is what the session now has; a newer one (notes edited since) is sent with the next turn.
   if(next.instructionsVersion&&next.inputDeliveryState==='accepted'&&turn.inputDeliveryState!=='accepted'&&!(String(this.db.get('nativePageInstructions',sessionKey(nodeId,turn.runtime,turn.sessionId))?.at||'')>String(next.instructionsAt||''))){const key=sessionKey(nodeId,turn.runtime,turn.sessionId);this.db.put('nativePageInstructions',{id:key,nodeId,runtime:turn.runtime,sessionId:turn.sessionId,version:next.instructionsVersion,...(next.instructionsNotes?{notes:next.instructionsNotes}:{}),...(next.instructionsAt?{at:next.instructionsAt}:{}),deliveredAt:now()});}
   if(next.status!==turn.status){if(!ACTIVE.has(next.status)&&next.status!=='stopping'){
+   this.onTurn(next);
    const key=sessionKey(nodeId,turn.runtime,turn.sessionId),current=this.db.get('nativeTakeovers',key);
    if(next.status==='succeeded'&&m.event.resident===true&&current?.status==='open')this.settled.set(key,{leaseId:current.leaseId,at:Date.now()});else this.settled.delete(key);
    if(this.leases&&m.event.resident===false&&current?.status==='open'&&this.process(nodeId,turn.runtime,turn.sessionId)){

@@ -3,6 +3,7 @@ import {open,readFile,writeFile,unlink,rm,mkdir} from 'node:fs/promises';
 import {dirname,join} from 'node:path';
 import {spawn} from 'node:child_process';
 import {createInterface} from 'node:readline';
+import {withoutTurns} from './codex.mjs';
 import {NativeCliSession,NativeCodexSession} from './native-turn-sessions.mjs';
 import {readNativeSession,registeredNativeHistoryFile,registeredNativeSession,historyMessages} from './native-sessions.mjs';
 import {isHistoryPrompt} from '../public/history-prompt.js';
@@ -86,7 +87,7 @@ export class SideCodexSession extends NativeCodexSession{
  async openThread(){
   if(this.threadId)return {id:this.threadId};
   const options={cwd:this.cwd,approvalPolicy:'never',sandbox:'read-only',...(this.model?{model:this.model}:{})};
-  const response=this.forkFrom?await this.request('thread/fork',{threadId:this.forkFrom,...options}):this.resumeSessionId?await this.request('thread/resume',{threadId:this.resumeSessionId,...options}):await this.request('thread/start',options);
+  const response=this.forkFrom?await withoutTurns(this,'thread/fork',{threadId:this.forkFrom,...options}):this.resumeSessionId?await withoutTurns(this,'thread/resume',{threadId:this.resumeSessionId,...options}):await this.request('thread/start',options);
   if(!response?.thread?.id||this.forkFrom&&response.thread.id===this.forkFrom)throw Error('Codex did not open a separate thread for the side question');
   return response.thread;
  }

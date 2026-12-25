@@ -4,6 +4,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Store } from '../src/store.mjs';
+import { NativeTurnsHome } from '../src/native-turns.mjs';
 import { PushNotifications, parsePushCode, plainLine } from '../src/push-notifications.mjs';
 import { placeFromLink, LINK_KEYS } from '../public/last-place.js';
 
@@ -12,6 +13,8 @@ const code = (data = {}) => `wbpush:${Buffer.from(JSON.stringify({ url: 'https:/
 
 function env({ ok = true } = {}) {
   const db = new Store(':memory:');
+  // It creates the index the list reads the open questions of the Sessions page from.
+  new NativeTurnsHome({ db });
   db.put('projects', { id: P, name: 'Demo' });
   db.put('groupConversations', { id: 'c2', projectId: P, title: 'Release' });
   const sent = [], scheduled = [], errors = [];
@@ -169,4 +172,78 @@ test('only replies are limited; answers and failures always go out; a retry stop
   failing.push.configure({ code: '' });
   retries[0](); await failing.flush();
   assert.equal(failing.sent.length, 1);
+});
+
+test('the reminder list keeps a question until it is answered; opening its chat only takes failures off', () => {
+  const { db, push, message } = env();
+  push.desktopInbox();
+  db.put('runs', { id: 'r1', projectId: P, status: 'waiting_user', roleSnapshot: { name: 'Planner' } });
+  db.put('approvals', { id: 'card', runId: 'r1', kind: 'question', status: 'pending', questions: [{ question: 'Which one?' }] });
+  db.put('runs', { id: 'r2', projectId: P, taskId: 't2', status: 'failed' }); message('result-r2', { sender: 'agent', senderName: 'Reviewer', text: 'broke' });
+  db.put('runs', { id: 'r3', projectId: P, taskId: 't3', status: 'succeeded' }); db.put('runReports', { id: 'r3', verdict: 'needs_input' });
+  message('result-r3', { sender: 'agent', senderName: 'Tester', text: 'Confirm the plan?' });
+  const listed = () => push.desktopInbox().map(item => item.id);
+  assert.deepEqual(listed(), ['card', 'result-r3', 'result-r2']);
+  const open = () => push.readDesktopChat({ projectId: P, conversationId: P, receiptCursor: db.latestReceiptSeq() });
+  assert.equal(open(), true);
+  assert.deepEqual(listed(), ['card', 'result-r3'], 'opening the chat answers nothing');
+  assert.equal(open(), false);
+  // A list saved by an older Home had hidden the opened card.
+  db.put('pushNotifications', { ...db.get('pushNotifications', 'desktop'), seenCards: ['card'] });
+  assert.deepEqual(listed(), ['card', 'result-r3']);
+  // A question that arrives in a chat that is being read is a question all the same.
+  db.put('runs', { id: 'r4', projectId: P, taskId: 't4', status: 'succeeded' }); db.put('runReports', { id: 'r4', verdict: 'needs_input' });
+  message('result-r4', { sender: 'agent', senderName: 'Tester', text: 'And this?' }); open();
+  assert.deepEqual(listed(), ['card', 'result-r4', 'result-r3']);
+  message('reminder', { sender: 'human', scheduledJobId: 'job', text: 'time is up' }); message('elsewhere', { sender: 'human', conversationId: 'c2', text: 'hello' }); message('visitor', { sender: 'human', guest: true, text: 'nice' });
+  assert.deepEqual(listed(), ['card', 'result-r4', 'result-r3'], 'neither a timer, a message in another chat nor a guest is an answer');
+  message('answer', { sender: 'human', text: 'yes to both' });
+  assert.deepEqual(listed(), ['card']);
+  for (const status of ['reconciling', 'stopping']) { db.put('runs', { ...db.get('runs', 'r1'), status }); assert.deepEqual(listed(), [], `nobody can answer while the run is ${status}`); }
+  db.put('runs', { ...db.get('runs', 'r1'), status: 'waiting_user' }); assert.deepEqual(listed(), ['card'], 'the device is back');
+  db.put('approvals', { ...db.get('approvals', 'card'), status: 'responding' });
+  assert.deepEqual(listed(), []);
+});
+
+test('questions and failed replies of the Sessions page are listed too', () => {
+  const { db } = env(), SID = '00000000-1111-4222-8333-444444444444';
+  const push = new PushNotifications({ db, sessionTitle: (nodeId, runtime, sessionId) => sessionId === SID ? 'Fix the queue' : null });
+  const turns = new NativeTurnsHome({ db, send() {}, online: () => true, change() {}, assertIdle() {}, attachments: { resolve: () => [] }, onTurn: turn => push.sessionTurn(turn) });
+  let n = 0; const send = (more = {}) => turns.create('n1', { capabilities: { nativeTurns: 3 } }, { runtime: 'claude', sessionId: SID, clientTurnId: `client-${++n}00000`, text: 'go', ...more });
+  const event = (turn, event) => turns.receive('n1', { type: 'native_turn_event', id: turn.id, event }), end = (turn, status, error) => event(turn, { kind: 'status', status, error });
+  const early = send(); end(early, 'failed', 'before the list was ever opened');
+  assert.deepEqual(push.desktopInbox(), []);
+  const asking = send(); event(asking, { kind: 'status', status: 'running' });
+  event(asking, { kind: 'question', id: 'q1', questions: [{ id: 'one', question: 'Which **branch**?' }] });
+  assert.deepEqual(push.desktopInbox(), [{ id: `${asking.id}:q1`, kind: 'approval', nodeId: 'n1', runtime: 'claude', sessionId: SID, chat: 'Fix the queue', role: '', text: 'Which branch?' }]);
+  turns.answer('n1', asking.id, { questionId: 'q1', answers: { one: 'main' } });
+  assert.deepEqual(push.desktopInbox(), [], 'answered, even before the device confirms it');
+  event(asking, { kind: 'question_resolved', id: 'q1' }); end(asking, 'failed', 'API error 500');
+  const [failed] = push.desktopInbox();
+  assert.deepEqual([failed.id, failed.kind, failed.sessionId, failed.text], [asking.id, 'failure', SID, 'API error 500']);
+  const online = turns.online; turns.online = () => false; assert.throws(() => send()); turns.online = online;
+  const dispatch = turns.dispatch; turns.dispatch = () => { throw Error('occupied'); }; assert.throws(() => send(), /occupied/); delete turns.dispatch; assert.equal(turns.dispatch, dispatch);
+  assert.equal(push.desktopInbox().length, 1, 'a refused message changes nothing');
+  const next = send();
+  assert.deepEqual(push.desktopInbox(), [], 'the person is back in that session');
+  end(next, 'failed', 'again'); assert.deepEqual(push.acknowledgeDesktop([next.id]), []);
+  const compact = send({ control: 'compact', text: '' }); end(compact, 'failed', 'nothing to compact');
+  assert.deepEqual(push.desktopInbox(), [], 'a failed control is no reply');
+  assert.equal(push.scan(), 0, 'nothing of this goes to the phone');
+});
+
+test('what is read while a read report is on its way is reported right after it', async () => {
+  const { createChatReadReporter } = await import('../public/notification-settings.js');
+  let receipt = { projectId: P, conversationId: P, receiptCursor: 1 }, answer;
+  const sent = [], report = createChatReadReporter({ snapshot: () => receipt, changed() {},
+    api: (_path, { json }) => { sent.push(json.receiptCursor); return new Promise((resolve, reject) => { answer = { resolve, reject }; }); } });
+  const first = report();
+  receipt = { ...receipt, receiptCursor: 2 }; await report(); receipt = { ...receipt, receiptCursor: 3 }; await report();
+  assert.deepEqual(sent, [1], 'one report at a time');
+  answer.resolve(); await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(sent, [1, 3]);
+  answer.resolve(); await first; await report();
+  assert.deepEqual(sent, [1, 3], 'nothing new, nothing sent');
+  receipt = { ...receipt, receiptCursor: 4 }; const lost = report(); answer.reject(new Error('offline')); await lost; void report();
+  assert.deepEqual(sent, [1, 3, 4, 4], 'a lost report goes out again with the next refresh');
 });
