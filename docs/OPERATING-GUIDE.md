@@ -155,6 +155,17 @@ Before packaging a clean source checkout without `.git`, run `node src/software-
 
 The update button reads public GitHub metadata without using saved hosting credentials, and does not pull, install or restart. An inaccessible/private repository or API rate limit is a failed check, not evidence that no update exists. Update notes are commit summaries, not independent review or acceptance evidence.
 
+### Rollout alerts
+
+An external release controller can run `node src/rollout-alert.mjs <private-directory> <full-commit> <service> <phase>` under its release lock. Use an existing private state directory and a short service label such as `mac-worker`, without credentials. Keep the same directory across controller restarts.
+
+1. Call `begin` at cutover, after the final idle check. Do not call it while waiting for a device or user.
+2. At the first failed check, report `exit_timeout`, `start_failed`, `registration_timeout` or `verification_failed`. Stop the rollout and preserve pending work. Forward the emitted JSON event to the operator immediately. A helper error must be reported separately.
+3. Call `check` on later passes, even without new commits or a reachable Home. An unfinished attempt is reported as unconfirmed after five minutes at the next check. One follow-up is emitted after 30 minutes of unresolved failure. Repeated failures and retries do not reset the clock.
+4. Call `verified` only after verifying the running process, clean target commit and fresh registration or Home health. This clears that service's incident and emits a recovery event if it had failed.
+
+The helper returns zero for handled events, with no output when no alert is due. It does not send messages itself. A release is complete only after independent verification of all participating services.
+
 ## 5. Contributing workflow
 
 1. Fork the repository and create a branch from `main`: `feature/<topic>`, `fix/<topic>` or `docs/<topic>`.
