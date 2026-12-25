@@ -4908,6 +4908,8 @@ body[data-workspace-view="settings"] #native-session-content { display: none; }
   .role-card-head :is(.role-name-device, .role-live-scene, .role-fast) { width: 30px; min-width: 30px; }
   .role-card-head .role-fast { height: 44px; }
   :is(.role-card-head, .native-card-head) .role-fast svg { width: 19px; height: 19px; }
+  /* A tap leaves the hover state on; its tint would fill the whole touch area. */
+  :is(.role-card-head, .native-card-head) .role-fast:hover { background: none; }
   .native-card-head .role-fast { width: 44px; height: 44px; margin: -11px 0 -11px -6px; }
 }
 
