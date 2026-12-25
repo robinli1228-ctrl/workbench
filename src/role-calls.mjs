@@ -70,7 +70,6 @@ function waitDeadline(db,parent,children) {
 }
 
 function clippedResult(text, limit) {
-  text = String(text || tr('roleCalls.noTextResultWasProvided'));
   if (text.length <= limit) return text;
   const marker = tr('roleCalls.truncatedInMiddle');
   if (limit <= marker.length + 2) return text.slice(0, limit);
@@ -79,20 +78,28 @@ function clippedResult(text, limit) {
   return `${text.slice(0, head)}${marker}${text.slice(-(available - head))}`;
 }
 
-/** Split the continuation budget fairly across the roles' results so that a few long answers cannot swallow the later roles. */
+/**
+ * Characters each text may keep within one budget. Everyone is entitled to an equal share; what a short text leaves unused goes
+ * to the longer ones, again in equal parts, so nothing is cut while there is room and no text can push another below its share.
+ */
+export function resultShares(lengths, budget) {
+  const shares = lengths.map(() => 0), order = lengths.map((_, index) => index).sort((a, b) => lengths[a] - lengths[b] || a - b);
+  let left = Math.max(0, budget);
+  order.forEach((index, position) => { shares[index] = Math.min(lengths[index], Math.floor(left / (order.length - position))); left -= shares[index]; });
+  return shares;
+}
+
+/** Fit the roles' results into the continuation budget; a few long answers cannot swallow the later roles, short ones lend their room. */
 export function packCoordinationResults(children, limit) {
   if (!Array.isArray(children) || !children.length || limit <= 0) return '';
   const prefixes = children.map(child => tr('roleCalls.outcomeFullTextWbResult', { p1: child.targetSnapshot?.name || tr('roleCalls.unknownRole'), p2: child.notExecutedReason?tr('roleCalls.runNotExecuted'):child.runStatus?tr('roleCalls.run', { runStatus: child.runStatus }):tr('roleCalls.call', { status: child.status }), p3: child.outcome||tr('roleCalls.unverified'), id: child.id }));
   const overhead = prefixes.reduce((sum, prefix) => sum + prefix.length, 0) + children.length - 1;
-  const contentBudget = Math.max(0, limit - overhead);
-  const base = Math.floor(contentBudget / children.length);
-  let remainder = contentBudget % children.length;
-  return children.map((child, index) => {
-    const share = base + (remainder-- > 0 ? 1 : 0);
+  const texts = children.map(child => {
     const failureLabel={temporary_service:tr('roleCalls.temporaryServiceError'),incomplete_output:tr('roleCalls.incompleteResult'),authorization:tr('roleCalls.permissionLoginProblem'),unknown:tr('roleCalls.errorBeChecked')}[child.failureKind]||tr('roleCalls.executionError');
-    const text=child.error?tr('roleCalls.partialOutputNotDelivery', { failureLabel, error: child.error, p3: child.result||'' }):child.reportSummary||child.result;
-    return `${prefixes[index]}${clippedResult(text, share)}`;
-  }).join('\n').slice(0, limit);
+    return String((child.error?tr('roleCalls.partialOutputNotDelivery', { failureLabel, error: child.error, p3: child.result||'' }):child.reportSummary||child.result)||tr('roleCalls.noTextResultWasProvided'));
+  });
+  const shares = resultShares(texts.map(text => text.length), limit - overhead);
+  return texts.map((text, index) => `${prefixes[index]}${clippedResult(text, shares[index])}`).join('\n').slice(0, limit);
 }
 
 /** Stable call identity and role snapshot; kept separate from Git delivery identity, and a consultation does not depend on the source run succeeding. */
