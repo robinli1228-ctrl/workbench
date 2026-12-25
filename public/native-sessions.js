@@ -12,7 +12,7 @@ import {usableBucket,parseQuotaResetDate} from './quota-state.js';
 import {createListOrder} from './list-order.js';
 import {groupNativeSessions,readNativeSessionPages} from './native-session-groups.js';
 import {createSideAsk} from './native-side-ask.js';
-import {fastNote,fastOption,fastShown} from './fast-replies.js';
+import {fastButton,fastNote,fastOption,fastShown} from './fast-replies.js';
 import {createNativeAgentSwitchUI} from './native-agent-switch.js';
 import {createNativeHistoryTimeline} from './native-history-timeline.js';
 import {createFolderControl} from './create-folder.js';
@@ -1108,6 +1108,13 @@ export function createNativeSessionUI({api,documentPreview,getData,onModeChange,
  }
  const tokensText=n=>n==null?'':n>=1e6?`${(n/1e6).toFixed(n>=1e7?0:1)}M`:n>=1e3?`${(n/1e3).toFixed(n>=1e5?0:1)}k`:String(n);
  const EFFORT_LABELS={none:'None',minimal:'Minimal',low:'Low',medium:'Medium',high:'High',xhigh:'Extra high',max:'Max',ultra:'Ultra',auto:'Automatic',default:'CLI default'};
+ /** Fast replies from the next message on. What they cost, or why this model has none, shows beside the bolt for a moment: a phone has no tooltip. */
+ let fastSaid=null;
+ async function toggleFast(value){
+  const say=text=>{clearTimeout(fastSaid?.timer);fastSaid=text?{key:key(value),text,timer:setTimeout(()=>{fastSaid=null;if(selected)renderSessionSettings(selected);},6000)}:null;if(selected)renderSessionSettings(selected);};
+  const {chosen,option}=takeover.fast();if(!chosen&&option.state!=='ready')return say(fastNote(option));
+  if(await takeover.toggleFast())say(chosen?'':fastNote(option));
+ }
  /** Model, reasoning effort and context: the page's chosen settings win over what history recorded; context comes from the newest page turn, else history. */
  function renderSessionSettings(value){
   const card=sidePanels.overview.querySelector('[data-native-settings]');if(!card||side.dataset.sessionKey!==key(value))return;
@@ -1116,22 +1123,21 @@ export function createNativeSessionUI({api,documentPreview,getData,onModeChange,
   const models=runtime?.models||[],modelInfo=models.find(m=>m.id===model),efforts=modelInfo?.efforts||runtime?.efforts||(value.runtime==='claude'?['low','medium','high','xhigh','max']:[]);
   const sample=takeover.contextSample(),used=sample?sample.usedTokens:configuration.contextTokens??null,limit=sample?.limitTokens||null,pct=used!=null&&limit?Math.min(100,Math.round(used/limit*100)):null;
   const canEdit=Boolean(worker?.online)&&takeover.controls()&&Boolean(nativeId(value)),canCompact=canEdit&&['claude','codex'].includes(value.runtime)&&takeover.isOn(value)&&!takeover.busy();
-  // Agy has no fast replies. A session on a model without them keeps the switch only while it is still on, to take it back.
-  const fast=takeover.fast(),canFast=canEdit&&!fast.saving&&(fast.chosen||fast.option.state==='ready'),feedback=takeover.feedback(value);
+  const fast=takeover.fast(),fastNow=fastSaid?.key===key(value)?fastSaid.text:'',feedback=takeover.feedback(value);
   if(fastShown(fast))content.dataset.fast=value.runtime;else delete content.dataset.fast;
-  const signature=JSON.stringify([fast,canFast,feedback,key(value),model,effort,models.map(m=>m.id),efforts,used,limit,sample?.state,sample?.compacted,canEdit,canCompact,takeover.busy()]);
-  if(card.dataset.signature===signature)return;card.dataset.signature=signature;card.replaceChildren(el('h3','',t('Model and context')));
+  const signature=JSON.stringify([fast,fastNow,feedback,key(value),model,effort,models.map(m=>m.id),efforts,used,limit,sample?.state,sample?.compacted,canEdit,canCompact,takeover.busy()]);
+  if(card.dataset.signature===signature)return;card.dataset.signature=signature;
+  const cardHead=el('div','native-card-head');cardHead.append(el('h3','',t('Model and context')));card.replaceChildren(cardHead);
+  // Agy has no fast replies.
+  if(fast.option.state!=='none'){
+   const said=el('span','native-fast-note',fastNow),bolt=fastButton(fast,'',()=>toggleFast(value));said.setAttribute('role','status');bolt.disabled=!canEdit;cardHead.append(said,bolt);
+  }
   const grid=el('div','native-settings-grid');
   const note=value.runtime==='claude'?'Claude applies a change at once, in this session.':value.runtime==='codex'?'Codex applies a change from the next message.':value.runtime==='agy'?'Agy restarts its process on the next message after a change.':'Grok applies a change from the next message.';
   const select=(label,current,options,onChange)=>{const wrap=el('label','native-setting');wrap.append(el('span','native-setting-label',t(label)));const sel=el('select');sel.title=t(note);for(const [id,name] of options){const o=el('option','',name);o.value=id;sel.append(o);}if(current&&!options.some(([id])=>id===current)){const o=el('option','',current);o.value=current;sel.prepend(o);}if(!current){const o=el('option','',t('CLI default'));o.value='';sel.prepend(o);}sel.value=current||'';sel.disabled=!canEdit||takeover.busy();sel.addEventListener('change',()=>{sel.disabled=true;void onChange(sel.value);});wrap.append(sel);return wrap;};
   grid.append(select('Model',model,models.map(m=>[m.id,m.name||m.id]),v=>takeover.saveSetting('model',v)));
   if(efforts.length||effort)grid.append(select('Effort',effort,efforts.map(e=>[e,t(EFFORT_LABELS[e]||e)]),v=>takeover.saveSetting('effort',v)));
   card.append(grid);
-  if(fast.option.state!=='none'){
-   const row=el('label','native-fast'),text=el('span','native-fast-text'),toggle=el('span','settings-switch'),input=el('input');text.append(el('span','native-setting-label',t('Fast replies')),el('small','',fastNote(fast.option)));
-   input.type='checkbox';input.checked=fast.chosen;input.disabled=!canFast;input.setAttribute('aria-label',t('Fast replies'));input.addEventListener('change',()=>void takeover.toggleFast());
-   const track=el('span');track.setAttribute('aria-hidden','true');toggle.append(input,track);row.append(text,toggle);card.append(row);
-  }
   // context
   const ctx=el('div','native-context');const head=el('div','native-context-head');head.append(el('span','native-context-title',t('Context')));
   // The share of the window used is the number to read at a glance, so it is bold.
@@ -1683,15 +1689,16 @@ const hasProcess=turn=>{const rows=processRows(turn);return rows.some(r=>r.kind=
   /** Home's state carries every session's choice, so another page's switch shows here and a late read cannot undo a click. */
   function fast(){
    const model=settings.model||current?.sessionConfiguration?.model||null,option=fastOption(getData().workers?.find(w=>w.id===current?.nodeId),current?.runtime,model);
-   return {model,option,chosen:getData().nativeFast?.[k()]===true,saving:Boolean(operation().fast)};
+   return {model,option,chosen:getData().nativeFast?.[k()]===true};
   }
-  /** From the next message on, also while a reply runs. */
+  /** From the next message on, also while a reply runs. True once saved. */
   async function toggleFast(){
    if(!current||operation().fast)return;const value=current,id=k(),op=operation(id),{model,chosen}=fast(),shown=()=>current&&k()===id;
-   op.message='';op.fast=true;renderSessionSettings(value);
+   op.message='';op.fast=true;let done=false;
    try{const saved=await api(`${endpoint(value.nodeId)}/settings`,{method:'POST',json:{runtime:value.runtime,sessionId:value.sessionId,fast:!chosen,model}});
-    const data=getData();data.nativeFast={...data.nativeFast,[id]:saved.fast};if(shown()&&saved.model)settings={...settings,model:saved.model};}
+    const data=getData();data.nativeFast={...data.nativeFast,[id]:saved.fast};if(shown()&&saved.model)settings={...settings,model:saved.model};done=true;}
    catch(error){op.message=t(error.message);}finally{op.fast=false;if(shown()){render();renderSessionSettings(value);}}
+   return done;
   }
   async function compact(){if(!current||activeTurn())return;const id=k(),op=operation(id);op.message='';try{const turn=await api(`${turnsUrl()}`,{method:'POST',json:{runtime:current.runtime,sessionId:current.sessionId,allowAll:true,clientTurnId:crypto.randomUUID(),control:'compact'}});addSent(turn);render();schedule();soon();}catch(error){op.message=t(error.message);render();}}
   return {feed,attach,detach,suspend,resume,isOn,enable,bindConversation,render,switchBusy:value=>{const id=sessionKey(value),op=operation(id);return releaseDisabled(value)||Boolean(drafts[draftId(id)]?.pending)||Boolean(op.verifying)||Boolean(id===k()&&turns.some(x=>x.status==='waiting'));},adopt:value=>{if(!value?.sessionId)return;on.add(sessionKey(value));saveConsent();},canChat,renderFeed,returned:markReturned,isReleasing,releaseDisabled,feedback:value=>operation(sessionKey(value)).message,release:endTakeover,refresh,output,changed,recheck,

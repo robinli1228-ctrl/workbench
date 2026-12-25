@@ -36,7 +36,7 @@ import { projectSettings } from './project-settings.js';
 import {chatRoleModel,createGroupConversationUI} from './group-conversations.js';
 import {createProjectTeamCopyUI} from './project-team-copy.js';
 import { agentIconEl, agentWatermarkEl, machineIconEl, quotaForRole, roleActivity, roleNameQuota, UI_ICON, deviceIconEl, workerDisplayName, workerKind, setActionIcon, projectIconAssignments, projectIconEl, closeIcon, bindDescriptionNotes, stateBlock } from './role-icons.js';
-import {fastLabel,fastNote,fastShown,roleFast} from './fast-replies.js';
+import {fastButton,fastNote,roleFast} from './fast-replies.js';
 import { activateSettingsTab, normalizeSettingsTab, settingsView, initProjectSettingsTabs } from './settings-page.js';
 import { supervisorSettings } from './supervisor-settings.js';
 import { roleTemplatesUI } from './role-templates.js';
@@ -1143,11 +1143,7 @@ function renderRoles() {
     const sceneButton=create('button','chat-icon-btn role-live-scene');sceneButton.type='button';sceneButton.innerHTML=UI_ICON.live;
     sceneButton.title=t('Live execution (read-only)');sceneButton.setAttribute('aria-label',t('Live execution for {name}',{name:displayName}));
     sceneButton.addEventListener('click',event=>{event.stopPropagation();void liveScene.open(candidates[0]?.id,{projectId:role.projectId,name:displayName,role});});head.append(sceneButton);
-    if(fast&&fast.option.state!=='none'){
-      const on=fastShown(fast),button=create('button',`chat-icon-btn role-fast${on?' is-on':''}${fast.option.state==='ready'&&!(fast.chosen&&fast.option.issue)?'':' is-unavailable'}`);
-      button.type='button';button.innerHTML=UI_ICON[on?'fastOn':'fast'];button.title=fastLabel(fast);button.setAttribute('aria-label',`${displayName} · ${button.title}`);button.setAttribute('aria-pressed',String(fast.chosen));
-      button.addEventListener('click',event=>{event.stopPropagation();void toggleRoleFast(role);});head.append(button);
-    }
+    if(fast&&fast.option.state!=='none')head.append(fastButton(fast,displayName,()=>toggleRoleFast(role)));
     if(activity.lastFailure){
       const failure=activity.lastFailure,dot=create('button','role-failure-dot');dot.type='button';
       dot.title=[t('Last execution failed'),fullTimeText(failure.at),failure.reason].filter(Boolean).join('\n');
