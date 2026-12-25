@@ -234,7 +234,19 @@ test('what the person did while the device was away is done when it is back: a d
   online = false; turns.disconnected('n1'); turns.answer('n1', asking.id, { questionId: 'q2', answers: { one: 'main' } }); sent.length = 0;
   assert.throws(() => turns.answer('n1', asking.id, { questionId: 'q2', answers: { one: 'other' } }), /no longer waiting/);
   online = true; turns.reconnected('n1', [asking.id]);
-  assert.deepEqual(sent.map(({ type, questionId, answers, again }) => ({ type, questionId, answers, again })), [{ type: 'native_turn_answer', questionId: 'q2', answers: { one: ['main'] }, again: true }]);
+  const answers = () => sent.map(({ type, questionId, answers, again }) => ({ type, questionId, answers, again }));
+  assert.deepEqual(answers(), [{ type: 'native_turn_answer', questionId: 'q2', answers: { one: ['main'] }, again: undefined }]);
+  event(asking.id, { kind: 'question_resolved', id: 'q2' });
+  // One given just as the link died unnoticed is sent again as such; a password is not kept until the device is back.
+  event(asking.id, { kind: 'question', id: 'q3', questions: [{ id: 'one', question: 'Which?' }] }); turns.answer('n1', asking.id, { questionId: 'q3', answers: { one: 'main' } });
+  turns.disconnected('n1'); sent.length = 0; turns.reconnected('n1', [asking.id]); assert.equal(answers()[0].again, true); event(asking.id, { kind: 'question_resolved', id: 'q3' });
+  event(asking.id, { kind: 'question', id: 'q4', questions: [{ id: 'one', question: 'Password?', secret: true }] }); online = false;
+  assert.throws(() => turns.answer('n1', asking.id, { questionId: 'q4', answers: { one: 'hunter2' } }), /offline/); assert.ok(!JSON.stringify(read(asking)).includes('hunter2')); online = true;
+  // Deleted while the credentials for sending it are looked up.
+  const late = send(3, 'too late'); turns.steer('n1', late.id); event(asking.id, { kind: 'question_resolved', id: 'q4' }); turns.steer('n1', late.id); assert.equal(read(late).supplementOf, asking.id);
+  let found; turns.gitCredential = () => new Promise(resolve => { found = resolve; }); sent.length = 0;
+  event(asking.id, { kind: 'status', status: 'succeeded' }); turns.withdraw('n1', late.id, { cancelSupplement: true }); found(null); await new Promise(resolve => setImmediate(resolve));
+  assert.equal(read(late).status, 'cancelled'); assert.ok(!kinds().includes('native_turn'));
   // One that had arrived the first time leaves no complaint in the reply.
   const told = [], runner = new NativeTurnRunner({ send: m => told.push(m.event.kind), resolveSession: async () => ({}), createSession() {} });
   runner.answer('x', { questionId: 'q2', again: true }); runner.answer('x', { questionId: 'q2' });

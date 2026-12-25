@@ -41,8 +41,8 @@ export async function receiveTurnFiles({items=[],turnId,root,home,token,fetchImp
 export function createWorkerNativeTurns({db,send,data,homeHttp,token,projectRoot,isDisconnected,fsBlocked=()=>false,runtimes,capacity,occupiedSlots,nodeId,changed=()=>{},trim=async()=>{},onQuota=()=>{},onFastState=()=>{}}) {
   const dbPath=join(data,'worker.sqlite'),retiring=new Map(),observed=new WeakSet();let runner;
   const held=s=>s&&!['released','cancelled'].includes(s.status);
-  // While Home is away these wait among the runner's reports: a process that ended after its reply must not be told before it.
-  const tell=m=>runner?.away?runner.post(m):send(m);
+  // Among the runner's reports, so an outage neither loses the end of a process nor tells it before the reply it gave.
+  const tell=m=>runner?runner.post(m):send(m);
   const report=s=>{tell({type:'native_takeover_lease',leaseId:s.id,runtime:s.runtime,sessionId:s.sessionId,projectId:s.projectId,workspace:s.workspace,status:s.status});changed();};
   const closed=s=>{tell({type:'native_takeover_closed',leaseId:s.id,runtime:s.runtime,sessionId:s.sessionId,reason:'exited'});changed();};
   const leases={

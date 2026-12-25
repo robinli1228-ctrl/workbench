@@ -380,7 +380,7 @@ export class NativeTurnsHome{
     const fresh=this.db.get('nativeTurns',next.id);
     if(this.fsFenced(nodeId)){await this.pump(nodeId,runtime,sessionId);return;}
     if(!this.online(nodeId)||this.active(nodeId,runtime,sessionId)||this.waitsForExit(nodeId,runtime,sessionId))return;
-    if(!fresh||fresh.status!=='waiting'||this.waiting(nodeId,runtime,sessionId)[0]?.id!==next.id)continue;
+    if(!fresh||fresh.status!=='waiting'||fresh.withdrawing||this.waiting(nodeId,runtime,sessionId)[0]?.id!==next.id)continue;
     this.dispatch(fresh,{gitCredential:credential});return;
    }catch(error){
     const fresh=this.db.get('nativeTurns',next.id);
@@ -459,9 +459,10 @@ export class NativeTurnsHome{
   if(!skip){const given=body?.answers;if(!given||typeof given!=='object'||Array.isArray(given))throw Error('Enter an answer');
    for(const question of q.questions){const value=[].concat(given[question.id]??[]).filter(v=>typeof v==='string').map(v=>v.trim().slice(0,4000)).filter(Boolean);if(value.length)answers[question.id]=value.slice(0,8);}
    if(!Object.keys(answers).length)throw Error('Enter an answer');}
-  // While the device is away the answer waits here; `reconnected` sends it.
+  // While the device is away the answer waits here; `reconnected` sends it. A password is not kept for that long.
+  const online=this.online(nodeId);if(!online&&q.questions.some(item=>item.secret))throw Error('Device offline or not connected');
   this.send(nodeId,{type:'native_turn_answer',id,questionId:q.id,answers,skip});
-  this.db.put('nativeTurns',{...turn,question:{...q,answered:true,answers,skip},updatedAt:now()});this.change();
+  this.db.put('nativeTurns',{...turn,question:{...q,answered:true,answers,skip,...(online?{sent:true}:{})},updatedAt:now()});this.change();
   return nativeTurnView(this.db.get('nativeTurns',id));
  }
  /** Delete or edit a queued message: it leaves the queue only while still waiting, so a message that has just started is never interrupted. */
@@ -581,7 +582,7 @@ export class NativeTurnsHome{
     this.db.put('nativeTurns',rest.status==='queued'?{...rest,updatedAt:now()}:rest);
     // What the user did meanwhile, or just as the link died unnoticed, never arrived. Both are harmless when it did.
     if(rest.status==='stopping')this.send(nodeId,{type:'native_turn_stop',id:t.id});
-    else if(rest.question?.answered)this.send(nodeId,{type:'native_turn_answer',id:t.id,questionId:rest.question.id,answers:rest.question.answers||{},skip:rest.question.skip===true,again:true});
+    else if(rest.question?.answered)this.send(nodeId,{type:'native_turn_answer',id:t.id,questionId:rest.question.id,answers:rest.question.answers||{},skip:rest.question.skip===true,...(rest.question.sent?{again:true}:{})});
    }
    // Sent into a connection that was already dead, or its reports were lost with it: nobody runs it now, and nobody can say whether it was read.
    else if(t.status==='queued')this.db.put('nativeTurns',{...rest,status:'interrupted',phase:null,error:'The connection was lost while this message was being sent; check the session before sending it again',endedAt:now(),updatedAt:now()});
