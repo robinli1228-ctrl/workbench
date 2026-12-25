@@ -85,6 +85,8 @@ Linux and WSL Workers support standalone Codex installations outside the Node.js
 
 When a role or a Sessions-page CLI asks you a question with its question tool, your answer is shown as your own message ("Reply to the question from …", each question with your answer) between the part of its reply before the question and the part after it. Claude and Codex also support side questions for a separate discussion alongside the main flow. History, side-question, and quota capabilities vary by CLI.
 
+On the Sessions page, fields the CLI marks as secret are sent only while the device is connected. If the connection drops before confirmation, a question that is still pending can ask for the input again. Ordinary answers can still be delivered on reconnect.
+
 On a Mac running Home, a WSL Worker can offer the Windows host desktop through a preconfigured private SSH forward. Select the device in **Open remote desktop**, then open Windows App or copy the local address. Sign in with your Windows account. A remote sign-in locks the Windows console. See the [setup guide](docs/SETUP-GUIDE.md#separate-windows-desktop) for the Worker setting.
 
 ### Hand work between your computer and servers

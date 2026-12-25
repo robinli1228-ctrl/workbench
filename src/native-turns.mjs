@@ -70,6 +70,18 @@ export const withPageInstructions=(prompt,instructions)=>instructions?.text?`<sy
 const EFFORTS=new Set(['none','minimal','low','medium','high','xhigh','max','ultra','auto','default']);
 const modelPattern=/^[A-Za-z0-9][A-Za-z0-9._:\/-]{0,79}$/;
 export function nativeSettingsKey(nodeId,runtime,sessionId){return `settings:${sessionKey(nodeId,runtime,sessionId)}`;}
+/** Only the live request can contain secret input. The page and history just need a filled marker. */
+function savedAnswers(question,answers){
+ const secret=new Set(question.questions.filter(item=>item.secret).map(item=>String(item.id)));
+ return Object.fromEntries(Object.entries(answers||{}).map(([id,value])=>[id,secret.has(id)?['(filled)']:value]));
+}
+/** Older Homes may already have saved an unconfirmed answer. Ask again instead of replaying it or a marker. */
+function reopenPrivateQuestion(turn){
+ const q=turn.question;
+ if(!q?.answered||q.skip===true||!q.questions.some(item=>item.secret))return turn;
+ const {answers,answered,sent,skip,...pending}=q;
+ return {...turn,question:pending};
+}
 const clip=value=>typeof value==='string'&&value.length>MAX_EVENT_TEXT?`${value.slice(0,MAX_EVENT_TEXT)}…`:value;
 /** Tool snapshots are bounded field by field; the page renders them with the group-chat live-scene projection. */
 function boundedItem(item){if(!item||typeof item!=='object')return item;const next={};for(const[rawKey,value]of Object.entries(item).slice(0,16)){const key=rawKey.slice(0,80);let bounded=value;if(typeof value==='string')bounded=clip(value);else if(value&&typeof value==='object'){const json=JSON.stringify(value);bounded=json.length>MAX_EVENT_TEXT?clip(json):value;}if(Buffer.byteLength(JSON.stringify({...next,[key]:bounded}))>MAX_ITEM_BYTES){next.outputTruncated=true;continue;}next[key]=bounded;}return next;}
@@ -117,8 +129,7 @@ export function applyNativeTurnEvent(turn,event){
  if(event.kind==='question'&&event.id&&Array.isArray(event.questions)&&event.questions.length){next.question={id:String(event.id),questions:event.questions.slice(0,8),askedAt:now()};next.status='waiting_user';next.phase='waiting';}
  // An answer given on the page stays in the event list, where the page splits the reply into the part before it and after it.
  if(event.kind==='question_resolved'&&next.question?.answered&&(!event.id||next.question.id===String(event.id))){const q=next.question;
-  // A secret answer (a password field) is never kept: only that it was filled in.
-  const secret=new Set(q.questions.filter(item=>item.secret).map(item=>item.id)),answers=Object.fromEntries(Object.entries(q.answers||{}).map(([id,value])=>[id,secret.has(id)?['(filled)']:value]));
+  const answers=savedAnswers(q,q.answers);
   push('answer',{questionId:q.id,questions:q.questions.map(item=>({id:item.id,question:String(item.question||'').slice(0,2000),...(item.secret?{secret:true}:{})})),answers,skip:q.skip===true});}
  if(event.kind==='question_resolved'){if(next.question&&(!event.id||next.question.id===String(event.id))){delete next.question;if(next.status==='waiting_user')next.status='running';if(next.phase==='waiting')next.phase='working';}}
  if(event.kind==='tool'&&event.item){push('tool',{text:clip(String(event.text||'')),item:boundedItem(event.item)});next.phase=['completed','failed'].includes(event.item.status)?'working':'tool';next.toolName=String(event.item.name||event.item.command||event.item.tool||event.item.title||event.item.type||event.text||'').slice(0,200);}
@@ -177,7 +188,7 @@ export function nativeReplyRanges(turn) {
 export function nativeTurnView(turn){
  const {prompt,text,status,error,id,runtime,sessionId,nodeId,createdAt,endedAt,clientTurnId,events,phase,toolName,attachments,resident,control,contextUsage,steer,queueRank,withdrawn,question,disconnectedAt,tasks,waitingReason,deferReason,supplementOf,mergedInto}=turn;
  return {id,clientTurnId,nodeId,runtime,sessionId,prompt,text:text||'',replyRanges:nativeReplyRanges(turn),status,phase:phase||null,toolName:toolName||null,error:error||null,createdAt,endedAt:endedAt||null,events:events||[],
-  attachments:(attachments||[]).map(({id,name,mime,size})=>({id,name,mime,size})),resident:Boolean(resident),control:control||null,contextUsage:contextUsage||null,steer:Boolean(steer),...(Number.isFinite(queueRank)?{queueRank}:{}),...(withdrawn?{withdrawn:true}:{}),...(question?{question}:{}),...(disconnectedAt?{disconnectedAt}:{}),...(tasks?.length?{tasks}:{}),...(waitingReason?{waitingReason}:{}),...(deferReason?{deferReason}:{}),...(supplementOf?{supplementing:true}:{}),...(supplementOf&&turn.withdrawing?{withdrawing:true}:{}),...(mergedInto?{mergedInto}:{})};
+  attachments:(attachments||[]).map(({id,name,mime,size})=>({id,name,mime,size})),resident:Boolean(resident),control:control||null,contextUsage:contextUsage||null,steer:Boolean(steer),...(Number.isFinite(queueRank)?{queueRank}:{}),...(withdrawn?{withdrawn:true}:{}),...(question?{question:question.answers?{...question,answers:savedAnswers(question,question.answers)}:question}:{}),...(disconnectedAt?{disconnectedAt}:{}),...(tasks?.length?{tasks}:{}),...(waitingReason?{waitingReason}:{}),...(deferReason?{deferReason}:{}),...(supplementOf?{supplementing:true}:{}),...(supplementOf&&turn.withdrawing?{withdrawing:true}:{}),...(mergedInto?{mergedInto}:{})};
 }
 
 /** Home side: validation, idempotent creation, occupancy checks, attachment binding and event intake. */
@@ -462,7 +473,7 @@ export class NativeTurnsHome{
   // While the device is away the answer waits here; `reconnected` sends it. A password is not kept for that long.
   const online=this.online(nodeId);if(!online&&q.questions.some(item=>item.secret))throw Error('Device offline or not connected');
   this.send(nodeId,{type:'native_turn_answer',id,questionId:q.id,answers,skip});
-  this.db.put('nativeTurns',{...turn,question:{...q,answered:true,answers,skip,...(online?{sent:true}:{})},updatedAt:now()});this.change();
+  this.db.put('nativeTurns',{...turn,question:{...q,answered:true,answers:savedAnswers(q,answers),skip,...(online?{sent:true}:{})},updatedAt:now()});this.change();
   return nativeTurnView(this.db.get('nativeTurns',id));
  }
  /** Delete or edit a queued message: it leaves the queue only while still waiting, so a message that has just started is never interrupted. */
@@ -560,7 +571,10 @@ export class NativeTurnsHome{
  recover(){
   const at=now();
   for(const t of this.waitingOn())this.db.put('nativeTurns',t.supplementOf?{...t,status:'cancelled',error:'Home restarted while this message was being added to the reply; the CLI may have read it',endedAt:at,updatedAt:at}:{...t,disconnectedAt:t.disconnectedAt||at});
-  for(const t of nativeTurnRows(this.db,{active:true,limit:-1}))if(!t.disconnectedAt)this.db.put('nativeTurns',{...t,disconnectedAt:at});
+  for(const t of nativeTurnRows(this.db,{active:true,limit:-1})){
+   const safe=reopenPrivateQuestion(t);
+   if(!t.disconnectedAt||safe!==t)this.db.put('nativeTurns',{...safe,disconnectedAt:t.disconnectedAt||at});
+  }
  }
  /**
   * A lost Worker connection ends nothing: the Worker keeps its turns running and buffers their reports, however long Home is
@@ -577,7 +591,7 @@ export class NativeTurnsHome{
   const alive=new Set(turnIds.map(String));let changed=false;
   for(const t of nativeTurnRows(this.db,{nodeId,active:true,limit:-1})){
    if(!t.disconnectedAt)continue;
-   const {disconnectedAt,...rest}=t;
+   const {disconnectedAt,...rest}=reopenPrivateQuestion(t);
    if(alive.has(t.id)){
     // A message still on its way counts as just sent again: the device's own report settles it, not the end of a process (underway).
     this.db.put('nativeTurns',rest.status==='queued'?{...rest,updatedAt:now()}:rest);
