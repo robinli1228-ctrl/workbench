@@ -90,13 +90,16 @@ export function startPresence({ api, chat, configured }) {
   return { changed: () => send(false), stop: () => clearInterval(timer) };
 }
 
-/** Report after rendering. A failed write retries on the next state refresh; identical writes do not keep Home busy. */
+/**
+ * Report after rendering. A failed write retries on the next state refresh; identical writes do not keep Home busy. What is
+ * read while a report is on its way goes out right after it: on a slow link that is the usual case.
+ */
 export function createChatReadReporter({api, snapshot, changed}) {
-  let last, sending = false;
+  let last, sending = false, again = false;
   return async function report() {
     const receipt = snapshot();
     if (!receipt) { last = undefined; return; }
-    if (sending) return;
+    if (sending) { again = true; return; }
     const key = JSON.stringify(receipt);
     if (key === last) return;
     sending = true;
@@ -106,19 +109,21 @@ export function createChatReadReporter({api, snapshot, changed}) {
       changed();
     } catch { /* A later foreground refresh retries this receipt. */ }
     finally { sending = false; }
+    if (again) { again = false; await report(); }
   };
 }
 
 /** An installed Mac workspace receives Home reminders even without a phone or relay subscription. */
-export function createDesktopAttention({ api, openChat }) {
+export function createDesktopAttention({ api, openChat, openSession, sessionInView = () => null }) {
   // A red dot at the top left (on the app icon; on phones on the project button) opens the list while something waits.
   const dots = [...document.querySelectorAll('[data-attention-dot]')];
   const supported = /Mac/.test(navigator.platform) && matchMedia('(display-mode: standalone)').matches
     && !document.documentElement.dataset.share && typeof navigator.setAppBadge === 'function';
-  if (!dots.length || document.documentElement.dataset.share || (!supported && !APP())) return { refresh() {} };
+  if (!dots.length || document.documentElement.dataset.share || (!supported && !APP())) return { refresh() {}, viewed() {} };
   const dialog = document.querySelector('#desktop-attention-dialog');
   const list = dialog.querySelector('[data-desktop-items]'), status = dialog.querySelector('[data-desktop-status]');
-  let busy = false, snapshot, lastCount;
+  let busy = false, snapshot, lastCount, waiting = [];
+  const inView = item => { const here = item.kind === 'failure' && item.sessionId ? sessionInView() : null; return Boolean(here) && ['nodeId', 'runtime', 'sessionId'].every(name => item[name] === here[name]); };
   function action(label, click) {
     const el = document.createElement('button');
     el.type = 'button'; el.className = 'secondary'; el.textContent = t(label);
@@ -139,7 +144,7 @@ export function createDesktopAttention({ api, openChat }) {
       const title = document.createElement('strong'), text = document.createElement('p');
       title.textContent = [item.chat, item.role].filter(Boolean).join(' · ');
       text.textContent = item.text; details.append(title, text); row.append(details);
-      if (item.projectId) row.append(action('Open', async () => { dialog.close(); await openChat(item); }));
+      if (item.projectId || item.sessionId) row.append(action('Open', async () => { dialog.close(); await (item.sessionId ? openSession : openChat)(item); }));
       if (item.kind !== 'approval') row.append(action('Acknowledge reminder', async () => {
         await api('/api/notifications/desktop/ack', { method: 'POST', json: { ids: [item.id] } });
         await refresh();
@@ -151,7 +156,11 @@ export function createDesktopAttention({ api, openChat }) {
     if (busy) return;
     busy = true;
     try {
-      const items = await api('/api/notifications/desktop');
+      let items = await api('/api/notifications/desktop');
+      // A failed reply on the Sessions page is read once its session is on screen; a question there is not answered by looking.
+      const read = items.filter(inView);
+      if (read.length) items = await api('/api/notifications/desktop/ack', { method: 'POST', json: { ids: read.map(item => item.id) } });
+      waiting = items;
       render(items);
       if (supported && lastCount !== items.length) {
         if (items.length) await navigator.setAppBadge(items.length); else await navigator.clearAppBadge();
@@ -161,5 +170,6 @@ export function createDesktopAttention({ api, openChat }) {
     finally { busy = false; }
   }
   for (const dot of dots) dot.addEventListener('click', event => { event.stopPropagation(); status.textContent = ''; dialog.showModal(); void refresh(); });
-  return { refresh };
+  /** Another session is on screen: ask again only when that takes something off the list. */
+  return { refresh, viewed: () => { if (waiting.some(inView)) void refresh(); } };
 }

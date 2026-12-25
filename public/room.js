@@ -2395,11 +2395,7 @@ export function createRoomUI({ api, showChatPage, documentPreview, refreshState,
     const history = histories.get(scopeId);
     if (!projectId || projectId !== expectedProject || conversationId !== expectedChat ||
         history?.nextAfter || history?.fromCopy || !Number.isSafeInteger(history?.receiptCursor) || !feed.getClientRects().length) return null;
-    const runs = new Set((data.runs || []).filter(run => run.projectId === projectId &&
-      (run.conversationId || projectId) === conversationId).map(run => run.id));
-    const approvalIds = (data.approvals || []).filter(card => card.status === 'pending' && runs.has(card.runId))
-      .map(card => card.id).sort();
-    return { projectId, conversationId, receiptCursor: history.receiptCursor, approvalIds };
+    return { projectId, conversationId, receiptCursor: history.receiptCursor };
   }
   return { refresh, openRoleEditor, jumpMessage, readReceipt, liveOutput, showLatest: () => jump?.follow() };
 }
