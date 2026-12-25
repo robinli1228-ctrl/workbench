@@ -1,5 +1,6 @@
 import {t,getLanguage} from './i18n.js';
 import {chatRoleModel} from './group-conversations.js';
+import {UI_ICON} from './role-icons.js';
 
 /** The CLIs with a faster way to serve a model; Antigravity has none, so its sessions show no icon. */
 const FAST_CLIS=new Set(['codex','claude','grok']);
@@ -48,3 +49,12 @@ export function roleFast(data,role,conversationId) {
 export const fastShown=({option,chosen})=>chosen&&['ready','unknown'].includes(option.state);
 
 export const fastLabel=({option,chosen})=>[chosen?t('Fast replies on'):option.state==='ready'?t('Fast replies off'):t('Fast replies'),fastNote(option)].filter(Boolean).join(' \u00B7 ');
+
+/** The bolt of a role card and of the Sessions page's model card: solid red while on, faint where it has no effect. */
+export function fastButton(fast,name,click) {
+  const on=fastShown(fast),button=document.createElement('button');
+  button.type='button';button.className=`chat-icon-btn role-fast${on?' is-on':''}${fast.option.state==='ready'&&!(fast.chosen&&fast.option.issue)?'':' is-unavailable'}`;
+  button.innerHTML=UI_ICON[on?'fastOn':'fast'];button.title=fastLabel(fast);button.setAttribute('aria-label',[name,button.title].filter(Boolean).join(' \u00B7 '));button.setAttribute('aria-pressed',String(fast.chosen));
+  button.addEventListener('click',event=>{event.stopPropagation();void click();});
+  return button;
+}
