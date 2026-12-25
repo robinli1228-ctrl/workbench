@@ -96,7 +96,7 @@ createInterface({input:process.stdin}).on('line',line=>{appendFileSync(${JSON.st
   assert.deepEqual(result, { sessionId: 'forked-thread-1' });
   const lines = readFileSync(log, 'utf8').trim().split('\n').map(l => JSON.parse(l));
   const fork = lines.find(l => l.method === 'thread/fork'), turn = lines.find(l => l.method === 'turn/start');
-  assert.deepEqual(fork.params, { threadId: 'thread-1', cwd, approvalPolicy: 'never', sandbox: 'workspace-write' });
+  assert.deepEqual(fork.params, { threadId: 'thread-1', cwd, approvalPolicy: 'never', sandbox: 'workspace-write', excludeTurns: true });
   assert.deepEqual(turn.params, { threadId: 'forked-thread-1', input: [{ type: 'text', text: 'copied to X' }] });
   assert.ok(lines.some(l => l.id === 77 && l.error), 'an approval request during the notice turn is refused, so it cannot hang');
 });

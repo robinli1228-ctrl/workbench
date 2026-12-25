@@ -60,6 +60,20 @@ async function gitMetadataRoots(roots) {
   return [...new Set(metadata.flat())];
 }
 
+/**
+ * Open a saved thread (resume or fork) without having its turns sent back. Nothing here reads them, and Codex otherwise answers
+ * with the whole conversation: about 20 MB before every message of a 98 MB thread, 0.6 s instead of under 0.1 s, parsed on the
+ * Worker's event loop (75-120 ms in which it does nothing else).
+ * A Codex that still kept the field behind its experimental switch refuses the request; it is asked again the old way.
+ */
+export async function withoutTurns(session, method, params) {
+  try { return await session.request(method, { ...params, excludeTurns: true }); }
+  catch (error) {
+    if (!/excludeTurns|experimentalApi/i.test(error?.message || '')) throw error;
+    return session.request(method, params);
+  }
+}
+
 /** A managed role may briefly reuse the App Server, rebinding instructions and events every turn; stdio exposes no control port. */
 export class CodexSession {
   constructor({ cwd, writableRoots = [], attachments = [], model, mode, emit, roleInstructions = '', roleName = '', effort = 'low', autoApprove = true, env = process.env, resumeSessionId = null, keepAlive = false, maintenance = false,minimalInstructions=false,configurationUpdate='',beforeInput,onProcess,permissionScope=null,toolRoots=[],askUser=false,fast=null }) {
@@ -178,7 +192,7 @@ export class CodexSession {
         .filter(key => typeof this.env[key] === 'string').map(key => [`shell_environment_policy.set.${key}`, this.env[key]])), ...(scoped ? scoped.config : { 'sandbox_workspace_write.writable_roots':writableRoots, 'sandbox_workspace_write.network_access':true }) },
       developerInstructions: this.minimalInstructions?this.roleInstructions:executionText('codex.you', { p1: this.roleName ? executionText('codex.roleInProjectGroupChat', { roleName: this.roleName }) : executionText('codex.executorTask'), p2: this.roleInstructions || '' })
     };
-    const response = await this.request(this.resumeSessionId?'thread/resume':'thread/start',this.resumeSessionId?{threadId:this.resumeSessionId,...options}:options);
+    const response = this.resumeSessionId?await withoutTurns(this,'thread/resume',{threadId:this.resumeSessionId,...options}):await this.request('thread/start',options);
     if(this.resumeSessionId && response.thread?.id!==this.resumeSessionId)throw new Error(tr('codex.resumedCodexSessionIdDoes'));
     return response.thread;
   }

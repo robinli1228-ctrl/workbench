@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { cp, lstat, mkdir, readdir, realpath, rm } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, relative } from 'node:path';
+import { withoutTurns } from './codex.mjs';
 
 /**
  * Branching and deleting a native session's folder (Sessions page → session settings).
@@ -131,7 +132,7 @@ export async function forkCodex({ bin = process.env.CODEX_BIN || 'codex', cwd, s
   try {
     await request('initialize', { clientInfo: { name: 'agent_collaboration_worker', version: '0.3.0' } });
     write({ method: 'initialized' });
-    const forked = await request('thread/fork', { threadId: sessionId, cwd, approvalPolicy: 'never', sandbox: 'workspace-write' });
+    const forked = await withoutTurns({ request }, 'thread/fork', { threadId: sessionId, cwd, approvalPolicy: 'never', sandbox: 'workspace-write' });
     newSessionId = forked?.thread?.id;
     if (!newSessionId || newSessionId === sessionId) throw Error('Codex did not return a new thread for the branch');
     const started = await request('turn/start', { threadId: newSessionId, input: [{ type: 'text', text: notice }] });
