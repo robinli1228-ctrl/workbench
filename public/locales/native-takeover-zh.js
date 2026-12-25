@@ -56,6 +56,7 @@ export default {
  "Stopping…": "正在停止…",
  "Waiting for the device…": "等待设备…",
  "Device connection lost; waiting for it to return…": "设备连接中断，等待重连…",
+ "Device connection lost; this reply stops when it returns": "设备连接中断，重连后停止这条回复",
  "Replying…": "正在回复…",
  "Interrupted": "已中断",
  "Enter a message": "请输入消息",

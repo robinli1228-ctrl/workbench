@@ -133,6 +133,10 @@ test('the device turns away a message under a lease that has ended, without star
   assert.deepEqual([asked(unseen).processState, asked(unseen).activeIds], ['released', []]);
   db.put('terminalSessions', { id: unseen, nodeId: 'n1', projectId: 'x', status: 'released' }); assert.equal(asked(unseen).processState, 'released', 'also after a check noted it as released');
   db.put('terminalSessions', { id: unseen, kind: 'native-turn', nodeId: 'n1', runtime: RUNTIME, sessionId: 'another-session', projectId: 'x', status: 'active' }); assert.throws(() => asked(unseen), /does not match/); db.remove('terminalSessions', unseen);
+  // While Home is away the end of a process waits behind the reports of the reply it gave.
+  sent.length = 0; runner.suspend(); runner.event('turn-1', { kind: 'status', status: 'succeeded' }); runner.leases.rejected({ leaseId: unseen, runtime: RUNTIME, sessionId: SID });
+  await new Promise(resolve => setImmediate(resolve)); assert.deepEqual(sent, []); runner.resume({ confirming: true });
+  assert.deepEqual(sent.map(m => m.type), ['native_turn_event', 'native_takeover_closed']); runner.confirm(runner.marked);
   // A Worker that is quitting answers as well.
   leaving = true; sent.length = 0; await runner.start({ ...message, deferCapacity: true }); assert.deepEqual(sent.map(m => m.event?.deferReason), ['device_leaving']); leaving = false;
   // The same while an idle process is on its way out.

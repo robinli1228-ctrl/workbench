@@ -285,13 +285,13 @@ const projectsAdmin = new ProjectAdmin(db, workerQuery, hosting, change);
 const projectGitVersions = new ProjectGitVersions({db,query:workerQuery,hosting,online,change});
 const repositoryDevices = new RepositoryDevices({db,admin:projectsAdmin,query:workerQuery,hosting,online,change,versions:projectGitVersions});
 const devicesAdmin = new DeviceAdmin({ db, credentials, base, data, workerToken, change, online, homePort: port, reconnect:{
-  hold:(id,held)=>held?reconnectingNodes.add(id):reconnectingNodes.delete(id),
+  hold:(id,held)=>{if(held)reconnectingNodes.add(id);else if(reconnectingNodes.delete(id))nativeTurns.turns.resumeQueues(id);},
   connection:id=>{const socket=sockets.get(id);return socket?.readyState===1?{id:socket,heartbeatAt:socket.lastHeartbeatAt||0}:null;},
   assertIdle:id=>{
     const worker=db.get('workers',id),usage=worker?.cliUsage;
     if(!usage||['active','retained','organizer','terminal'].some(key=>!Number.isFinite(usage[key])))throw new Error(tr('deviceAdmin.reconnectUnverified'));
     const taskNode=t=>t.executionBinding?.role?.nodeId||t.roleSnapshot?.nodeId||db.get('roles',t.assignedRoleId||t.roleId)?.nodeId;
-    const native=db.db.prepare("SELECT 1 FROM records WHERE kind='nativeTurns' AND json_extract(data,'$.nodeId')=? AND coalesce(json_extract(data,'$.status'),'') NOT IN ('succeeded','failed','interrupted','cancelled','stopped','merged') LIMIT 1").get(id);
+    const native=db.db.prepare("SELECT 1 FROM records WHERE kind='nativeTurns' AND json_extract(data,'$.nodeId')=? AND coalesce(json_extract(data,'$.status'),'') NOT IN ('succeeded','failed','interrupted','cancelled','stopped','merged') AND NOT (json_extract(data,'$.status')='waiting' AND json_extract(data,'$.disconnectedAt') IS NOT NULL) LIMIT 1").get(id);
     if(Object.values(usage).some(n=>typeof n==='number'&&n>0)||(worker.warmSessions||[]).length||Number(worker.organizerBusy)>0
       ||dispatching.has(id)||db.activeRuns(id).length||native||db.chatTasks().some(t=>taskNode(t)===id)
       ||[...queries.values()].some(q=>q.nodeId===id)
@@ -2084,7 +2084,7 @@ wss.on('connection', ws => {
         // A restarted Worker reports a fresh probe; the saved quota of the same account survives it.
         db.put('workers', { ...m.node, ...config,...limits,id:nodeId,runtimes:mergeReportedRuntimes(db.get('workers',nodeId)?.runtimes,m.node.runtimes), lastSeen: new Date().toISOString() });
         inspectRunProgress(db,online);
-        send(ws, { type: 'registered', retention:retentionPolicy(), folderGrantIds:db.list('folderGrants').filter(g=>g.nodeId===m.node.id&&folderAccessFor(db,g.nodeId,g.scope)).map(g=>g.grant.id), language: getLanguage(),cliRecovery:1,readTools:0,...(m.node.capabilities?.cliCapacity===1?{capacity:limits.desiredCapacity}:{}) });
+        send(ws, { type: 'registered', retention:retentionPolicy(), folderGrantIds:db.list('folderGrants').filter(g=>g.nodeId===m.node.id&&folderAccessFor(db,g.nodeId,g.scope)).map(g=>g.grant.id), language: getLanguage(),cliRecovery:1,nativeTurnReceipts:1,readTools:0,...(m.node.capabilities?.cliCapacity===1?{capacity:limits.desiredCapacity}:{}) });
         // Turns the Worker kept running through the disconnect continue; the ones it no longer has ended while it was away.
         // Only after `registered`: until then the Worker turns away the waiting messages this sends.
         nativeTurns.reconnected(nodeId, Array.isArray(m.nativeTurns) ? m.nativeTurns.filter(id => typeof id === 'string').slice(0, 200) : []);

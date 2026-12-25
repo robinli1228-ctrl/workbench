@@ -1,4 +1,4 @@
-const CACHE = 'agent-workbench-static-v261-open-questions';
+const CACHE = 'agent-workbench-static-v262-long-outages';
 const STATIC = [
   '/render-budget.js', '/device-transport.js',
   '/native-side-ask.js', '/group-side-ask.js', '/source-sync-audit.js',
