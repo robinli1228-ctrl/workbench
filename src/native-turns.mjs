@@ -19,7 +19,9 @@ export const NATIVE_IMAGE_RUNTIMES=new Set(['codex','claude']);
 export const SUPPLEMENT_RUNTIMES=new Set(['codex','claude']);
 export const NATIVE_IDLE_MS=30*60*1000;
 /** What a Worker keeps for Home: at most this many reports and this much text (see NativeTurnRunner.post). */
-const OUTBOX_ITEMS=20000,OUTBOX_BYTES=16*1024*1024,KEPT_REPORTS=new Set(['status','supplement','supplement_failed']);
+const OUTBOX_ITEMS=20000,OUTBOX_BYTES=16*1024*1024,KEPT_REPORTS=new Set(['status','supplement','supplement_failed','question','question_resolved']);
+/** A Home that does not confirm reports gives a lost device up after 4 minutes and expects its replies and idle CLIs stopped by then. */
+const OLD_HOME_GRACE_MS=3*60*1000;
 const idPattern=/^[a-zA-Z0-9][a-zA-Z0-9_-]{7,127}$/;
 export const turnIdPattern=/^[a-zA-Z0-9-]{8,100}$/;
 const ACTIVE=new Set(['queued','starting','running','waiting_user']);
@@ -95,7 +97,7 @@ export function applyNativeTurnEvent(turn,event){
  const push=(type,payload)=>{const prior=events.at(-1);
   // Adjacent text deltas are merged into one event, so long replies stay within the bounded event list.
   if(type==='text'&&prior?.type==='text'&&prior.payload.messageId===payload.messageId)events[events.length-1]={...prior,payload:{...payload,text:(prior.payload.text+payload.text).slice(-MAX_EVENT_TEXT)}};
-  else events.push({seq:(prior?.seq||0)+1,type,payload,createdAt:now()});
+  else events.push({seq:(prior?.seq||0)+1,type,payload:type==='text'?{...payload,text:payload.text.slice(-MAX_EVENT_TEXT)}:payload,createdAt:now()});
   if(events.length>MAX_EVENTS)events.splice(0,events.length-MAX_EVENTS);};
  const identity=typeof event.messageId==='string'&&event.messageId.length<=200?{messageId:event.messageId}:{};
  if(event.kind==='text'&&typeof event.text==='string'){next.live=((next.live||'')+event.text).slice(-MAX_TEXT);if(identity.messageId)next.liveMessageId=identity.messageId;push('text',{text:event.text,...identity});next.phase='replying';}
@@ -367,6 +369,8 @@ export class NativeTurnsHome{
   if(this.fsFenced(nodeId)){const next=this.waiting(nodeId,runtime,sessionId)[0];if(next)this.db.put('nativeTurns',{...next,waitingReason:'device_capacity',deferReason:'fs_stalled'});return;}
   while(this.online(nodeId)&&!this.fsFenced(nodeId)&&!this.active(nodeId,runtime,sessionId)&&!this.waitsForExit(nodeId,runtime,sessionId)){
    const next=this.waiting(nodeId,runtime,sessionId)[0];if(!next)return;
+   // Deleted while it was being added to a reply that ended before the CLI could say whether it had read it.
+   if(next.withdrawing){this.db.put('nativeTurns',{...next,status:'cancelled',withdrawn:true,endedAt:now(),updatedAt:now()});this.change();continue;}
    if(!next.steer&&this.queueState(nodeId,runtime,sessionId).paused)return;
    if(next.waitingReason==='device_capacity'&&!this.slotFree(nodeId,next))return;
    // Turned away by a device about to restart: it goes out over the next connection (reconnected), not into this one again.
@@ -455,7 +459,7 @@ export class NativeTurnsHome{
   if(!skip){const given=body?.answers;if(!given||typeof given!=='object'||Array.isArray(given))throw Error('Enter an answer');
    for(const question of q.questions){const value=[].concat(given[question.id]??[]).filter(v=>typeof v==='string').map(v=>v.trim().slice(0,4000)).filter(Boolean);if(value.length)answers[question.id]=value.slice(0,8);}
    if(!Object.keys(answers).length)throw Error('Enter an answer');}
-  if(!this.online(nodeId))throw Error('Device offline or not connected');
+  // While the device is away the answer waits here; `reconnected` sends it.
   this.send(nodeId,{type:'native_turn_answer',id,questionId:q.id,answers,skip});
   this.db.put('nativeTurns',{...turn,question:{...q,answered:true,answers,skip},updatedAt:now()});this.change();
   return nativeTurnView(this.db.get('nativeTurns',id));
@@ -568,15 +572,16 @@ export class NativeTurnsHome{
  /** The Worker is back and names the turns it still runs: the others ended while it was away; queued messages are sent again. */
  reconnected(nodeId,turnIds=[]){
   this.unsettle(nodeId);
-  const alive=new Set(turnIds.map(String)),sessions=new Map();let changed=false;
+  const alive=new Set(turnIds.map(String));let changed=false;
   for(const t of nativeTurnRows(this.db,{nodeId,active:true,limit:-1})){
    if(!t.disconnectedAt)continue;
    const {disconnectedAt,...rest}=t;
    if(alive.has(t.id)){
-    this.db.put('nativeTurns',rest);
+    // A message still on its way counts as just sent again: the device's own report settles it, not the end of a process (underway).
+    this.db.put('nativeTurns',rest.status==='queued'?{...rest,updatedAt:now()}:rest);
     // What the user did meanwhile, or just as the link died unnoticed, never arrived. Both are harmless when it did.
     if(rest.status==='stopping')this.send(nodeId,{type:'native_turn_stop',id:t.id});
-    else if(rest.question?.answered)this.send(nodeId,{type:'native_turn_answer',id:t.id,questionId:rest.question.id,answers:rest.question.answers||{},skip:rest.question.skip===true});
+    else if(rest.question?.answered)this.send(nodeId,{type:'native_turn_answer',id:t.id,questionId:rest.question.id,answers:rest.question.answers||{},skip:rest.question.skip===true,again:true});
    }
    // Sent into a connection that was already dead, or its reports were lost with it: nobody runs it now, and nobody can say whether it was read.
    else if(t.status==='queued')this.db.put('nativeTurns',{...rest,status:'interrupted',phase:null,error:'The connection was lost while this message was being sent; check the session before sending it again',endedAt:now(),updatedAt:now()});
@@ -586,10 +591,14 @@ export class NativeTurnsHome{
   for(const p of this.db.list('nativeTakeovers'))if(p.nodeId===nodeId&&p.status==='closing'&&p.leaseId&&this.leases?.held(p.leaseId))this.send(nodeId,{type:'native_takeover_release',runtime:p.runtime,sessionId:p.sessionId,leaseId:p.leaseId});
   for(const t of this.waitingOn(nodeId)){
    if(t.disconnectedAt||t.deferReason==='device_leaving'){const {disconnectedAt,...rest}=t;this.db.put('nativeTurns',{...rest,deferReason:t.deferReason==='device_leaving'?null:t.deferReason});changed=true;}
-   sessions.set(sessionKey(nodeId,t.runtime,t.sessionId),t);
+   if(t.withdrawing&&alive.has(t.supplementOf))this.send(nodeId,{type:'native_turn_supplement_cancel',id:t.supplementOf,supplementId:t.id});
   }
   if(changed)this.change();
-  for(const t of sessions.values())void this.pump(nodeId,t.runtime,t.sessionId);
+  this.resumeQueues(nodeId);
+ }
+ /** Every queue of this device goes on where it can. */
+ resumeQueues(nodeId){
+  for(const t of new Map(this.waitingOn(nodeId).map(t=>[sessionKey(nodeId,t.runtime,t.sessionId),t])).values())void this.pump(nodeId,t.runtime,t.sessionId);
  }
 }
 
@@ -604,7 +613,7 @@ const alive=session=>Boolean(session?.proc&&session.proc.exitCode===null&&sessio
 
 /** Worker side: one resident CLI per taken-over session (where supported), exact resume in the history's original folder. */
 export class NativeTurnRunner{
- constructor({send,createSession,resolveSession,canStart,prepareInputs=async()=>({files:[],images:[]}),receiveFiles=async()=>({files:[],images:[]}),cleanup=null,idleMs=NATIVE_IDLE_MS,leases=null,onQuota=()=>{},onFastState=()=>{}}){Object.assign(this,{send,createSession,resolveSession,canStart,prepareInputs,receiveFiles,cleanup,idleMs,leases,onQuota,onFastState});this.turns=new Map();this.resident=new Map();this.closing=new Map();this.outbox=[];this.outboxBytes=0;this.unsent=0;this.away=false;this.confirming=false;this.epoch=randomUUID();this.seq=0;}
+ constructor({send,createSession,resolveSession,canStart,prepareInputs=async()=>({files:[],images:[]}),receiveFiles=async()=>({files:[],images:[]}),cleanup=null,idleMs=NATIVE_IDLE_MS,leases=null,onQuota=()=>{},onFastState=()=>{}}){Object.assign(this,{send,createSession,resolveSession,canStart,prepareInputs,receiveFiles,cleanup,idleMs,leases,onQuota,onFastState});this.turns=new Map();this.resident=new Map();this.closing=new Map();this.outbox=[];this.outboxBytes=0;this.unsent=0;this.away=false;this.confirming=false;this.grace=null;this.epoch=randomUUID();this.seq=0;}
  /**
   * Reports to Home go out at once while connected. Each stays here until a pong proves that Home has it (confirm): a link can be
   * dead for the better part of a minute before anyone notices, and what was sent into it is sent again on the next one. Home
@@ -636,11 +645,14 @@ export class NativeTurnRunner{
   * tell a kept turn from a lost one, and a turn that ended during the blip is settled by its own buffered status, not as lost. */
  activeIds(){const ids=new Set(this.turns.keys());for(const m of this.outbox)if(m.type==='native_turn_event'&&m.id)ids.add(m.id);return [...ids];}
  /** Home went away: the CLIs keep running and what they report waits here, until Home is back or this Worker exits. */
- suspend(){this.away=true;}
+ suspend(){
+  if(this.away)return;this.away=true;
+  if(!this.confirming){this.grace=setTimeout(()=>void this.stopAll(),OLD_HOME_GRACE_MS);this.grace.unref?.();}
+ }
  /** Home is back and this Worker is registered: deliver what it may lack, in order. A Home that cannot skip repeats gets each report once. */
  resume({confirming=false}={}){
   const queued=confirming?this.outbox:this.outbox.slice(this.outbox.length-this.unsent);
-  this.away=false;this.unsent=0;this.confirming=confirming;
+  clearTimeout(this.grace);this.away=false;this.unsent=0;this.confirming=confirming;
   for(const m of queued)this.send(m);
   if(!confirming){this.outbox=[];this.outboxBytes=0;}
  }
@@ -768,10 +780,11 @@ export class NativeTurnRunner{
  /** Stop interrupts the current turn; a resident process stays for the next message where the CLI supports it. */
  async stop(id){const state=this.turns.get(id);if(!state)return;state.stopRequested=true;if(state.session)await state.session.stop();}
  /** The page's answer reaches the session that asked; a stale answer is reported on the turn instead of being dropped silently. */
- answer(id,{questionId=null,answers={},skip=false}={}){
+ answer(id,{questionId=null,answers={},skip=false,again=false}={}){
   const state=this.turns.get(id);
   try{if(!state?.session||typeof state.session.answerQuestion!=='function')throw Error('This question is no longer waiting for an answer');state.session.answerQuestion({id:questionId,answers:traditionalAnswers(answers),skip});}
-  catch(error){this.event(id,{kind:'log',text:error.message});this.event(id,{kind:'question_resolved',id:questionId});}
+  // An answer sent again after an outage may have arrived the first time.
+  catch(error){if(!again)this.event(id,{kind:'log',text:error.message});this.event(id,{kind:'question_resolved',id:questionId});}
  }
  release(runtime,sessionId){const key=`${runtime}/${sessionId}`;for(const [id,state] of this.turns)if(state.key===key)void this.stop(id);return this.close(key,'released');}
  async stopAll(){const active=[...this.turns.entries()];for(const [id]of active)void this.stop(id);await Promise.all([...this.resident.keys()].map(key=>this.close(key,'disconnected')));if(this.leases)await Promise.allSettled(active.filter(([,s])=>!s.resident&&s.acquired).map(([,s])=>this.leases.retire(s.message,s.session)));}

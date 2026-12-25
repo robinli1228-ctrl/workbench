@@ -212,6 +212,70 @@ test('a message the device turned away and Home sent again is not turned away tw
   assert.equal(db.get('nativeTurns', turn.id).status, 'running');
 });
 
+test('what the person did while the device was away is done when it is back: a deleted message never runs, an answer arrives', async t => {
+  const { db, sent, turns } = home(t), worker = { id: 'n1', capabilities: { nativeTurns: 3, nativeSupplement: 1 } }; db.put('workers', worker);
+  let online = true; turns.online = () => online;
+  const send = (n, text) => turns.create('n1', worker, { runtime: 'claude', sessionId: SID, clientTurnId: `client-00005${n}`, text });
+  const event = (id, event) => turns.receive('n1', { type: 'native_turn_event', id, event }), read = turn => db.get('nativeTurns', turn.id), kinds = () => sent.map(m => m.type);
+  const reply = send(0, 'work'), added = send(1, 'one more thing');
+  event(reply.id, { kind: 'status', status: 'running' }); event(reply.id, { kind: 'question', id: 'q1', questions: [{ id: 'one', question: 'Which?' }] });
+  event(reply.id, { kind: 'question_resolved', id: 'q1' }); event(reply.id, { kind: 'status', status: 'running' });
+  turns.steer('n1', added.id); assert.equal(read(added).supplementOf, reply.id);
+  online = false; turns.disconnected('n1');
+  turns.withdraw('n1', added.id, { cancelSupplement: true }); sent.length = 0;
+  online = true; turns.reconnected('n1', [reply.id]);
+  assert.deepEqual(kinds(), ['native_turn_supplement_cancel'], 'the wish to delete is told again');
+  // The reply ends before the CLI says anything about it.
+  event(reply.id, { kind: 'status', status: 'succeeded' }); await new Promise(resolve => setImmediate(resolve));
+  assert.equal(read(added).status, 'cancelled'); assert.equal(read(added).withdrawn, true);
+  assert.ok(!kinds().includes('native_turn'), 'a deleted message is not sent on its own');
+  // An answer given while the device is away is kept and sent when it is back.
+  const asking = send(2, 'ask me'); event(asking.id, { kind: 'status', status: 'running' }); event(asking.id, { kind: 'question', id: 'q2', questions: [{ id: 'one', question: 'Which?' }] });
+  online = false; turns.disconnected('n1'); turns.answer('n1', asking.id, { questionId: 'q2', answers: { one: 'main' } }); sent.length = 0;
+  assert.throws(() => turns.answer('n1', asking.id, { questionId: 'q2', answers: { one: 'other' } }), /no longer waiting/);
+  online = true; turns.reconnected('n1', [asking.id]);
+  assert.deepEqual(sent.map(({ type, questionId, answers, again }) => ({ type, questionId, answers, again })), [{ type: 'native_turn_answer', questionId: 'q2', answers: { one: ['main'] }, again: true }]);
+  // One that had arrived the first time leaves no complaint in the reply.
+  const told = [], runner = new NativeTurnRunner({ send: m => told.push(m.event.kind), resolveSession: async () => ({}), createSession() {} });
+  runner.answer('x', { questionId: 'q2', again: true }); runner.answer('x', { questionId: 'q2' });
+  assert.deepEqual(told, ['question_resolved', 'log', 'question_resolved']);
+});
+
+test('messages that wait on a device whose link is being renewed go on when that is done', async t => {
+  const { db, sent, turns, worker } = home(t); let online = true; turns.online = () => online;
+  const turn = turns.create('n1', worker, { runtime: 'grok', sessionId: SID, clientTurnId: 'client-000060', text: 'go' });
+  turns.receive('n1', { type: 'native_turn_event', id: turn.id, event: { kind: 'status', status: 'deferred', deferReason: 'device_leaving' } });
+  online = false; turns.disconnected('n1'); turns.reconnected('n1', []); sent.length = 0;
+  assert.equal(db.get('nativeTurns', turn.id).status, 'waiting', 'the device is held while its link is renewed');
+  online = true; turns.resumeQueues('n1'); await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(sent.map(m => m.type), ['native_turn']);
+});
+
+test('a question survives a full buffer, and one long joined text does not push the steps out of the reply', () => {
+  const sent = [], runner = new NativeTurnRunner({ send: m => sent.push(m), resolveSession: async () => ({}), createSession() {} });
+  runner.resume({ confirming: true }); runner.suspend();
+  runner.event('a', { kind: 'question', id: 'q1', questions: [{ id: 'one', question: 'Which?' }] });
+  for (let i = 0; i < 40; i++) runner.post({ type: 'native_turn_event', id: 'b', event: { kind: 'tool', item: { id: String(i), output: 'z'.repeat(1024 * 1024) } } });
+  assert.equal(runner.outbox[0].event.kind, 'question'); assert.ok(runner.outbox.length < 20);
+  let turn = { status: 'running', text: '', events: [] };
+  for (let i = 0; i < 30; i++) turn = applyNativeTurnEvent(turn, { kind: 'tool', item: { id: String(i), name: 'Bash', status: 'completed' } });
+  turn = applyNativeTurnEvent(turn, { kind: 'text', messageId: 'm1', text: '\u5b57'.repeat(60000) });
+  assert.equal(turn.text.length, 60000); assert.equal(turn.events.length, 31); assert.equal(turn.events.at(-1).payload.text.length, 8000);
+});
+
+test('with a Home that gives a lost device up after 4 minutes the Worker stops its CLIs after 3, otherwise never', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  for (const confirming of [false, true]) {
+    const created = [], runner = new NativeTurnRunner({ send() {}, resolveSession: async () => ({ workspace: '/tmp/demo' }), createSession: residentFake(created) });
+    runner.resume({ confirming });
+    await runner.start({ id: 'k1', runtime: 'codex', sessionId: SID, prompt: 'x' });
+    runner.suspend(); t.mock.timers.tick(2 * 60000); runner.suspend(); runner.resume({ confirming }); t.mock.timers.tick(2 * 60000);
+    assert.equal(created[0].shutdowns, 0, 'a short outage stops nothing');
+    runner.suspend(); t.mock.timers.tick(3 * 60000 + 1);
+    assert.equal(created[0].shutdowns, confirming ? 0 : 1);
+  }
+});
+
 test('page instructions go once per session and version, like group-chat role instructions, and only to a Worker that uses them', t => {
   const { db, sent, turns } = home(t);
   db.put('workers', { id: 'n1', capabilities: { nativeTurns: 3, nativePageInstructions: 1 } });

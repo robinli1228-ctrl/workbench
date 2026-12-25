@@ -285,7 +285,7 @@ const projectsAdmin = new ProjectAdmin(db, workerQuery, hosting, change);
 const projectGitVersions = new ProjectGitVersions({db,query:workerQuery,hosting,online,change});
 const repositoryDevices = new RepositoryDevices({db,admin:projectsAdmin,query:workerQuery,hosting,online,change,versions:projectGitVersions});
 const devicesAdmin = new DeviceAdmin({ db, credentials, base, data, workerToken, change, online, homePort: port, reconnect:{
-  hold:(id,held)=>held?reconnectingNodes.add(id):reconnectingNodes.delete(id),
+  hold:(id,held)=>{if(held)reconnectingNodes.add(id);else if(reconnectingNodes.delete(id))nativeTurns.turns.resumeQueues(id);},
   connection:id=>{const socket=sockets.get(id);return socket?.readyState===1?{id:socket,heartbeatAt:socket.lastHeartbeatAt||0}:null;},
   assertIdle:id=>{
     const worker=db.get('workers',id),usage=worker?.cliUsage;
