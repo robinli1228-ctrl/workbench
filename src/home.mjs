@@ -191,7 +191,7 @@ for(const task of db.list('tasks').filter(task=>task.origin==='chat'&&task.statu
 const scheduledJobs = new ScheduledJobs(db,rooms,{query:(target,action,input,timeout)=>workerQuery(target,action,input,timeout),online:id=>online(id),change:()=>change()});
 const proactiveFollowup=new ProactiveFollowup(db,rooms);
 const timerAgent = new TimerAgentActions(db,scheduledJobs);
-const pushNotifications = new PushNotifications({db});
+const pushNotifications = new PushNotifications({db,sessionTitle:(nodeId,runtime,sessionId)=>ownedNativeSession(nodeId,runtime,sessionId)?.title});
 const executionPlans = new ExecutionPlans(db,calls,workerQuery,{
   request:(run,items)=>deliveries.request(run,{requestId:'planned-handoff',commit:items[0].commit,items,summary:tr('home.supervisorStageDeliveryContinueWith')}),
   receive:async(nodeId,repositories,records,projectId)=>{
@@ -215,7 +215,7 @@ for (const run of db.activeRuns().filter(r => !terminal.has(r.status))) db.put('
 const sockets = new Map();
 const reconnectingNodes = new Set();
 /** Sessions-page takeover hook (src/native-turns-home.mjs). */
-const nativeTurns=createHomeNativeTurns({db,fsFenced,dataDir:data,send:(nodeId,payload)=>{if(!reconnectingNodes.has(nodeId))send(sockets.get(nodeId),{...payload,language:getLanguage()});},online:id=>sockets.get(id)?.readyState===1&&!reconnectingNodes.has(id),change:()=>change(),output:session=>nativeOutput(session),silentFor:id=>Date.now()-(sockets.get(id)?.lastInboundAt??-Infinity),busy:(projectId,nodeId)=>sourceSync.busy(projectId,nodeId),sessionRecord:ownedNativeSession,
+const nativeTurns=createHomeNativeTurns({db,fsFenced,dataDir:data,send:(nodeId,payload)=>{if(!reconnectingNodes.has(nodeId))send(sockets.get(nodeId),{...payload,language:getLanguage()});},online:id=>sockets.get(id)?.readyState===1&&!reconnectingNodes.has(id),change:()=>change(),output:session=>nativeOutput(session),silentFor:id=>Date.now()-(sockets.get(id)?.lastInboundAt??-Infinity),busy:(projectId,nodeId)=>sourceSync.busy(projectId,nodeId),sessionRecord:ownedNativeSession,onTurn:turn=>pushNotifications.sessionTurn(turn),
   // A hosting account becomes the Basic-auth header for the session's own repository only: the account picked for the session,
   // or else the one whose space owns the folder's HTTPS remote. SSH remotes keep the device's key, a repository in nobody's
   // space gets no token, and a session set to the device's own credentials stays that way.

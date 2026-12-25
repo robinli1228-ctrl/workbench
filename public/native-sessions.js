@@ -1776,6 +1776,14 @@ const hasProcess=turn=>{const rows=processRows(turn);return rows.some(r=>r.kind=
  function selectMode(value){if(!['groups','sessions'].includes(value)||value===modeValue)return;modeValue=value;try{sessionStorage.setItem(MODE_KEY,value);}catch{}rememberPlace();for(const control of switches)control.setAttribute('aria-pressed',String(control.dataset.mode===value));document.body.dataset.navigationMode=value;if(active()){populate();takeover.resume();}else{version++;detailVersion++;loading=pendingRefresh=false;takeover.suspend();dialog.close();}onModeChange();if(active())void load();}
  for(const control of switches)control.setAttribute('aria-pressed',String(control.dataset.mode===modeValue));document.body.dataset.navigationMode=modeValue;
  for(const control of switches)control.addEventListener('click',()=>selectMode(control.dataset.mode));
+ /** Show a session named elsewhere on the page (a reminder); filters that hide it are cleared. */
+ async function open({nodeId,runtime,sessionId}){
+  selectMode('sessions');
+  const find=()=>items.find(item=>item.nodeId===nodeId&&item.runtime===runtime&&nativeId(item)===sessionId),listed=async()=>{while(!find()&&loading)await new Promise(resolve=>setTimeout(resolve,100));return find();};
+  let item=await listed();
+  if(!item){device.value='all';tool.value='all';void load();item=await listed();}
+  if(item&&active())await read(item);
+ }
  mode.addEventListener('keydown',event=>{const index=event.key==='ArrowLeft'||event.key==='Home'?0:event.key==='ArrowRight'||event.key==='End'?1:null;if(index===null)return;event.preventDefault();switches[index].focus();selectMode(switches[index].dataset.mode);});
  device.addEventListener('change',()=>load());tool.addEventListener('change',()=>load());
  const refresh=()=>{takeover.changed();if(active()&&!document.hidden&&!dialog.open&&document.body.dataset.workspaceView!=='settings')void load({quiet:true});};
@@ -1786,5 +1794,6 @@ const hasProcess=turn=>{const rows=processRows(turn);return rows.some(r=>r.kind=
  return {active,renderList,output:takeover.output,changed:takeover.changed,showLatest:()=>jump?.follow(),// undefined: no session selected; null: the selected session is in no project.
   // Back on a phone closes the match bar over the transcript while it shows.
   findShown:()=>Boolean(content.querySelector('.native-find-bar')?.getClientRects().length),closeFind,
+  open,current:()=>selected&&nativeId(selected)?{nodeId:selected.nodeId,runtime:selected.runtime,sessionId:nativeId(selected)}:null,
   currentProjectId:()=>selected?sessionProject(selected)?.id||null:undefined,openNew:(defaults={})=>openForm(null,defaults),sync(){const changed=populate(),visible=active();list.hidden=filters.hidden=note.hidden=side.hidden=gear.hidden=!visible;document.querySelector('#show-project-settings')?.toggleAttribute('hidden',visible);content.hidden=!visible||document.body.dataset.workspaceView==='settings';if(visible&&document.body.dataset.workspaceView!=='settings'){renderTitle();renderList();document.querySelector('#show-project-form').setAttribute('aria-label',t('New native session'));if(selected){renderSessionControls(selected);renderAgentDetails(selected);retryFailedReads(selected);}if(changed)refresh();takeover.recheck();if(selected)renderSessionSettings(selected);}else document.querySelector('#show-project-form').setAttribute('aria-label',t('New project'));},refresh};
 }

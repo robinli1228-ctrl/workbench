@@ -41,8 +41,8 @@ export function plainLine(text, limit = TEXT_LIMIT) {
 }
 
 export class PushNotifications {
-  constructor({ db, fetch = globalThis.fetch, now = () => new Date(), schedule = (fn, ms) => setTimeout(fn, ms), log = console } = {}) {
-    Object.assign(this, { db, fetch, now, schedule, log });
+  constructor({ db, sessionTitle = () => null, fetch = globalThis.fetch, now = () => new Date(), schedule = (fn, ms) => setTimeout(fn, ms), log = console } = {}) {
+    Object.assign(this, { db, sessionTitle, fetch, now, schedule, log });
     this.presences = new Map(); this.sent = []; this.reported = false;
   }
 
@@ -150,13 +150,20 @@ export class PushNotifications {
     return null;
   }
 
-  /** Local attention starts at the first desktop visit. Later visits catch up from Home receipts, including while the app was closed. */
+  /**
+   * What waits for the person, for the list behind the red dot. It starts at the first desktop visit; later visits catch up from
+   * Home receipts, including while the app was closed. A question stays until it is answered, wherever it was asked: a card or a
+   * question of the Sessions page as long as it is open, a reply that asks for confirmation until the person writes in that chat.
+   * A failure is news: it leaves once its chat or session was opened.
+   */
   desktopInbox() {
     const previous = this.db.get('pushNotifications', 'desktop');
     const state = previous || { id: 'desktop', seq: this.db.latestReceiptSeq(), items: [] };
     const receipts = this.db.receiptsSince(state.seq, 200);
     for (const { seq, message } of receipts) {
       state.seq = seq;
+      if (message.sender === 'human' && !message.scheduledJobId)
+        state.items = state.items.filter(entry => entry.kind !== 'answer' || entry.projectId !== message.projectId || entry.conversationId !== conversationIdOf(message));
       const item = this.#fromMessage(message);
       if (!item) continue;
       const run = message.id.startsWith('result-') ? this.db.get('runs', message.id.slice(7)) : null;
@@ -167,7 +174,7 @@ export class PushNotifications {
       }
       state.items = state.items.filter(entry => entry.key !== key);
       const seenThrough = state.readThrough?.[JSON.stringify([item.projectId, item.conversationId])] || 0;
-      if (seq <= seenThrough) continue;
+      if (item.kind !== 'answer' && seq <= seenThrough) continue;
       state.items.push({ id: message.id, seq, key, kind: item.kind, text: plainLine(item.text), role: item.role,
         projectId: item.projectId, conversationId: item.conversationId, chat: this.#chatName(item.projectId, item.conversationId) });
     }
@@ -177,42 +184,53 @@ export class PushNotifications {
       const run = this.db.get('runs', card.runId);
       if (!run?.projectId || this.db.get('projects', run.projectId)?.systemConfig) continue;
       const conversationId = conversationIdOf(run);
-      if (state.seenCards?.includes(card.id)) continue;
       cards.push({ id: card.id, kind: 'approval', projectId: run.projectId, conversationId,
         chat: this.#chatName(run.projectId, conversationId), role: run.roleSnapshot?.name || '', text: plainLine(cardText(card)) });
     }
-    return [...cards, ...state.items.slice().reverse()];
+    return [...cards, ...this.#sessionQuestions(), ...state.items.slice().reverse()];
   }
 
-  /** A foreground owner view acknowledges only its confirmed chat snapshot. Reading a card never decides it. */
-  readDesktopChat({ projectId, conversationId, receiptCursor, approvalIds = [] }) {
+  /** Questions a CLI asked on the Sessions page and nobody answered yet, read from the turns that wait for them. */
+  #sessionQuestions() {
+    return this.db.db.prepare(`SELECT id, json_extract(data,'$.nodeId') AS nodeId, json_extract(data,'$.runtime') AS runtime, json_extract(data,'$.sessionId') AS sessionId,
+        json_extract(data,'$.question.id') AS question, COALESCE(json_extract(data,'$.question.questions[0].question'), json_extract(data,'$.question.questions[0].header')) AS text
+      FROM records INDEXED BY native_turn_live WHERE kind='nativeTurns' AND json_extract(data,'$.status')='waiting_user' AND json_extract(data,'$.status') IN ('starting','running','waiting_user','stopping')
+        AND json_extract(data,'$.question.id') IS NOT NULL AND json_extract(data,'$.question.answered') IS NOT 1`).all()
+      .map(({ id, question, text, ...session }) => ({ id: `${id}:${question}`, kind: 'approval', ...session, chat: this.#sessionName(session), role: '', text: plainLine(text) }));
+  }
+
+  #sessionName({ nodeId, runtime, sessionId }) { return this.sessionTitle(nodeId, runtime, sessionId) || tr('push.appName'); }
+
+  /** A reply on the Sessions page ended, or the person sent something there: a failed one is listed, anything newer takes it off. */
+  sessionTurn({ id, nodeId, runtime, sessionId, status, control, error }) {
+    const state = this.db.get('pushNotifications', 'desktop');
+    if (!state) return;
+    const key = JSON.stringify([nodeId, runtime, sessionId]), items = state.items.filter(entry => entry.key !== key);
+    if (status === 'failed' && !control) items.push({ id, key, kind: 'failure', nodeId, runtime, sessionId, chat: this.#sessionName({ nodeId, runtime, sessionId }), role: '', text: plainLine(error) });
+    if (items.length !== state.items.length || status === 'failed') this.db.put('pushNotifications', { ...state, items });
+  }
+
+  /** A foreground owner view acknowledges only its confirmed chat snapshot. Reading takes failures off, never a question. */
+  readDesktopChat({ projectId, conversationId, receiptCursor }) {
     if (typeof projectId !== 'string' || !projectId || typeof conversationId !== 'string' || !conversationId ||
-        !Number.isSafeInteger(receiptCursor) || receiptCursor < 0 || receiptCursor > this.db.latestReceiptSeq() ||
-        !Array.isArray(approvalIds) || approvalIds.length > 200 || approvalIds.some(id => typeof id !== 'string')) {
+        !Number.isSafeInteger(receiptCursor) || receiptCursor < 0 || receiptCursor > this.db.latestReceiptSeq()) {
       throw new Error('Invalid chat read receipt');
     }
-    const state = this.db.get('pushNotifications', 'desktop');
-    if (!state) return false;
+    // An older Home also remembered opened cards (seenCards); they are listed again while they are open.
+    const { seenCards, ...state } = this.db.get('pushNotifications', 'desktop') || {};
+    if (!state.id) return false;
     const key = JSON.stringify([projectId, conversationId]);
     const previous = state.readThrough?.[key] || 0;
     const cursor = Math.max(previous, receiptCursor);
-    const pending = this.db.pendingApprovals();
-    const seen = new Set(state.seenCards || []);
-    const seenCards = pending.filter(card => {
-      if (seen.has(card.id)) return true;
-      if (!approvalIds.includes(card.id)) return false;
-      const run = this.db.get('runs', card.runId);
-      return run?.projectId === projectId && conversationIdOf(run) === conversationId;
-    }).map(card => card.id).sort();
     let legacySeqs;
     const items = state.items.filter(item => {
-      if (item.projectId !== projectId || item.conversationId !== conversationId) return true;
+      if (item.kind === 'answer' || item.projectId !== projectId || item.conversationId !== conversationId) return true;
       const seq = item.seq ?? (legacySeqs ??= this.db.receiptSeqs(projectId)).get(item.id);
       return seq === undefined || seq > cursor;
     });
-    if (cursor === previous && items.length === state.items.length && JSON.stringify(seenCards) === JSON.stringify(state.seenCards || [])) return false;
-    this.db.put('pushNotifications', { ...state, items, seenCards, readThrough: { ...state.readThrough, [key]:cursor } });
-    return items.length !== state.items.length || seenCards.some(id => !seen.has(id));
+    if (cursor === previous && items.length === state.items.length) return false;
+    this.db.put('pushNotifications', { ...state, items, readThrough: { ...state.readThrough, [key]:cursor } });
+    return items.length !== state.items.length;
   }
 
   /** Acknowledgement only removes the exact reminder seen by the user. Live approval cards follow their source status. */
