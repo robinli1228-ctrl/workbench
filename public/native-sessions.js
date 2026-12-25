@@ -1779,10 +1779,16 @@ const hasProcess=turn=>{const rows=processRows(turn);return rows.some(r=>r.kind=
  /** Show a session named elsewhere on the page (a reminder); filters that hide it are cleared. */
  async function open({nodeId,runtime,sessionId}){
   selectMode('sessions');
-  const find=()=>items.find(item=>item.nodeId===nodeId&&item.runtime===runtime&&nativeId(item)===sessionId),listed=async()=>{while(!find()&&loading)await new Promise(resolve=>setTimeout(resolve,100));return find();};
-  let item=await listed();
-  if(!item){device.value='all';tool.value='all';void load();item=await listed();}
-  if(item&&active())await read(item);
+  const find=()=>items.find(item=>item.nodeId===nodeId&&item.runtime===runtime&&nativeId(item)===sessionId),until=async done=>{while(loading&&!done())await new Promise(resolve=>setTimeout(resolve,100));};
+  // What the person picks while this waits stays.
+  const at=()=>selected&&key(selected),before=at(),moved=()=>before&&at()&&at()!==before;
+  // A list that shows something but not this session hides it: load the full one at once instead of waiting for every device.
+  if(!find())await until(()=>items.length);
+  if(!find()&&(device.value!=='all'||tool.value!=='all')){device.value='all';tool.value='all';void load();}
+  await until(()=>find()||moved());
+  if(!active()||moved())return;
+  if(!find())throw Error('Session is not registered with Workbench');
+  await read(find());
  }
  mode.addEventListener('keydown',event=>{const index=event.key==='ArrowLeft'||event.key==='Home'?0:event.key==='ArrowRight'||event.key==='End'?1:null;if(index===null)return;event.preventDefault();switches[index].focus();selectMode(switches[index].dataset.mode);});
  device.addEventListener('change',()=>load());tool.addEventListener('change',()=>load());

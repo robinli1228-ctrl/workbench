@@ -339,8 +339,9 @@ const desktopAttention=createDesktopAttention({api,openChat:async item=>{
   if(nativeSessionUI.active())document.querySelector('button[data-mode="groups"]').click();
   selectProject(item.projectId,item.conversationId); closeSettings(); mobilePanel('chat'); render(); await refreshState({quiet:true});
 },openSession:async item=>{
-  if(app.view==='settings')closeSettings();
-  mobilePanel('chat'); await nativeSessionUI.open(item);
+  // The sessions come first, or the group chat behind the settings or the drawer would count as read.
+  const opened=nativeSessionUI.open(item); if(app.view==='settings')closeSettings();
+  mobilePanel('chat'); await opened.catch(error=>setError(t(error.message)));
 },sessionInView:()=>reading('sessions')?nativeSessionUI.current():null});
 /** Whether the open chat or session is in front: not a background tab, the settings or another phone panel. */
 const reading=mode=>document.visibilityState==='visible'&&document.body.dataset.navigationMode===mode&&app.view!=='settings'&&!(drawers.isMobile()&&document.body.dataset.mobilePanel!=='chat');

@@ -195,10 +195,12 @@ test('the reminder list keeps a question until it is answered; opening its chat 
   db.put('runs', { id: 'r4', projectId: P, taskId: 't4', status: 'succeeded' }); db.put('runReports', { id: 'r4', verdict: 'needs_input' });
   message('result-r4', { sender: 'agent', senderName: 'Tester', text: 'And this?' }); open();
   assert.deepEqual(listed(), ['card', 'result-r4', 'result-r3']);
-  message('reminder', { sender: 'human', scheduledJobId: 'job', text: 'time is up' }); message('elsewhere', { sender: 'human', conversationId: 'c2', text: 'hello' });
-  assert.deepEqual(listed(), ['card', 'result-r4', 'result-r3'], 'neither a timer nor a message in another chat is an answer');
+  message('reminder', { sender: 'human', scheduledJobId: 'job', text: 'time is up' }); message('elsewhere', { sender: 'human', conversationId: 'c2', text: 'hello' }); message('visitor', { sender: 'human', guest: true, text: 'nice' });
+  assert.deepEqual(listed(), ['card', 'result-r4', 'result-r3'], 'neither a timer, a message in another chat nor a guest is an answer');
   message('answer', { sender: 'human', text: 'yes to both' });
   assert.deepEqual(listed(), ['card']);
+  for (const status of ['reconciling', 'stopping']) { db.put('runs', { ...db.get('runs', 'r1'), status }); assert.deepEqual(listed(), [], `nobody can answer while the run is ${status}`); }
+  db.put('runs', { ...db.get('runs', 'r1'), status: 'waiting_user' }); assert.deepEqual(listed(), ['card'], 'the device is back');
   db.put('approvals', { ...db.get('approvals', 'card'), status: 'responding' });
   assert.deepEqual(listed(), []);
 });
@@ -219,6 +221,9 @@ test('questions and failed replies of the Sessions page are listed too', () => {
   event(asking, { kind: 'question_resolved', id: 'q1' }); end(asking, 'failed', 'API error 500');
   const [failed] = push.desktopInbox();
   assert.deepEqual([failed.id, failed.kind, failed.sessionId, failed.text], [asking.id, 'failure', SID, 'API error 500']);
+  const online = turns.online; turns.online = () => false; assert.throws(() => send()); turns.online = online;
+  const dispatch = turns.dispatch; turns.dispatch = () => { throw Error('occupied'); }; assert.throws(() => send(), /occupied/); delete turns.dispatch; assert.equal(turns.dispatch, dispatch);
+  assert.equal(push.desktopInbox().length, 1, 'a refused message changes nothing');
   const next = send();
   assert.deepEqual(push.desktopInbox(), [], 'the person is back in that session');
   end(next, 'failed', 'again'); assert.deepEqual(push.acknowledgeDesktop([next.id]), []);

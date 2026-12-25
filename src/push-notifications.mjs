@@ -162,7 +162,7 @@ export class PushNotifications {
     const receipts = this.db.receiptsSince(state.seq, 200);
     for (const { seq, message } of receipts) {
       state.seq = seq;
-      if (message.sender === 'human' && !message.scheduledJobId)
+      if (message.sender === 'human' && !message.scheduledJobId && !message.guest)
         state.items = state.items.filter(entry => entry.kind !== 'answer' || entry.projectId !== message.projectId || entry.conversationId !== conversationIdOf(message));
       const item = this.#fromMessage(message);
       if (!item) continue;
@@ -183,6 +183,8 @@ export class PushNotifications {
     for (const card of this.db.pendingApprovals()) {
       const run = this.db.get('runs', card.runId);
       if (!run?.projectId || this.db.get('projects', run.projectId)?.systemConfig) continue;
+      // Nobody can answer while the device is away or the run is being stopped; the device's return brings the card back.
+      if (run.status === 'reconciling' || run.status === 'stopping') continue;
       const conversationId = conversationIdOf(run);
       cards.push({ id: card.id, kind: 'approval', projectId: run.projectId, conversationId,
         chat: this.#chatName(run.projectId, conversationId), role: run.roleSnapshot?.name || '', text: plainLine(cardText(card)) });

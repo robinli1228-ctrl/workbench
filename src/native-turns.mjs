@@ -299,15 +299,14 @@ export class NativeTurnsHome{
   if(worker?.capabilities?.nativeTurns!==3)throw Error('Upgrade this Worker to take over native sessions');
   if(!this.online(nodeId))throw Error('Device offline or not connected');
   const turn={id:randomUUID(),clientTurnId,nodeId,runtime,sessionId,prompt:text,text:'',events:[],attachments:items,status:'waiting',phase:null,createdAt:now(),updatedAt:now(),...(control?{control}:{})};
-  this.onTurn(turn);
   // A message sent while the session is replying waits in Home's queue, like a queued group-chat message; it starts when the reply ends.
   const waiting=this.waiting(nodeId,runtime,sessionId);
   if(this.active(nodeId,runtime,sessionId)||this.waitsForExit(nodeId,runtime,sessionId)||waiting.length||this.queueState(nodeId,runtime,sessionId).paused){
    // A same-millisecond send must follow the user's reordered ranks, not fall back between them by its timestamp.
    turn.queueRank=Math.max(Date.parse(turn.createdAt),...waiting.map(t=>queueRank(t)+1));
-   this.db.put('nativeTurns',turn);this.change();void this.pump(nodeId,runtime,sessionId);return nativeTurnView(turn);
+   this.db.put('nativeTurns',turn);this.onTurn(turn);this.change();void this.pump(nodeId,runtime,sessionId);return nativeTurnView(turn);
   }
-  return nativeTurnView(this.dispatch(turn,{gitCredential}));
+  const sent=this.dispatch(turn,{gitCredential});this.onTurn(sent);return nativeTurnView(sent);
  }
  /** Reserve the resident process and hand the turn to the Worker; the only place a turn leaves the queue. */
  dispatch(turn,{gitCredential=null}={}){
