@@ -1,7 +1,7 @@
 import {WorkerLink,workerSocketOptions,currentSocketCallback,closeWorkerSocket} from './link-liveness.mjs';
 import {runTimerCheck,CONDITION_LIMITS} from './timer-check.mjs';
 import {NativeSessionIndex,registeredSources,snippetAt,inScope} from './native-session-index.mjs';
-import {WorkerFsHealth,fsFenced,fileQuery as isFileQuery,restartAllowed,restartIdle,collectFsEvidence,runHealthChild,boundedShutdown,createWorkerExit} from './worker-fs-health.mjs';
+import {WorkerFsHealth,fsFenced,fileQuery as isFileQuery,restartAllowed,restartIdle,collectFsEvidence,runHealthChild,armWorkerExitGuard,boundedShutdown,createWorkerExit} from './worker-fs-health.mjs';
 import {pendingFileWaits} from './worker-coordinator.mjs';
 import { WebSocket } from 'ws';
 import { randomUUID, createHash } from 'node:crypto';
@@ -1503,7 +1503,7 @@ connect();
 const finishWorkerExit=createWorkerExit({close:()=>db.close(),blocked:fsBlocked});
 async function shutdownWorker(exitCode=0) {
  if(quitting)return;
- return boundedShutdown({code:exitCode,refuse:()=>{quitting=true;},exit:finishWorkerExit,cleanup:async()=>{
+ return boundedShutdown({code:exitCode,refuse:()=>{quitting=true;armWorkerExitGuard();},exit:finishWorkerExit,cleanup:async()=>{
   fsHealth.close();clearInterval(fsRestartTimer);clearInterval(heartbeat);clearInterval(runtimeTimer);clearInterval(outboxTimer);
   clearInterval(sourceSyncTimer);sourceSync.watch.close();
   const closingWarm=warmSessions.closeAll();

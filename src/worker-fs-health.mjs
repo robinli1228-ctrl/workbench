@@ -51,10 +51,25 @@ export function updateFsHealth(socket,health,{persist=()=>{},changed=()=>{},disp
  if(previous!==JSON.stringify(health))changed();
  if(was&&!fsFenced(health)){dispatch();schedule();capacity();}
 }
-/** Set the refusal fence before awaiting any cleanup, with a deadline independent of file progress. */
+/** Arm only during shutdown. The extra five seconds cover native teardown after the JS deadline. */
+export function armWorkerExitGuard(){
+ if(process.platform==='win32')return; // Native Windows does not reparent orphan processes. WSL runs the POSIX path.
+ const failed=error=>console.error(JSON.stringify({event:'worker_exit_guard_failed',pid:process.pid,code:error.code}));
+ try{
+  const child=spawn(process.execPath,[fileURLToPath(new URL('./worker-exit-guard.mjs',import.meta.url)),String(process.pid)],
+   {detached:true,stdio:['ignore','ignore','inherit'],env:{}});
+  child.once('error',failed);
+  child.once('exit',(code,signal)=>{if(code!==0)failed({code:signal||code});});
+  child.unref();
+ }catch(error){failed(error);}
+}
+/** Fence admissions before cleanup. The timer and a late cleanup must not finish twice. */
 export function boundedShutdown({refuse,cleanup,exit,code=0,setTimer=setTimeout,clearTimer=clearTimeout}){
- refuse();const timer=setTimer(()=>exit(code),15000);
- return Promise.resolve().then(cleanup).catch(()=>{}).then(()=>{clearTimer(timer);exit(code);});
+ refuse();
+ let finished=false;
+ const finish=()=>{if(finished)return;finished=true;clearTimer(timer);exit(code);};
+ const timer=setTimer(finish,15000);
+ return Promise.resolve().then(cleanup).catch(()=>{}).then(finish);
 }
 /** process.exit joins libuv workers and can block forever on a stuck filesystem call. */
 export function createWorkerExit({close,blocked,kill=(pid,signal)=>process.kill(pid,signal),exit=code=>process.exit(code),log=value=>console.error(JSON.stringify(value)),pid=process.pid}){
