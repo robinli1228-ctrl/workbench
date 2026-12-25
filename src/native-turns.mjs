@@ -18,8 +18,8 @@ export const NATIVE_IMAGE_RUNTIMES=new Set(['codex','claude']);
 /** CLIs that take a message into the reply that is running: resident Claude reads it at its next step, Codex through turn/steer. */
 export const SUPPLEMENT_RUNTIMES=new Set(['codex','claude']);
 export const NATIVE_IDLE_MS=30*60*1000;
-/** How long a Worker keeps its turns running after losing Home (a tunnel blip), and how much longer Home waits before it gives up on them. */
-export const NATIVE_RECONNECT_GRACE_MS=3*60*1000,NATIVE_DISCONNECT_EXPIRE_MS=NATIVE_RECONNECT_GRACE_MS+60*1000;
+/** What a Worker keeps for Home: at most this many reports and this much text (see NativeTurnRunner.post). */
+const OUTBOX_ITEMS=20000,OUTBOX_BYTES=16*1024*1024,KEPT_REPORTS=new Set(['status','supplement','supplement_failed']);
 const idPattern=/^[a-zA-Z0-9][a-zA-Z0-9_-]{7,127}$/;
 export const turnIdPattern=/^[a-zA-Z0-9-]{8,100}$/;
 const ACTIVE=new Set(['queued','starting','running','waiting_user']);
@@ -29,7 +29,7 @@ const now=()=>new Date().toISOString();
 const sessionKey=(nodeId,runtime,sessionId)=>`${nodeId}/${runtime}/${sessionId}`;
 /** Queue position: the order the user dragged to, otherwise the time it was sent. */
 export const NATIVE_CAPACITY_RETRY_MS=30000;
-/** How long after a reply its idle process certainly still stands: less than NATIVE_IDLE_MS by more than a report can be late (NATIVE_RECONNECT_GRACE_MS). */
+/** How long after a reply its idle process certainly still stands: less than NATIVE_IDLE_MS by more than a report can be late on a live connection. */
 const SETTLED_MS=NATIVE_IDLE_MS-5*60*1000;
 const queueRank=turn=>Number.isFinite(turn.queueRank)?turn.queueRank:(Date.parse(turn.createdAt)||0);
 /** Control turns: a compaction request, or the slash command that changes a resident Claude's model or effort in place. */
@@ -502,7 +502,10 @@ export class NativeTurnsHome{
    const resumeQueue=current.status!=='closing';this.settled.delete(key);
    this.leases?.closed(nodeId,m);this.db.put('nativeTakeovers',{...current,status:'closed',reason:m.reason||null,updatedAt:now()});this.change();if(resumeQueue)void this.pump(nodeId,m.runtime,m.sessionId);return true;}
   if(m.type==='native_takeover_lease'){this.leases?.update(nodeId,m);this.change();return true;}
-  const turn=this.db.get('nativeTurns',m.id);if(!turn||turn.nodeId!==nodeId)return false;
+  const stored=this.db.get('nativeTurns',m.id);if(!stored||stored.nodeId!==nodeId)return false;
+  let turn=stored;
+  // Sent again after a lost connection, because the device could not know that it had arrived.
+  if(typeof m.epoch==='string'&&Number.isSafeInteger(m.seq)){if(stored.reportEpoch===m.epoch&&m.seq<=stored.reportSeq)return true;turn={...stored,reportEpoch:m.epoch.slice(0,64),reportSeq:m.seq};}
   if(m.event?.kind==='status'&&m.event.status==='deferred'){
    // The device turned the message away before any input.
    const waits=ACTIVE.has(turn.status);if(!waits&&turn.status!=='stopping')return true;
@@ -518,7 +521,7 @@ export class NativeTurnsHome{
    if(!waits||reason==='lease_ended')void this.pump(nodeId,turn.runtime,turn.sessionId);
    this.change();return true;
   }
-  if(['supplement','supplement_failed'].includes(m.event?.kind)){const next=this.supplemented(turn,m.event);if(next!==turn)this.db.put('nativeTurns',next);this.change();return true;}
+  if(['supplement','supplement_failed'].includes(m.event?.kind)){const next=this.supplemented(turn,m.event);if(next!==stored)this.db.put('nativeTurns',next);this.change();return true;}
   const next=applyNativeTurnEvent(turn,m.event);if(next!==turn)this.db.put('nativeTurns',next);
   // A step of a running reply changes nothing on other pages (no `change`): only a page showing this session reads its turns again.
   if(next!==turn)this.output(sessionKey(nodeId,turn.runtime,turn.sessionId));
@@ -543,47 +546,50 @@ export class NativeTurnsHome{
   }this.change();}
   return true;
  }
- /** After a Home restart no Worker connection carries an unfinished turn any more. */
- recover(){for(const t of this.db.db.prepare("SELECT data FROM records WHERE kind='nativeTurns' AND json_extract(data,'$.status')='waiting'").all().map(r=>JSON.parse(r.data)))this.db.put('nativeTurns',{...t,status:'cancelled',error:t.supplementOf?'Home restarted while this message was being added to the reply; the CLI may have read it':'Home restarted before this message was sent',endedAt:now(),updatedAt:now()});for(const t of nativeTurnRows(this.db,{active:true,limit:-1}))this.db.put('nativeTurns',{...t,status:this.leases?'stopping':'interrupted',phase:null,error:'Home restarted; awaiting process verification',...(!this.leases?{endedAt:now()}:{})});for(const p of this.db.list('nativeTakeovers'))if(p.status==='open')this.db.put('nativeTakeovers',{...p,status:this.leases?'closing':'closed',reason:'home_restart'});}
+ waitingOn(nodeId=null){return this.db.db.prepare(`SELECT data FROM records WHERE kind='nativeTurns' AND json_extract(data,'$.status')='waiting'${nodeId===null?'':" AND json_extract(data,'$.nodeId')=?"}`).all(...(nodeId===null?[]:[nodeId])).map(r=>JSON.parse(r.data));}
  /**
-  * A lost Worker connection no longer ends its turns at once: the Worker keeps them running for NATIVE_RECONNECT_GRACE_MS and
-  * buffers their events, so a tunnel blip costs nothing. Turns and queued messages are marked disconnected for the page; if
-  * the Worker is not back within NATIVE_DISCONNECT_EXPIRE_MS they end as they used to.
+  * A Home restart is an outage like any other: every device lost its connection, keeps its turns running and names them when it
+  * is back (reconnected). Only a message that was being added to a reply is given up: the CLI may have read it.
   */
- disconnected(nodeId,{expireMs=NATIVE_DISCONNECT_EXPIRE_MS}={}){
+ recover(){
+  const at=now();
+  for(const t of this.waitingOn())this.db.put('nativeTurns',t.supplementOf?{...t,status:'cancelled',error:'Home restarted while this message was being added to the reply; the CLI may have read it',endedAt:at,updatedAt:at}:{...t,disconnectedAt:t.disconnectedAt||at});
+  for(const t of nativeTurnRows(this.db,{active:true,limit:-1}))if(!t.disconnectedAt)this.db.put('nativeTurns',{...t,disconnectedAt:at});
+ }
+ /**
+  * A lost Worker connection ends nothing: the Worker keeps its turns running and buffers their reports, however long Home is
+  * away, as it does for the turns of roles. Running turns and queued messages are marked for the page and wait for the device.
+  */
+ disconnected(nodeId){
   let changed=false;const at=now();this.unsettle(nodeId);
-  for(const t of nativeTurnRows(this.db,{nodeId,active:true,limit:-1}))if(!t.disconnectedAt){this.db.put('nativeTurns',{...t,disconnectedAt:at});changed=true;}
-  for(const t of this.db.db.prepare("SELECT data FROM records WHERE kind='nativeTurns' AND json_extract(data,'$.nodeId')=? AND json_extract(data,'$.status')='waiting'").all(nodeId).map(r=>JSON.parse(r.data)))if(!t.disconnectedAt){this.db.put('nativeTurns',{...t,disconnectedAt:at});changed=true;}
-  this.expiry??=new Map();clearTimeout(this.expiry.get(nodeId));
-  const timer=setTimeout(()=>{this.expiry.delete(nodeId);this.expireDisconnected(nodeId);},expireMs);timer.unref?.();this.expiry.set(nodeId,timer);
+  for(const t of [...nativeTurnRows(this.db,{nodeId,active:true,limit:-1}),...this.waitingOn(nodeId)])if(!t.disconnectedAt){this.db.put('nativeTurns',{...t,disconnectedAt:at});changed=true;}
   if(changed)this.change();
  }
  /** The Worker is back and names the turns it still runs: the others ended while it was away; queued messages are sent again. */
  reconnected(nodeId,turnIds=[]){
-  clearTimeout(this.expiry?.get(nodeId));this.expiry?.delete(nodeId);this.unsettle(nodeId);
+  this.unsettle(nodeId);
   const alive=new Set(turnIds.map(String)),sessions=new Map();let changed=false;
   for(const t of nativeTurnRows(this.db,{nodeId,active:true,limit:-1})){
    if(!t.disconnectedAt)continue;
    const {disconnectedAt,...rest}=t;
-   if(alive.has(t.id))this.db.put('nativeTurns',rest);
+   if(alive.has(t.id)){
+    this.db.put('nativeTurns',rest);
+    // What the user did meanwhile, or just as the link died unnoticed, never arrived. Both are harmless when it did.
+    if(rest.status==='stopping')this.send(nodeId,{type:'native_turn_stop',id:t.id});
+    else if(rest.question?.answered)this.send(nodeId,{type:'native_turn_answer',id:t.id,questionId:rest.question.id,answers:rest.question.answers||{},skip:rest.question.skip===true});
+   }
    // Sent into a connection that was already dead, or its reports were lost with it: nobody runs it now, and nobody can say whether it was read.
    else if(t.status==='queued')this.db.put('nativeTurns',{...rest,status:'interrupted',phase:null,error:'The connection was lost while this message was being sent; check the session before sending it again',endedAt:now(),updatedAt:now()});
    else this.db.put('nativeTurns',{...rest,status:this.leases?'stopping':'interrupted',phase:null,error:'Device reconnected without this turn',...(!this.leases?{endedAt:now()}:{})});
    changed=true;
   }
-  for(const t of this.db.db.prepare("SELECT data FROM records WHERE kind='nativeTurns' AND json_extract(data,'$.nodeId')=? AND json_extract(data,'$.status')='waiting'").all(nodeId).map(r=>JSON.parse(r.data))){
+  for(const p of this.db.list('nativeTakeovers'))if(p.nodeId===nodeId&&p.status==='closing'&&p.leaseId&&this.leases?.held(p.leaseId))this.send(nodeId,{type:'native_takeover_release',runtime:p.runtime,sessionId:p.sessionId,leaseId:p.leaseId});
+  for(const t of this.waitingOn(nodeId)){
    if(t.disconnectedAt||t.deferReason==='device_leaving'){const {disconnectedAt,...rest}=t;this.db.put('nativeTurns',{...rest,deferReason:t.deferReason==='device_leaving'?null:t.deferReason});changed=true;}
    sessions.set(sessionKey(nodeId,t.runtime,t.sessionId),t);
   }
   if(changed)this.change();
   for(const t of sessions.values())void this.pump(nodeId,t.runtime,t.sessionId);
- }
- /** The Worker did not come back in time: unsent messages are cancelled and running turns end, as a disconnect always did. */
- expireDisconnected(nodeId){
-  let changed=false;for(const t of this.db.db.prepare("SELECT data FROM records WHERE kind='nativeTurns' AND json_extract(data,'$.nodeId')=? AND json_extract(data,'$.status')='waiting'").all(nodeId).map(r=>JSON.parse(r.data))){this.db.put('nativeTurns',{...t,status:'cancelled',error:'Device disconnected before this message was sent',endedAt:now(),updatedAt:now()});changed=true;}
-  for(const t of nativeTurnRows(this.db,{nodeId,active:true,limit:-1})){this.db.put('nativeTurns',{...t,status:this.leases?'stopping':'interrupted',phase:null,error:'Device disconnected; awaiting process verification',...(!this.leases?{endedAt:now()}:{})});changed=true;}
-  for(const p of this.db.list('nativeTakeovers'))if(p.nodeId===nodeId&&p.status==='open'){this.db.put('nativeTakeovers',{...p,status:this.leases?'closing':'closed',reason:'disconnected'});changed=true;}
-  if(changed)this.change();
  }
 }
 
@@ -593,28 +599,51 @@ function inputText(runtime,prompt,files=[]){
  const others=files.filter(f=>!(NATIVE_IMAGE_RUNTIMES.has(runtime)&&f.mime?.startsWith('image/')));
  return [prompt,others.length?`Attached files for this message (local paths):\n${others.map(f=>`- ${f.name}: ${f.path}`).join('\n')}`:''].filter(Boolean).join('\n\n');
 }
+const reportSize=m=>JSON.stringify(m).length;
 const alive=session=>Boolean(session?.proc&&session.proc.exitCode===null&&session.proc.signalCode===null&&!session.proc.killed);
 
 /** Worker side: one resident CLI per taken-over session (where supported), exact resume in the history's original folder. */
 export class NativeTurnRunner{
- constructor({send,createSession,resolveSession,canStart,prepareInputs=async()=>({files:[],images:[]}),receiveFiles=async()=>({files:[],images:[]}),cleanup=null,idleMs=NATIVE_IDLE_MS,leases=null,onQuota=()=>{},onFastState=()=>{}}){Object.assign(this,{send,createSession,resolveSession,canStart,prepareInputs,receiveFiles,cleanup,idleMs,leases,onQuota,onFastState});this.turns=new Map();this.resident=new Map();this.closing=new Map();this.outbox=null;this.graceTimer=null;}
- /** Messages to Home go out at once while connected and wait in order while Home is away (see suspend/resume). */
+ constructor({send,createSession,resolveSession,canStart,prepareInputs=async()=>({files:[],images:[]}),receiveFiles=async()=>({files:[],images:[]}),cleanup=null,idleMs=NATIVE_IDLE_MS,leases=null,onQuota=()=>{},onFastState=()=>{}}){Object.assign(this,{send,createSession,resolveSession,canStart,prepareInputs,receiveFiles,cleanup,idleMs,leases,onQuota,onFastState});this.turns=new Map();this.resident=new Map();this.closing=new Map();this.outbox=[];this.outboxBytes=0;this.unsent=0;this.away=false;this.confirming=false;this.epoch=randomUUID();this.seq=0;}
+ /**
+  * Reports to Home go out at once while connected. Each stays here until a pong proves that Home has it (confirm): a link can be
+  * dead for the better part of a minute before anyone notices, and what was sent into it is sent again on the next one. Home
+  * skips what it already has by epoch and seq. While Home is away reports only wait, possibly for hours: the pieces of one text
+  * wait as one report, and a full buffer sheds the oldest text, log and tool reports first; how a turn ended is always kept.
+  */
  post(m){
-  if(!this.outbox)return this.send(m);
-  // A full buffer sheds the oldest text, log and tool reports first; status events (how a turn ended) are always kept.
-  if(this.outbox.length>=20000){const i=this.outbox.findIndex(x=>x.type==='native_turn_event'&&!['status','supplement','supplement_failed'].includes(x.event?.kind));if(i>=0)this.outbox.splice(i,1);}
-  this.outbox.push(m);
+  const report={...m,epoch:this.epoch,seq:++this.seq};
+  if(!this.away){this.send(report);if(!this.confirming)return;}
+  const last=this.outbox.at(-1),text=e=>e?.kind==='text'&&typeof e.text==='string';
+  // Never into one that may have arrived: Home would skip the whole of it, or take its beginning twice.
+  if(this.unsent&&text(m.event)&&text(last.event)&&last.id===m.id&&last.event.messageId===m.event.messageId&&last.event.text.length+m.event.text.length<=MAX_TEXT){
+   this.outbox[this.outbox.length-1]={...report,event:{...last.event,text:last.event.text+m.event.text}};this.outboxBytes+=reportSize(this.outbox.at(-1))-reportSize(last);
+  }else{this.outbox.push(report);this.outboxBytes+=reportSize(report);if(this.away)this.unsent++;}
+  while(this.outbox.length>OUTBOX_ITEMS||this.outboxBytes>OUTBOX_BYTES){
+   const i=this.outbox.findIndex(x=>x.type==='native_turn_event'&&!KEPT_REPORTS.has(x.event?.kind));if(i<0)break;
+   if(i>=this.outbox.length-this.unsent)this.unsent--;
+   this.outboxBytes-=reportSize(this.outbox.splice(i,1)[0]);
+  }
+ }
+ /** The newest report on the present connection, for the next ping to carry; a ping before `resume` proves nothing. */
+ get marked(){return this.away?0:this.seq;}
+ /** Home answered the ping that carried `seq`: it has everything up to there. */
+ confirm(seq){
+  let n=0;while(n<this.outbox.length-this.unsent&&this.outbox[n].seq<=seq)this.outboxBytes-=reportSize(this.outbox[n++]);
+  if(n)this.outbox.splice(0,n);
  }
  /** Turn ids this Worker still runs, or whose reports still wait in the buffer; sent with the next registration so Home can
   * tell a kept turn from a lost one, and a turn that ended during the blip is settled by its own buffered status, not as lost. */
- activeIds(){const ids=new Set(this.turns.keys());for(const m of this.outbox||[])if(m.type==='native_turn_event'&&m.id)ids.add(m.id);return [...ids];}
- /**
-  * Home went away: keep the CLIs running and buffer what they report. A connection blip on a lossy tunnel then costs nothing.
-  * If Home is not back within graceMs the turns end as a disconnect always ended them, and the buffered events tell Home so.
-  */
- suspend({graceMs=NATIVE_RECONNECT_GRACE_MS}={}){if(this.outbox)return;this.outbox=[];this.graceTimer=setTimeout(()=>{this.graceTimer=null;void this.stopAll();},graceMs);this.graceTimer.unref?.();}
- /** Home is back and this Worker is registered: deliver what happened meanwhile, in order. */
- resume(){clearTimeout(this.graceTimer);this.graceTimer=null;const queued=this.outbox||[];this.outbox=null;for(const m of queued)this.send(m);}
+ activeIds(){const ids=new Set(this.turns.keys());for(const m of this.outbox)if(m.type==='native_turn_event'&&m.id)ids.add(m.id);return [...ids];}
+ /** Home went away: the CLIs keep running and what they report waits here, until Home is back or this Worker exits. */
+ suspend(){this.away=true;}
+ /** Home is back and this Worker is registered: deliver what it may lack, in order. A Home that cannot skip repeats gets each report once. */
+ resume({confirming=false}={}){
+  const queued=confirming?this.outbox:this.outbox.slice(this.outbox.length-this.unsent);
+  this.away=false;this.unsent=0;this.confirming=confirming;
+  for(const m of queued)this.send(m);
+  if(!confirming){this.outbox=[];this.outboxBytes=0;}
+ }
  /** CLI slots: each resident process counts once, plus per-turn processes that are not resident. */
  get size(){return this.resident.size+[...this.turns.values()].filter(t=>!t.resident).length;}
  holds(runtime,sessionId){return this.resident.has(`${runtime}/${sessionId}`)||[...this.turns.values()].some(t=>t.key===`${runtime}/${sessionId}`);}

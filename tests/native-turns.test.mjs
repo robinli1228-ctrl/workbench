@@ -63,10 +63,10 @@ test('turn events keep completed messages in order and ignore updates after the 
   assert.equal(applyNativeTurnEvent({ status: 'stopping' }, { kind: 'status', status: 'running' }).status, 'stopping');
 });
 
-test('a disconnect keeps a turn running until the Worker is back or the grace expires; a Home restart still ends it', t => {
+test('a disconnect or a Home restart keeps a turn running until the Worker is back and says what it still runs', t => {
   const { db, turns, worker } = home(t);
   const turn = turns.create('n1', worker, { runtime: 'grok', sessionId: SID, clientTurnId: 'client-000020', text: 'go' });
-  turns.disconnected('n1', { expireMs: 60000 });
+  turns.disconnected('n1');
   assert.equal(db.get('nativeTurns', turn.id).status, 'queued', 'the turn is not ended by the disconnect');
   assert.ok(db.get('nativeTurns', turn.id).disconnectedAt);
   assert.ok(turns.list('n1', 'grok', SID)[0].disconnectedAt, 'the page sees the flag');
@@ -76,30 +76,33 @@ test('a disconnect keeps a turn running until the Worker is back or the grace ex
   assert.equal(db.get('nativeTurns', turn.id).disconnectedAt, undefined);
   // The Worker reconnects without it (it restarted): the turn ended while the device was away.
   db.put('nativeTurns', { ...db.get('nativeTurns', turn.id), status: 'running' });
-  turns.disconnected('n1', { expireMs: 60000 }); turns.reconnected('n1', []);
+  turns.disconnected('n1'); turns.reconnected('n1', []);
   assert.equal(db.get('nativeTurns', turn.id).status, 'interrupted');
   assert.match(db.get('nativeTurns', turn.id).error, /reconnected without/);
   // The same for one the device never confirmed: the note says to look before sending it again.
   const unread = turns.create('n1', worker, { runtime: 'grok', sessionId: SID, clientTurnId: 'client-000022', text: 'lost?' });
-  turns.disconnected('n1', { expireMs: 60000 }); turns.reconnected('n1', []);
+  turns.disconnected('n1'); turns.reconnected('n1', []);
   assert.equal(db.get('nativeTurns', unread.id).status, 'interrupted');
   assert.match(db.get('nativeTurns', unread.id).error, /connection was lost while this message was being sent/);
-  // No reconnection in time: the old ending applies.
+  // A Home restart is the same outage: the turn waits for its device, which then names it or not.
   const second = turns.create('n1', worker, { runtime: 'grok', sessionId: SID, clientTurnId: 'client-000021', text: 'again' });
-  turns.disconnected('n1', { expireMs: 60000 }); turns.expireDisconnected('n1');
-  assert.equal(db.get('nativeTurns', second.id).status, 'interrupted');
-  assert.match(db.get('nativeTurns', second.id).error, /Device disconnected/);
   db.put('nativeTurns', { ...db.get('nativeTurns', second.id), status: 'running' });
   turns.recover();
+  assert.equal(db.get('nativeTurns', second.id).status, 'running');
+  assert.ok(db.get('nativeTurns', second.id).disconnectedAt);
+  turns.reconnected('n1', [second.id]);
+  assert.equal(db.get('nativeTurns', second.id).status, 'running');
+  assert.equal(db.get('nativeTurns', second.id).disconnectedAt, undefined);
+  turns.recover(); turns.reconnected('n1', []);
   assert.equal(db.get('nativeTurns', second.id).status, 'interrupted');
 });
 
-test('the Worker buffers what its turns report while Home is away, delivers it in order on resume, and stops them when the grace expires', async () => {
+test('the Worker buffers what its turns report while Home is away, delivers it in order on resume, and stops nothing however long that takes', async () => {
   const created = [], sent = [];
   const runner = new NativeTurnRunner({ send: m => sent.push(m), resolveSession: async () => ({ workspace: '/tmp/demo' }), createSession: options => { const s = residentFake(created)(options); s.hold = true; return s; } });
   await runner.start({ id: 'k1', runtime: 'codex', sessionId: SID, prompt: 'long' });
   const before = sent.length;
-  runner.suspend({ graceMs: 60000 });
+  runner.suspend();
   created[0].options.emit('message', { text: 'still working' });
   created[0].options.emit('tool', { text: 'Bash', item: { id: 't1', name: 'Bash', status: 'completed' } });
   assert.equal(sent.length, before, 'nothing is sent while Home is away');
@@ -109,12 +112,18 @@ test('the Worker buffers what its turns report while Home is away, delivers it i
   assert.deepEqual(sent.slice(before).map(m => m.event.kind), ['message', 'tool'], 'buffered events arrive in order');
   created[0].options.emit('message', { text: 'live again' });
   assert.equal(sent.at(-1).event.text, 'live again', 'after resume events go out at once');
-  // Home does not come back in time: the turn is stopped, and that report waits for the next connection.
-  runner.suspend({ graceMs: 20 });
+  // Another outage: the pieces of one text wait as one report, and the ending comes last.
+  runner.suspend(); runner.suspend();
+  const again = sent.length;
+  for (const text of ['one ', 'two ', 'three']) created[0].options.emit('text', { text, messageId: 'm1' });
+  created[0].options.emit('text', { text: 'other', messageId: 'm2' });
   await new Promise(resolve => setTimeout(resolve, 60));
-  assert.equal(created[0].options.emit && sent.at(-1).event.text, 'live again', 'the stop is buffered, not sent');
+  assert.equal(created[0].stops || 0, 0, 'nobody stops the CLI');
+  created[0].options.emit('status', { status: 'succeeded' });
+  assert.equal(sent.length, again);
   runner.resume();
-  assert.equal(sent.filter(m => m.id === 'k1').at(-1).event.status, 'interrupted');
+  assert.deepEqual(sent.slice(again).filter(m => m.event.kind === 'text').map(m => m.event.text), ['one two three', 'other']);
+  assert.equal(sent.filter(m => m.id === 'k1').at(-1).event.status, 'succeeded');
   assert.deepEqual(runner.activeIds(), []);
 });
 
@@ -122,13 +131,13 @@ test('a turn that ends during the blip is still named on reconnection, so Home s
   const created = [], sent = [];
   const runner = new NativeTurnRunner({ send: m => sent.push(m), resolveSession: async () => ({ workspace: '/tmp/demo' }), createSession: options => { const s = residentFake(created)(options); s.hold = true; return s; } });
   await runner.start({ id: 'b1', runtime: 'codex', sessionId: SID, prompt: 'long' });
-  runner.suspend({ graceMs: 60000 });
+  runner.suspend();
   created[0].options.emit('message', { text: 'done while away' }); created[0].options.emit('status', { status: 'succeeded' });
   assert.deepEqual(runner.activeIds(), ['b1'], 'the finished turn still waits in the buffer');
   // Home: the registration names b1, so it stays; the buffered succeeded report then ends it without an error.
   const { db, turns, worker } = home(t);
   const turn = turns.create('n1', worker, { runtime: 'codex', sessionId: SID, clientTurnId: 'client-000030', text: 'long' });
-  turns.disconnected('n1', { expireMs: 60000 }); turns.reconnected('n1', [turn.id]);
+  turns.disconnected('n1'); turns.reconnected('n1', [turn.id]);
   assert.equal(db.get('nativeTurns', turn.id).error, undefined);
   turns.receive('n1', { type: 'native_turn_event', id: turn.id, event: { kind: 'message', text: 'done while away' } });
   turns.receive('n1', { type: 'native_turn_event', id: turn.id, event: { kind: 'status', status: 'succeeded' } });
@@ -137,10 +146,70 @@ test('a turn that ends during the blip is still named on reconnection, so Home s
   assert.deepEqual(runner.activeIds(), []);
   // A full buffer sheds old text first and never the ending status.
   const r2 = new NativeTurnRunner({ send: m => sent.push(m), resolveSession: async () => ({ workspace: '/tmp/demo' }), createSession: residentFake([]) });
-  r2.suspend({ graceMs: 60000 }); for (let i = 0; i < 20000; i++) r2.post({ type: 'native_turn_event', id: 'x', event: { kind: 'text', text: String(i) } });
+  r2.suspend(); for (let i = 0; i < 20000; i++) r2.post({ type: 'native_turn_event', id: 'x', event: { kind: 'log', text: String(i) } });
   r2.post({ type: 'native_turn_event', id: 'x', event: { kind: 'status', status: 'succeeded' } });
   assert.equal(r2.outbox.length, 20000); assert.equal(r2.outbox[0].event.text, '1'); assert.equal(r2.outbox.at(-1).event.kind, 'status');
+  // Size counts too: large tool reports leave oldest first, the ending stays.
+  for (let i = 0; i < 40; i++) r2.post({ type: 'native_turn_event', id: 'y', event: { kind: 'tool', item: { id: String(i), output: 'z'.repeat(1024 * 1024) } } });
+  const kept = r2.outbox.filter(m => m.id === 'y').map(m => m.event.item.id);
+  assert.ok(kept.length <= 16 && kept.at(-1) === '39', 'the newest reports are the ones kept');
+  assert.ok(r2.outbox.some(m => m.event.status === 'succeeded'));
+  assert.equal(r2.outboxBytes, r2.outbox.reduce((sum, m) => sum + JSON.stringify(m).length, 0), 'the size is counted right');
   r2.resume();
+});
+
+test('what was sent into a link that was already dead arrives after all, and what had arrived is not taken twice', async t => {
+  const { db, turns, worker } = home(t), created = [];
+  const turn = turns.create('n1', worker, { runtime: 'codex', sessionId: SID, clientTurnId: 'client-000040', text: 'long' });
+  // `wire` is the link: it delivers, or it swallows without anybody noticing.
+  let delivers = true; const crossed = [];
+  const runner = new NativeTurnRunner({ send: m => { if (delivers) { crossed.push(m); turns.receive('n1', m); } }, resolveSession: async () => ({ workspace: '/tmp/demo' }), createSession: options => { const s = residentFake(created)(options); s.hold = true; return s; } });
+  runner.resume({ confirming: true });
+  await runner.start({ id: turn.id, runtime: 'codex', sessionId: SID, prompt: 'long' });
+  const say = text => created[0].options.emit('text', { text, messageId: 'm1' }), read = () => db.get('nativeTurns', turn.id);
+  say('one ');
+  const marked = runner.marked;
+  say('two ');
+  runner.confirm(marked);
+  assert.deepEqual(runner.outbox.map(m => m.event.text), ['two '], 'an answered ping proves only what was sent before it');
+  delivers = false;
+  say('three ');
+  runner.suspend(); turns.disconnected('n1');
+  assert.equal(runner.marked, 0, 'a ping on the next link proves nothing before the reports went out on it');
+  say('four '); say('five');
+  created[0].options.emit('status', { status: 'succeeded' });
+  assert.deepEqual(runner.outbox.map(m => m.event.text ?? m.event.status), ['two ', 'three ', 'four five', 'succeeded'], 'only pieces that never left are joined');
+  assert.deepEqual(runner.activeIds(), [turn.id]);
+  delivers = true; crossed.length = 0;
+  turns.reconnected('n1', runner.activeIds()); runner.resume({ confirming: true });
+  assert.equal(crossed.length, 4);
+  assert.equal(read().status, 'succeeded'); assert.equal(read().text, 'one two three four five');
+  assert.equal(read().events.filter(e => e.type === 'text').map(e => e.payload.text).join(''), 'one two three four five');
+  // Still nobody confirmed them: another loss right now repeats them, and Home skips all of it.
+  runner.suspend(); runner.resume({ confirming: true });
+  assert.equal(read().text, 'one two three four five');
+  runner.confirm(runner.marked);
+  assert.deepEqual([runner.outbox.length, runner.outboxBytes, runner.activeIds()], [0, 0, []]);
+  assert.equal(turns.list('n1', 'codex', SID)[0].reportSeq, undefined, 'the page does not get the bookkeeping');
+  // A Home that cannot skip repeats gets only what never left.
+  runner.post({ type: 'native_turn_event', id: 'z', event: { kind: 'log', text: 'sent' } });
+  runner.suspend(); runner.post({ type: 'native_turn_event', id: 'z', event: { kind: 'log', text: 'waited' } });
+  crossed.length = 0; runner.resume();
+  assert.deepEqual(crossed.map(m => m.event.text), ['waited']); assert.equal(runner.outbox.length, 0);
+});
+
+test('a message the device turned away and Home sent again is not turned away twice by a repeated report', async t => {
+  const { db, turns, worker } = home(t);
+  const turn = turns.create('n1', worker, { runtime: 'codex', sessionId: SID, clientTurnId: 'client-000041', text: 'go' });
+  const away = { type: 'native_turn_event', id: turn.id, epoch: 'e1', seq: 7, event: { kind: 'status', status: 'deferred', deferReason: 'capacity_full' } };
+  turns.receive('n1', away);
+  assert.equal(db.get('nativeTurns', turn.id).status, 'waiting');
+  turns.dispatch(db.get('nativeTurns', turn.id));
+  turns.receive('n1', away);
+  assert.equal(db.get('nativeTurns', turn.id).status, 'queued', 'the repeat is skipped');
+  // A restarted device counts from one again.
+  turns.receive('n1', { type: 'native_turn_event', id: turn.id, epoch: 'e2', seq: 1, event: { kind: 'status', status: 'running' } });
+  assert.equal(db.get('nativeTurns', turn.id).status, 'running');
 });
 
 test('page instructions go once per session and version, like group-chat role instructions, and only to a Worker that uses them', t => {
@@ -258,7 +327,8 @@ test('a resident CLI is started once per takeover, reused, counted once and clos
   await new Promise(resolve => setTimeout(resolve, 60));
   assert.equal(runner.size, 0);
   assert.equal(created[0].shutdowns, 1);
-  assert.deepEqual(sent.at(-1), { type: 'native_takeover_closed', runtime: 'claude', sessionId: SID, reason: 'idle' });
+  const { epoch, seq, ...closed } = sent.at(-1);
+  assert.deepEqual(closed, { type: 'native_takeover_closed', runtime: 'claude', sessionId: SID, reason: 'idle' });
   await runner.start({ id: 'r3', runtime: 'codex', sessionId: SID, prompt: 'three' });
   runner.release('codex', SID);
   assert.equal(created[1].shutdowns, 1);

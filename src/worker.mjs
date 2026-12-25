@@ -125,7 +125,7 @@ let organizerRunning = 0;
 const organizerControllers = new Set();
 let capacity = validateCliCapacity(db.get('settings','cli-capacity')?.capacity??Number(process.env.WORKER_CONCURRENCY||2));
 // True until Home accepts this Worker's registration and again once the connection drops; the guards below refuse work in between.
-let ws, homeDisconnected = true, quitting = false, registered = false, readySent = false, reconnectCleanup,cliRecoveryEnabled=false;
+let ws, homeDisconnected = true, quitting = false, registered = false, readySent = false,cliRecoveryEnabled=false;
 const eventSent = new Map();
 const fsHealth=new WorkerFsHealth({directory:data,pending:pendingFileWaits,changed:health=>send({type:'heartbeat',fsHealth:health}),diagnose:()=>collectFsEvidence(data,pendingFileWaits())});
 const fsBlocked=()=>fsFenced(fsHealth.snapshot());
@@ -217,7 +217,7 @@ function compactRoleSession(m) {
     });
     session.control=null;
     // Kept warm again after a good compaction; otherwise closed and retired like any idle process.
-    await warmSessions.giveBack(key,{keep:outcome.status==='succeeded'&&!homeDisconnected&&!quitting});
+    await warmSessions.giveBack(key,{keep:outcome.status==='succeeded'&&!quitting});
     return {ok:outcome.status==='succeeded',error:outcome.error||null,usedTokens:Number.isFinite(usage?.usedTokens)?usage.usedTokens:null};
   }).catch(error=>({ok:false,error:error.message})).then(result=>{compacting.delete(key);reportCapacity();send({type:'role_session_compacted',roleSessionId:key,afterRunId:m.afterRunId||null,...result});});
   compacting.set(key,job);reportCapacity();
@@ -648,7 +648,7 @@ async function command(m) {
       } catch (error) {
         emit(c.runId, 'log', { text: tr('worker.writtenHandoffWasNotRecorded', { message: error.message }) });
       }
-      if(finalStatus?.status==='succeeded' && keepAlive && !homeDisconnected && !quitting && !session.stopping && !session.retired) {
+      if(finalStatus?.status==='succeeded' && keepAlive && !quitting && !session.stopping && !session.retired) {
         sessions.delete(c.runId);
         warmSessions.keep(m.run.roleSessionId,fingerprint,session,{projectId:m.run.projectId,roleId:m.run.roleId,runtime:runtimeType,runId:c.runId});
         await warmSessions.trim(occupiedSlots());
@@ -1390,6 +1390,8 @@ function connect() {
   const link=socket.link=new WorkerLink({limits:linkLimits,close:(code,reason)=>{if(socket!==ws)return;socket.closeReason=reason;lastCloseReason=reason;killTimer=closeWorkerSocket(socket,code,reason);},log:reason=>console.warn(JSON.stringify({event:'worker_link',reason}))});
   const linkTimer=setInterval(()=>{if(socket===ws)link.tick(eventSent.size);},1000);linkTimer.unref();
   const inbound=currentSocketCallback(socket,()=>ws,()=>link.inbound());socket.on('pong',inbound);socket.on('ping',inbound);
+  // Frames arrive in order: the answer to a ping says Home has every report sent before it.
+  socket.on('pong',currentSocketCallback(socket,()=>ws,data=>nativeTurns?.confirm(Number(data)||0)));
   socket.on('open', () => {
     if(socket!==ws)return;link.open();
     const systemPlatform = platform();
@@ -1423,8 +1425,8 @@ function connect() {
         const connection=ws;
         if(m.capacity!==undefined)await applyCapacity(m.capacity);
         if(ws!==connection||connection.readyState!==1)return;
-        registered=true;readySent=false;eventSent.clear();clearTimeout(reconnectCleanup);
-        nativeTurns?.resume?.();
+        registered=true;readySent=false;eventSent.clear();
+        nativeTurns?.resume?.({confirming:m.nativeTurnReceipts===1});
         if(m.retention)retention=normalizeRetention(m.retention);startMaintenance();
         for (const r of db.activeRuns()) emit(r.id, 'status', { status: r.status });
         flushOutbox();console.log(tr('worker.workerConnected', { homeUrl, nodeId: identity.nodeId }));
@@ -1460,10 +1462,9 @@ function connect() {
     clearInterval(linkTimer);clearTimeout(killTimer);if(socket!==ws||closed)return;closed=true;reconnects++;lastCloseReason=link.closing?lastCloseReason:`close_${code}`;console.warn(JSON.stringify({event:'worker_link_closed',reason:lastCloseReason}));
     for(const query of configurationQueries.values()){clearTimeout(query.timer);query.reject(new Error('Home disconnected during execution configuration query.'));}configurationQueries.clear();
     homeDisconnected=true;registered=false;readySent=false;eventSent.clear();
-    // Running turns outlive a connection blip: they continue for a grace period and report what happened once Home is back.
+    // Running turns outlive the connection and report what happened once Home is back. Idle role processes stay too, under
+    // their own identity fingerprint and one-hour deadline; only an explicit quit closes them.
     if(quitting)void nativeTurns.stopAll();else nativeTurns.suspend();
-    // A brief network blip keeps idle processes, still subject to the original identity fingerprint and idle deadline; an explicit quit closes them immediately.
-    clearTimeout(reconnectCleanup);reconnectCleanup=setTimeout(()=>{void warmSessions.closeAll();},30000);reconnectCleanup.unref();
     for(const controller of organizerControllers)controller.abort();if(!quitting)setTimeout(connect,5000);
   });
 }
@@ -1495,7 +1496,7 @@ async function runMaintenance(){
 }
 function startMaintenance(){if(maintenanceStarted)return;maintenanceStarted=true;const first=setTimeout(()=>void runMaintenance(),60000);first.unref();const daily=setInterval(()=>void runMaintenance(),24*3600000);daily.unref();}
 const sourceSyncTimer=setInterval(()=>{if(registered)sourceSync.flush();if(!fsBlocked()&&!quitting)void sourceSync.watch.tick().catch(e=>console.error('Source sync observation failed:',e.code||e.message));},500);sourceSyncTimer.unref();
-const heartbeat = setInterval(() => {if(ws?.readyState===1)ws.ping();send({ type: 'heartbeat',link:linkView(),fsHealth:fsHealth.snapshot() });}, 15000);
+const heartbeat = setInterval(() => {if(ws?.readyState===1)ws.ping(String(nativeTurns?.marked||0));send({ type: 'heartbeat',link:linkView(),fsHealth:fsHealth.snapshot() });}, 15000);
 const runtimeTimer = setInterval(() => { if (ws?.readyState === 1) void refreshRuntimes({ periodic: true }); }, RUNTIME_CHECK_MS);
 await nativeTurns.recover();
 connect();
@@ -1503,7 +1504,7 @@ const finishWorkerExit=createWorkerExit({close:()=>db.close(),blocked:fsBlocked}
 async function shutdownWorker(exitCode=0) {
  if(quitting)return;
  return boundedShutdown({code:exitCode,refuse:()=>{quitting=true;},exit:finishWorkerExit,cleanup:async()=>{
-  fsHealth.close();clearInterval(fsRestartTimer);clearInterval(heartbeat);clearInterval(runtimeTimer);clearInterval(outboxTimer);clearTimeout(reconnectCleanup);
+  fsHealth.close();clearInterval(fsRestartTimer);clearInterval(heartbeat);clearInterval(runtimeTimer);clearInterval(outboxTimer);
   clearInterval(sourceSyncTimer);sourceSync.watch.close();
   const closingWarm=warmSessions.closeAll();
   for(const controller of organizerControllers)controller.abort();

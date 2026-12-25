@@ -52,19 +52,22 @@ test('steer puts a queued message first and interrupts the current reply; cancel
   assert.equal(turns.list('n1', 'grok', SID).find(t => t.id === b.id).status, 'cancelled');
 });
 
-test('ending the takeover or losing the device drops queued messages instead of sending them later', async () => {
-  const { db, turns, send } = home();
+test('ending the takeover drops queued messages; losing the device or restarting Home only holds them', async () => {
+  const { db, sent, turns, send, status, starts } = home();
   const a = send('client-turn-a', 'first'), b = send('client-turn-b', 'second');
   turns.release('n1', { runtime: 'claude', sessionId: SID });
   assert.equal(db.get('nativeTurns', b.id).status, 'cancelled'); assert.match(db.get('nativeTurns', b.id).error, /Takeover ended/);
   const again = send('client-turn-c', 'third');
   assert.equal(again.status, 'waiting', 'the first turn is still active until the Worker reports');
-  turns.disconnected('n1', { expireMs: 60000 });
+  turns.disconnected('n1');
   assert.equal(db.get('nativeTurns', again.id).status, 'waiting', 'a connection blip keeps the queued message');
   assert.equal(db.get('nativeTurns', a.id).status, 'queued', 'the active turn is not ended either');
-  turns.expireDisconnected('n1');
-  assert.equal(db.get('nativeTurns', again.id).status, 'cancelled');
-  assert.equal(db.get('nativeTurns', a.id).status, 'interrupted');
+  turns.recover();
+  assert.equal(db.get('nativeTurns', again.id).status, 'waiting', 'nor does a Home restart drop it');
+  turns.reconnected('n1', [a.id]); await tick();
+  assert.deepEqual(starts(), ['first'], 'the reply still runs, so the message goes on waiting');
+  status(a.id, 'succeeded'); await tick();
+  assert.deepEqual(starts(), ['first', 'third']);
 });
 
 test('a paused queue holds its messages after the reply ends; steer still sends one, resume sends the rest', async () => {
@@ -158,4 +161,22 @@ test('one silent failure keeps the queue; a second in a row means the CLI cannot
   turns.receive('n1', { type: 'native_turn_event', id: e.id, event: { kind: 'message', text: 'half an answer' } });
   turns.receive('n1', { type: 'native_turn_event', id: e.id, event: { kind: 'status', status: 'failed', error: 'tool crashed' } }); await tick();
   assert.deepEqual(starts(), ['first', 'second', 'fifth', 'sixth']);
+});
+
+test('a stop or an answer given while the device was away reaches it when it is back', async () => {
+  const { db, sent, turns, send } = home();
+  const a = send('client-turn-a', 'first');
+  turns.receive('n1', { type: 'native_turn_event', id: a.id, event: { kind: 'question', id: 'q1', questions: [{ id: 'one', question: 'Which?' }] } });
+  // The link is already dead, but nobody knows yet: the answer is lost on its way.
+  turns.answer('n1', a.id, { questionId: 'q1', answers: { one: 'this' } });
+  turns.disconnected('n1');
+  sent.length = 0;
+  turns.reconnected('n1', [a.id]);
+  assert.deepEqual(sent.map(({ type, id, questionId, answers }) => ({ type, id, questionId, answers })), [{ type: 'native_turn_answer', id: a.id, questionId: 'q1', answers: { one: ['this'] } }]);
+  turns.disconnected('n1');
+  turns.stop('n1', a.id);
+  sent.length = 0;
+  turns.reconnected('n1', [a.id]);
+  assert.deepEqual(sent, [{ nodeId: 'n1', type: 'native_turn_stop', id: a.id }]);
+  assert.equal(db.get('nativeTurns', a.id).status, 'stopping');
 });
