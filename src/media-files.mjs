@@ -20,6 +20,7 @@ export function sniffMedia(head,name='') {
     // Pictures in the same container: an iPhone's HEIC opens in few browsers and not in WeChat, so it is a file.
     if(/^avi[fs]$/.test(brand))return {mime:'image/avif',kind:'image'};
     if(/^(?:he[iv][cxms]|mif1|msf1)$/.test(brand))return {mime:'image/heic',kind:'file'};
+    if(brand==='crx ')return {mime:'image/x-canon-cr3',kind:'file'};
     if(/^M4A|^M4B/.test(brand)||ext==='m4a')return {mime:'audio/mp4',kind:'audio'};
     return {mime:'video/mp4',kind:'video'};
   }

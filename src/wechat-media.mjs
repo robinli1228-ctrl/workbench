@@ -27,11 +27,13 @@ const reasonOf = error => String(error?.cause?.code || error?.cause?.message || 
 
 export class WechatUploads {
   /**
-   * `open(options)` resolves a path within its scope: {handle, target, info}. A read or an upload that does not move for
-   * `stallMs` is given up, WeChat's answer after the last byte may take `answerMs`, and a job nobody asked about for `keepMs` ends.
+   * `open(options)` resolves a path within its scope: {handle, target, info}. Given up are: a file that does not open for
+   * `openMs` (a network drive that is away) or gives no first byte for `firstMs` (a cloud folder fetches it whole first), a
+   * read that does not move for `stallMs`, and an upload that takes nothing, or gets no answer, for `sendMs`: a slow uplink
+   * takes its bytes in large steps. A job nobody asked about for `keepMs` ends.
    */
-  constructor({ open, fetch = globalThis.fetch, stallMs = 60000, answerMs = 300000, keepMs = 600000, holdMs = 5000, retryMs = 1500 }) {
-    Object.assign(this, { open, fetch, stallMs, answerMs, keepMs, holdMs, retryMs }); this.jobs = new Map(); this.sweep = null;
+  constructor({ open, fetch = globalThis.fetch, openMs = 120000, firstMs = 1800000, stallMs = 60000, sendMs = 300000, keepMs = 600000, holdMs = 5000, retryMs = 1500 }) {
+    Object.assign(this, { open, fetch, openMs, firstMs, stallMs, sendMs, keepMs, holdMs, retryMs }); this.jobs = new Map(); this.sweep = null;
   }
 
   /**
@@ -55,9 +57,9 @@ export class WechatUploads {
   #begin(id, input) {
     const job = { state: 'opening', stop: new AbortController(), waiting: new Set(), sent: 0, moved: Date.now(), asked: Date.now() };
     void (async () => {
-      const { handle, target, info } = await this.open(input); job.handle = handle;
-      if (job.stop.signal.aborted) return this.#close(job);
-      const head = Buffer.alloc(64), { bytesRead } = await handle.read(head, 0, 64, 0);
+      const opened = this.open(input).then(file => { job.handle = file.handle; if (job.state !== 'opening' || job.stop.signal.aborted) this.#close(job); return file; });
+      const { handle, target, info } = await this.#watched(job, () => opened, this.openMs);
+      const head = Buffer.alloc(64), { bytesRead } = await this.#watched(job, () => handle.read(head, 0, 64, 0), this.firstMs);
       Object.assign(job, { path: target, name: basename(target), size: info.size, as: shownAs(sniffMedia(head.subarray(0, bytesRead), target)) });
       this.#to(job, 'hashing'); void this.#hash(job);
     })().catch(error => this.#to(job, 'failed', { error: reasonOf(error) }));
@@ -78,19 +80,21 @@ export class WechatUploads {
   /** The file's bytes up to the size it had when it was opened: a log that grows meanwhile is sent as it was then. */
   async *#bytes(job) {
     job.sent = 0; job.moved = Date.now(); if (!job.size) return;
-    for await (const chunk of job.handle.createReadStream({ start: 0, end: job.size - 1, autoClose: false, highWaterMark: CHUNK })) { yield chunk; job.sent += chunk.length; job.moved = Date.now(); }
+    // A stream that is destroyed closes the file with it, whatever autoClose says; the next try still needs it.
+    const stream = job.handle.createReadStream({ start: 0, end: job.size - 1, autoClose: false, highWaterMark: CHUNK });
+    for await (const chunk of stream.iterator({ destroyOnReturn: false })) { yield chunk; job.sent += chunk.length; job.moved = Date.now(); }
   }
-  /** Runs `work(signal)` until it ends, the job is dropped, or nothing moves any more. */
-  async #watched(job, work) {
+  /** Runs `work(signal)` until it ends, the job is dropped, or nothing has moved for `limit`. */
+  async #watched(job, work, limit) {
     const stall = new AbortController(), signal = AbortSignal.any([job.stop.signal, stall.signal]); job.moved = Date.now();
-    const watch = setInterval(() => { if (Date.now() - job.moved > (job.sent < job.size ? this.stallMs : this.answerMs)) stall.abort(fail('stalled')); }, Math.min(5000, this.stallMs / 2));
+    const watch = setInterval(() => { if (Date.now() - job.moved > limit) stall.abort(fail('stalled')); }, Math.min(5000, limit / 2));
     const ended = new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true }));
     try { return await Promise.race([work(signal), ended]); } finally { clearInterval(watch); }
   }
   async #hash(job) {
     try {
       const hash = createHash('md5');
-      await this.#watched(job, async () => { for await (const chunk of this.#bytes(job)) hash.update(chunk); });
+      await this.#watched(job, async () => { for await (const chunk of this.#bytes(job)) hash.update(chunk); }, this.stallMs);
       if (job.sent !== job.size) throw fail('changed_while_reading');
       this.#to(job, 'ready', { md5: hash.digest('hex'), sent: 0 });
     } catch (error) { this.#to(job, 'failed', { error: reasonOf(error) }); }
@@ -99,7 +103,7 @@ export class WechatUploads {
     if (!wechatHost(url) || !/^[0-9a-f]{32}$/.test(key || '')) return this.#to(job, 'failed', { error: 'invalid address' });
     this.#to(job, 'uploading');
     for (let tries = 1; ; tries++) {
-      try { const param = await this.#watched(job, signal => this.#post(job, url, key, signal)); return this.#to(job, 'done', { param }); }
+      try { const param = await this.#watched(job, signal => this.#post(job, url, key, signal), this.sendMs); return this.#to(job, 'done', { param }); }
       catch (error) {
         if (error.final || tries >= TRIES || job.stop.signal.aborted) return this.#to(job, 'failed', { error: reasonOf(error) });
         await new Promise(resolve => setTimeout(resolve, this.retryMs * tries));

@@ -57,7 +57,7 @@ test('a file goes to the store encrypted and with its length, and is named by th
 
 test('what WeChat shows is told by the content: an iPhone picture and a Matroska video go as files', () => {
   const box = brand => Buffer.concat([Buffer.from([0, 0, 0, 24]), Buffer.from(`ftyp${brand}`), Buffer.alloc(12)]), as = (head, name) => shownAs(sniffMedia(head, name));
-  assert.deepEqual([as(box('isom'), 'a.mp4'), as(box('qt  '), 'a.mov'), as(box('heic'), 'a.heic'), as(box('mif1'), 'a.HEIC'), as(box('M4A '), 'a.m4a')], ['video', 'video', 'file', 'file', 'file']);
+  assert.deepEqual([as(box('isom'), 'a.mp4'), as(box('qt  '), 'a.mov'), as(box('heic'), 'a.heic'), as(box('mif1'), 'a.HEIC'), as(box('crx '), 'a.CR3'), as(box('M4A '), 'a.m4a')], ['video', 'video', 'file', 'file', 'file', 'file']);
   assert.deepEqual([as(Buffer.from('1a45dfa3', 'hex'), 'a.mkv'), as(Buffer.from('%PDF-1.7'), 'a.pdf'), as(Buffer.from('GIF89a'), 'a.gif'), as(Buffer.alloc(0), 'a')], ['file', 'file', 'image', 'file']);
   assert.deepEqual(sniffMedia(box('avif'), 'a.avif'), { mime: 'image/avif', kind: 'image' });
 });
@@ -94,10 +94,31 @@ test('a growing log goes as it was; a file rewritten meanwhile does not go', asy
   const changed = await between(() => writeFile(path, 'FIRST\n')); assert.deepEqual([changed.state, changed.error], ['failed', 'changed_while_reading']);
 });
 
+test('a try cut off partway is followed by one with the whole file', async t => {
+  const { dir, scope } = await folder(t), bytes = Buffer.alloc(9e6, 5); await writeFile(join(dir, 'a.bin'), bytes);
+  for (const cut of ['reset', 'refused early', 'stalled']) {
+    let tries = 0, whole = null; const server = createServer(async (req, res) => {
+      if (++tries > 1) { const parts = []; for await (const part of req) parts.push(part); whole = Buffer.concat(parts); res.writeHead(200, { 'x-encrypted-param': 'second' }); return res.end(); }
+      if (cut === 'stalled') return req.pause(); let taken = 0;
+      req.on('error', () => {}); req.on('data', part => { taken += part.length; if (taken < 1e6) return; if (cut === 'reset') req.socket.destroy(); else if (!res.headersSent) { res.writeHead(500, { connection: 'close' }); res.end(); req.pause(); } });
+    });
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    const uploads = new WechatUploads({ open: openDeviceFile, sendMs: 400, retryMs: 1, fetch: (url, init) => fetch(`http://127.0.0.1:${server.address().port}/`, init) }), done = await run(uploads, { scope, path: 'a.bin' });
+    server.closeAllConnections(); server.close(); assert.deepEqual([cut, done.state, done.param, tries], [cut, 'done', 'second', 2]); assert.ok(plain(whole).equals(bytes), cut);
+  }
+});
+
+test('a file that does not open, or gives no first byte, is given up and closed when it opens after all', async () => {
+  let late; const closed = [], handle = { close: async () => { closed.push(1); }, read: () => new Promise(() => {}) };
+  const away = await run(new WechatUploads({ open: () => new Promise(resolve => { late = resolve; }), openMs: 30, holdMs: 5 }), {}); assert.deepEqual([away.state, away.error], ['failed', 'stalled']);
+  late({ handle, target: '/a', info: { size: 1 } }); await until(() => closed.length === 1);
+  const cloud = await run(new WechatUploads({ open: async () => ({ handle, target: '/a', info: { size: 1 } }), firstMs: 30, holdMs: 5 }), {}); assert.equal(cloud.error, 'stalled'); assert.equal(closed.length, 2);
+});
+
 test('an upload that no longer moves is given up; a dropped one ends', async t => {
   const { dir, scope } = await folder(t); await writeFile(join(dir, 'a.jpg'), JPEG);
   const never = (url, { signal }) => new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true }));
-  const stuck = await run(new WechatUploads({ open: openDeviceFile, fetch: never, stallMs: 30, answerMs: 30, retryMs: 1 }), { scope, path: 'a.jpg' }); assert.deepEqual([stuck.state, stuck.error], ['failed', 'stalled']);
+  const stuck = await run(new WechatUploads({ open: openDeviceFile, fetch: never, sendMs: 30, retryMs: 1 }), { scope, path: 'a.jpg' }); assert.deepEqual([stuck.state, stuck.error], ['failed', 'stalled']);
   let ended = null; const uploads = new WechatUploads({ open: openDeviceFile, fetch: (url, init) => never(url, init).catch(error => { ended = error.message; throw error; }) }), id = randomUUID();
   let now = await uploads.handle({ id, step: 'prepare', scope, path: 'a.jpg' }); while (now.state !== 'ready') now = await uploads.handle({ id, step: 'status', seen: now.state });
   await uploads.handle({ id, step: 'upload', url: PLACE, key: KEY }); assert.deepEqual(await uploads.handle({ id, step: 'drop' }), { state: 'dropped' });
