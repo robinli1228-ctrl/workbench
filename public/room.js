@@ -1706,7 +1706,9 @@ export function createRoomUI({ api, showChatPage, documentPreview, refreshState,
     }
     const skeleton=!history&&[...pendingReads].some(key=>key.startsWith(`${scopeId}:`));
     if (!messages.length) entries.push({key:'empty',node:()=>skeleton?chatSkeleton():create('div', 'chat-empty', history
-      ? data.projects?.find(p=>p.id===projectId)?.supervisorRoleId
+      ? data.projects?.find(p=>p.id===projectId)?.assistant
+        ? 'Ask about any project, group chat, session or device. The assistant looks through the records and files, then answers with advice.'
+        : data.projects?.find(p=>p.id===projectId)?.supervisorRoleId
         ? 'This is the project chat. A message without @ goes to the role that replied last within 30 minutes, otherwise to the manager; a quoted reply goes to its sender; multiple @ mentions dispatch to each role; @everyone only sends a notification and does not start an Agent.'
         : 'This is the project chat. Without @ it is only logged; @someone dispatches to them; @everyone only sends a notification and does not start an Agent.'
       : 'Loading chat…')});

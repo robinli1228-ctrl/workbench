@@ -229,8 +229,9 @@ const dataUI = createDataSettingsUI({api});
 const assistantPage = assistantUI({api,getData:()=>app.data,refreshState,create,openSettings,unread:{has:row=>unread.has(row)},
   isOpen:()=>document.body.dataset.navigationMode==='groups'&&app.view!=='settings'&&isAssistant(getCurrentProject()),isShown:()=>app.view==='settings'&&app.settingsTab==='assistant',
   open:async projectId=>{
-    if(nativeSessionUI.active())document.querySelector('button[data-mode="groups"]').click();
-    selectProject(projectId);closeSettings();setError('');mobilePanel('chat');render();await refreshState({quiet:true});
+    // Chosen before the mode changes, or the chat shown last would count as read.
+    selectProject(projectId);if(nativeSessionUI.active())document.querySelector('button[data-mode="groups"]').click();
+    closeSettings();setError('');mobilePanel('chat');render();await refreshState({quiet:true});
   }});
 const schedulesUI = createScheduledJobsUI({api,getData:()=>app.data,getProject:getCurrentProject,getConversationId:()=>app.selectedConversationId,refreshState,create,
   openTask:async(projectId,taskId,conversationId=projectId)=>{
@@ -344,8 +345,10 @@ window.visualViewport?.addEventListener('resize', viewportHeight); window.addEve
 const remoteAccessUI=createRemoteAccessSettingsUI({root:document.querySelector('#remote-access-settings'),api});
 const notificationUI=createNotificationSettings({api});
 const desktopAttention=createDesktopAttention({api,openChat:async item=>{
+  // Chosen before the mode changes, or the chat shown last would count as read.
+  selectProject(item.projectId,item.conversationId);
   if(nativeSessionUI.active())document.querySelector('button[data-mode="groups"]').click();
-  selectProject(item.projectId,item.conversationId); closeSettings(); mobilePanel('chat'); render(); await refreshState({quiet:true});
+  closeSettings(); mobilePanel('chat'); render(); await refreshState({quiet:true});
 },openSession:async item=>{
   // The sessions come first, or the group chat behind the settings or the drawer would count as read.
   const opened=nativeSessionUI.open(item); if(app.view==='settings')closeSettings();

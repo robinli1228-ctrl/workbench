@@ -32,7 +32,8 @@ function graphemes(text) {
 }
 
 function clipped(text, maximum = 180) {
-  const parts = graphemes(String(text || '').replace(/\s+/g, ' ').trim());
+  // Only the beginning is segmented: no character people write takes 20 code units, and whole messages are slow to segment.
+  const parts = graphemes(String(text || '').replace(/\s+/g, ' ').trim().slice(0, maximum * 20));
   return parts.length <= maximum ? parts.join('') : `${parts.slice(0, maximum).join('')}…`;
 }
 
@@ -70,7 +71,7 @@ const lower = value => String(value || '').trim().toLocaleLowerCase('zh');
 /** Optional search scopes, checked before paging: who said or did it (role names or ids, the supervisor by either default name,
  *  "me"/"user" for the human), a file it names, and a time window (ISO times; the wb CLI turns 2h / 3d / today / a date into these).
  *  An unknown role is an error, never an empty result. */
-function searchScope(db, projectId, { role, file, since, until } = {}) {
+export function searchScope(db, projectId, { role, file, since, until } = {}) {
   const names = role === undefined || role === null || role === '' ? [] : [].concat(role);
   if (names.length > 8 || names.some(name => typeof name !== 'string' || !name.trim() || name.length > 64)) throw new Error(tr('history.invalidRoleScope'));
   const project = db.get('projects', projectId), roles = db.list('roles').filter(r => r.projectId === projectId);
@@ -97,6 +98,9 @@ function searchScope(db, projectId, { role, file, since, until } = {}) {
   const roleOf = id => roles.find(r => r.id === id) || null;
   return {
     names: names.length ? { ids, human, labels } : null, path, from, to, roleOf,
+    /** Whether a message is by someone the role scope names; an agent's message without a role ID counts by its name. */
+    saidBy: message => !names.length || message.sender === 'human' && human
+      || ids.has(message.roleId || (message.sender === 'agent' ? [...ids].find(id => roleOf(id)?.name === message.senderName) : null)),
     applied: { ...(labels.length ? { roles: labels } : {}), ...(path ? { file: path } : {}), ...(from !== null ? { since: new Date(from).toISOString() } : {}), ...(to !== null ? { until: new Date(to).toISOString() } : {}) },
     when: value => { const ms = Date.parse(value || ''); return (from === null || ms >= from) && (to === null || ms <= to); },
     mentions: text => !path || String(text || '').includes(path)
@@ -149,11 +153,10 @@ export class History {
 
     const messageItem = message => {
       if (!message || message.projectId !== projectId || conversationIdOf(message)!==conversationId || !includes(message.text) || !scope.mentions(message.text)) return;
-      const agentRole = message.roleId || (message.sender === 'agent' ? scope.names && [...scope.names.ids].find(id => named(id) === message.senderName) : null);
-      if (scope.names && !(message.sender === 'human' && scope.names.human) && !byRole(agentRole)) return;
+      if (!scope.saidBy(message)) return;
       items.push({ id: message.id, projectId, kind: 'message', messageId: message.id, runId: message.runId || null,
         ...(message.roleId ? { roleId: message.roleId } : {}), author: message.senderName || message.sender || null,
-        summary: clipped(message.text), source: 'message', createdAt: message.createdAt || '' });
+        summary: message.text, source: 'message', createdAt: message.createdAt || '' });
     };
     const runItem = run => {
       const content = run?.result || run?.error || '';
@@ -162,7 +165,7 @@ export class History {
       if (scope.path && !scope.mentions(content) && !(this.db.get('runReports', run.id)?.files || []).some(f => String(f.path || '').includes(scope.path))) return;
       items.push({ id: run.id, projectId, kind: 'result', messageId: null, runId: run.id, requestId: run.requestId || null,
         ...(run.roleId ? { roleId: run.roleId, author: run.roleSnapshot?.name || named(run.roleId) } : {}),
-        summary: clipped(content), source: 'run', createdAt: run.updatedAt || run.createdAt || '' });
+        summary: content, source: 'run', createdAt: run.updatedAt || run.createdAt || '' });
     };
     const requestItem = request => {
       const searchable = [request?.summary, request?.result].filter(Boolean).join('\n');
@@ -173,7 +176,7 @@ export class History {
       items.push({ id: request.id, projectId, kind: 'result', messageId: request.sourceMessageId || null,
         runId: request.currentRunId || null, requestId: request.id,
         ...(request.targetRoleId ? { roleId: request.targetRoleId, author: named(request.targetRoleId) } : {}),
-        summary: clipped(searchable), source: 'request', createdAt: request.updatedAt || request.createdAt || '' });
+        summary: searchable, source: 'request', createdAt: request.updatedAt || request.createdAt || '' });
     };
     const handlers = { roomMessages: messageItem, runs: runItem, coordinationRequests: requestItem };
     // While the reader is under independent review, steps (which may quote a protected opinion) are not searched at all.
@@ -207,12 +210,13 @@ export class History {
           if (hit.type === 'message' && typeof run.result === 'string' && run.result.trim() === text.trim()) continue;
           items.push({ id: hit.eventId, projectId, kind: 'step', step: hit.type, runId: run.id, at: hit.seq,
             ...(run.roleId ? { roleId: run.roleId, author: run.roleSnapshot?.name || named(run.roleId) } : {}),
-            line: clipped(text, 300), source: 'step', createdAt: event.createdAt || '' });
+            line: text, source: 'step', createdAt: event.createdAt || '' });
         }
       }
     }
     const remaining = items.filter(item => scope.when(item.createdAt)).sort(compareKey).filter(item => isAfterCursor(item, after));
-    const page = remaining.slice(0, pageLimit);
+    // Shortened only now: a common word has thousands of hits, and one page is shown.
+    const page = remaining.slice(0, pageLimit).map(item => item.kind === 'step' ? { ...item, line: clipped(item.line, 300) } : { ...item, summary: clipped(item.summary) });
     // Few hits without --steps: say once that what roles did during their turns can be searched too.
     const hint = !steps && raw && !after && remaining.length < 3 ? tr('history.stepsHint') : null;
     return { ...(Object.keys(scope.applied).length ? { scope: { ...scope.applied, ...(steps ? { steps: true } : {}) } } : steps ? { scope: { steps: true } } : {}), items: page,

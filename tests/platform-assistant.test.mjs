@@ -5,8 +5,8 @@ import assert from 'node:assert/strict';
 import { Store } from '../src/store.mjs';
 import { Rooms } from '../src/rooms.mjs';
 import { NativeTurnsHome } from '../src/native-turns.mjs';
-import { PlatformAssistant, ASSISTANT_PROJECT_ID, ASSISTANT_ROLE_ID, isAssistantRun } from '../src/platform-assistant.mjs';
-import { pageProjects, workspaceScope } from '../src/workspace-state.mjs';
+import { PlatformAssistant, ASSISTANT_PROJECT_ID, ASSISTANT_ROLE_ID, isAssistantRun, namesAssistant, withoutAssistant } from '../src/platform-assistant.mjs';
+import { pageProjects, workspaceScope, WorkspaceStateFeed } from '../src/workspace-state.mjs';
 import { deviceAccessFor, deviceAccessList } from '../src/device-access.mjs';
 import { freezeExecutionConfiguration, supportsMinimalInstructions } from '../src/execution-configuration.mjs';
 import { PushNotifications } from '../src/push-notifications.mjs';
@@ -112,7 +112,7 @@ test('wb setup catalog: who works, who waits for the user, then one project or d
   const now = e.assistant.catalog();
   assert.deepEqual(now.projects.map(p => p.name), ['TMS', 'Video'], 'its own project is not among them');
   const [main, release] = now.projects[0].chats;
-  assert.equal(main.lastActiveAt, at(5));
+  assert.ok(Date.now() - Date.parse(main.lastActiveAt) < 60000, 'when Home received the newest message, not where a reply is displayed');
   assert.deepEqual([main.waitingForUser.map(r => r.role), main.working], [['Manager'], undefined]);
   assert.deepEqual([release.working.map(r => r.role), release.openTasks], [['dev'], 1]);
   assert.deepEqual([now.sessions[0].title, now.sessions[0].waitingForUser, now.sessions[0].device], ['Fix the login', true, 'mac-name']);
@@ -154,6 +154,71 @@ test('wb history covers every chat: the latest messages without words, a search 
   assert.deepEqual((await e.assistant.history({ action: 'tasks', project: 'TMS' })).projects, ['TMS', 'Video']);
 });
 
+test('wb history without words reaches old chats and follows role names as a search does', async () => {
+  const e = env();
+  await e.assistant.configure(choice());
+  e.say('old', 'p2', 'the first cut', { createdAt: at(0) });
+  e.say('renamed', 'p1', 'before the new name', { createdAt: at(1), sender: 'agent', senderName: 'coder', roleId: 'dev' });
+  e.db.transaction(() => { for (let i = 0; i < 450; i++) e.say(`n${i}`, 'p1', 'noise', { createdAt: at(2) }); });
+  const ids = async input => (await e.assistant.history({ action: 'search', query: '', ...input })).items.map(item => item.id);
+  assert.deepEqual(await ids({ project: 'Video' }), ['old']);
+  assert.deepEqual(await ids({ until: at(0) }), ['old']);
+  for (const role of ['dev', 'DEV']) assert.deepEqual(await ids({ role }), ['renamed'], 'said under a former name');
+  assert.deepEqual(await ids({ role: 'Supervisor' }), [], 'the manager goes by its default names too');
+  const plan = e.db.db.prepare("EXPLAIN QUERY PLAN SELECT m.seq FROM room_message_receipts m CROSS JOIN records r ON r.kind='roomMessages' AND r.id=m.message_id WHERE m.seq<? ORDER BY m.seq DESC LIMIT ?").all(9, 9).map(row => row.detail).join();
+  assert.doesNotMatch(plan, /TEMP B-TREE/);
+});
+
+test('settings are applied one at a time, also while a CLI is still being checked', async () => {
+  const e = env();
+  const stale = worker('debian'); for (const r of stale.runtimes) r.checkedAt = '2026-01-01T00:00:00.000Z'; e.db.put('workers', stale);
+  let checked; e.assistant.refreshRuntimes = () => new Promise(resolve => { checked = () => { e.db.put('workers', worker('debian')); resolve(); }; });
+  const first = e.assistant.configure(choice());
+  await assert.rejects(e.assistant.configure(choice({ nodeId: 'mac' })), new RegExp(tr('assistant.preparing').slice(0, 10)));
+  checked(); assert.equal((await first).nodeId, 'debian');
+  assert.equal((await e.assistant.configure(choice({ nodeId: 'mac' }))).nodeId, 'mac');
+});
+
+test('a device that cannot make its folder leaves nothing the page would open', async () => {
+  const e = env();
+  e.assistant.projects.prepare = async () => { throw new Error('disk full'); };
+  await assert.rejects(e.assistant.configure(choice()), /disk full/);
+  assert.deepEqual([e.assistant.view().configured, pageProjects(e.db).map(p => p.id)], [false, ['p1', 'p2']]);
+});
+
+test('with no ordinary project left the page opens none, not the assistant', async () => {
+  const e = env();
+  await e.assistant.configure(choice());
+  for (const id of ['p1', 'p2']) e.db.remove('projects', id);
+  assert.equal(workspaceScope(e.db, 'p1').projectId, null);
+  assert.equal(new WorkspaceStateFeed().read({ projects: pageProjects(e.db), runs: [], tasks: [] }, 'p1').projectId, null);
+});
+
+test('rules saved from the page keep lines that were added since it read them', async () => {
+  const e = env();
+  await e.assistant.configure(choice());
+  e.assistant.saveRules('Save space.\nAsk before spending.');
+  const base = e.assistant.view().rules;
+  e.db.put('projects', { ...e.db.get('projects', ASSISTANT_PROJECT_ID), description: `${base}\nAnswer in Chinese.` });
+  assert.equal(e.assistant.saveRules('Save space.', base).rules, 'Save space.\nAnswer in Chinese.', 'the removed line stays removed');
+  assert.equal(e.assistant.saveRules('Only this.').rules, 'Only this.');
+});
+
+test('a share-link guest neither reaches the assistant by any of its IDs nor sees it in a list', async () => {
+  const e = env();
+  await e.assistant.configure(choice());
+  e.db.put('runs', { id: 'r1', projectId: ASSISTANT_PROJECT_ID, status: 'waiting_user' });
+  e.db.put('runs', { id: 'r2', projectId: 'p1', status: 'waiting_user' });
+  for (const id of ['r1', 'r2']) e.db.put('approvals', { id: `${id}:q1`, runId: id, status: 'pending' });
+  e.db.put('roleSessions', { id: 's1', projectId: ASSISTANT_PROJECT_ID, nativeSessionId: 'sess-assistant' });
+  e.db.put('nativeTurns', { id: 'turn1', nodeId: 'mac', runtime: 'claude', sessionId: 'sess-assistant', status: 'waiting_user' });
+  for (const sent of [['r1:q1'], ['mac', 'turn1'], { runtime: 'claude', sessionId: 'sess-assistant', prompt: 'hi' }, { projectId: ASSISTANT_PROJECT_ID }, { a: [{ b: 'r1' }] }, ['x,sess-assistant']]) assert.equal(namesAssistant(e.db, sent), true, JSON.stringify(sent));
+  for (const sent of [['r2:q1'], ['p1'], { text: 'what does r1 do' }, {}, null]) assert.equal(namesAssistant(e.db, sent), false, JSON.stringify(sent));
+  const seen = withoutAssistant(e.db, { assistant: e.assistant.view(), projects: pageProjects(e.db), runs: e.db.list('runs'), approvals: e.db.list('approvals'), nativeTurnExecutions: e.db.list('nativeTurns'),
+    sessionQueues: { [ASSISTANT_PROJECT_ID]: {}, p1: {} }, items: [{ id: 'sess-assistant' }, { id: 'sess-other' }] });
+  assert.deepEqual([seen.assistant, seen.projects.map(p => p.id), seen.runs.map(r => r.id), seen.approvals.map(a => a.id), seen.nativeTurnExecutions, Object.keys(seen.sessionQueues), seen.items], [undefined, ['p1', 'p2'], ['r2'], ['r2:q1'], [], ['p1'], [{ id: 'sess-other' }]]);
+});
+
 test('a session reads newest first, tool calls by name, and the cursor goes on to what came before', async () => {
   const e = env(), long = 'x'.repeat(3900);
   e.sessions.entries.push({ sessionId: 'sess-0001', title: 'Fix the login', nodeId: 'mac', runtime: 'claude', workspace: '/w' });
@@ -173,6 +238,8 @@ test('a session reads newest first, tool calls by name, and the cursor goes on t
   while (cursor) { const next = await e.assistant.history({ action: 'read', id: 'sess-0001', cursor }); seen.unshift(...next.messages.map(m => m.text)); cursor = next.nextCursor; }
   assert.deepEqual(seen.map(text => text.split(' ')[0]), ['the', 'first', 'second', 'third', 'fourth', 'Bash', 'done'], 'nothing twice, nothing missed');
   await assert.rejects(e.assistant.history({ action: 'read', id: 'sess-0001', cursor: 'broken' }));
+  e.sessions.pages.latest = { messages: [], previewAvailable: false, notice: 'The transcript is too large' };
+  assert.equal((await e.assistant.history({ action: 'read', id: 'sess-0001' })).note, 'The transcript is too large', 'unreadable is not empty');
 });
 
 test('its replies and questions notify the phone like any chat; other system projects stay silent', async () => {
@@ -218,6 +285,8 @@ test('the settings tab offers the online devices whose Worker knows it, their si
   const kept = assistantChoices([off, on], saved);
   assert.deepEqual([kept.devices.map(d => d.id), kept.choice, kept.efforts], [['off', 'on'], 'claude|gone', ['high']]);
   assert.equal(assistantChoices([off, on], saved, { nodeId: 'on', choice: 'claude|gone' }).choice, '');
+  const removed = assistantChoices([on], saved);
+  assert.deepEqual([removed.devices.map(d => [d.id, d.note]), removed.choice], [[['off', 'Removed device'], ['on', '']], 'claude|gone'], 'a removed device is not silently replaced by another');
   assert.deepEqual([settingsView('assistant').tab, settingsView('assistant').scope], ['assistant', 'global']);
   const projects = [{ id: 'p' }, { id: 'a', systemConfig: true, assistant: true }];
   assert.deepEqual([ordinaryProjects(projects).map(p => p.id), projects.map(isAssistant)], [['p'], [false, true]]);

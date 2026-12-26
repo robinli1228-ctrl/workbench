@@ -925,6 +925,8 @@ export default {
   'Open remote desktop for {v}': '打开 {v} 的远程桌面',
   'Unknown platform': '未知平台',
   'Online': '在线',
+  'Removed device': '已移除的设备',
+  'Ask about any project, group chat, session or device. The assistant looks through the records and files, then answers with advice.': '项目、群聊、会话和设备都可以问。助手会查记录和文件，再给你建议。',
   'Offline': '离线',
   'Awaiting connection': '待连接',
   'Last seen: {time}': '最近状态：{time}',

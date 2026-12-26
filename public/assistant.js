@@ -1,4 +1,4 @@
-import {t} from './i18n.js';
+import {t,getLanguage} from './i18n.js';
 import {UI_ICON} from './role-icons.js';
 import {autoSave} from './auto-save.js';
 
@@ -14,6 +14,8 @@ export function assistantChoices(workers,saved,{nodeId=saved.nodeId,choice=model
     const old=w.capabilities?.platformAssistant!==1;
     return {id:w.id,name:w.name||w.id,note:!w.online?'Offline':old?'Update Workbench on this device first':'',disabled:w.id!==saved.nodeId&&old};
   });
+  // The saved device stays listed even when it was removed: the form never shows another one as chosen.
+  if(saved.nodeId&&!devices.some(d=>d.id===saved.nodeId))devices.unshift({id:saved.nodeId,name:saved.nodeId,note:'Removed device',disabled:false});
   const groups=usableRuntimes(workers.find(w=>w.id===nodeId)).map(r=>({runtime:r.type,label:r.label||r.type,efforts:r.efforts,models:(r.models||[]).map(m=>({value:modelValue(r.type,m.id),name:m.name||m.id,efforts:m.efforts}))}));
   const kept=modelValue(saved.runtime,saved.model);
   if(kept&&nodeId===saved.nodeId&&!groups.some(g=>g.models.some(m=>m.value===kept)))groups.unshift({runtime:saved.runtime,label:saved.runtime,models:[{value:kept,name:saved.model}]});
@@ -60,21 +62,37 @@ export function assistantUI({api,getData,refreshState,create,unread,open,openSet
   }
   // The choices that depend on the changed one follow first; then the form saves itself.
   let editing=false;
-  form.addEventListener('change',()=>{editing=true;feedback.hidden=true;const {nodeId,model,effort}=form.elements;fill(nodeId.value,model.value,effort.value);});
+  const chosen=()=>JSON.stringify([form.elements.nodeId.value,form.elements.model.value,form.elements.effort.value]);
+  form.addEventListener('change',event=>{
+    editing=true;feedback.hidden=true;const saved=state(),{nodeId,model,effort}=form.elements;
+    // Back on the saved device, its model and effort come back with it.
+    if(event.target===nodeId&&nodeId.value===saved.nodeId)fill(saved.nodeId,modelValue(saved.runtime,saved.model),saved.effort||'');
+    else fill(nodeId.value,model.value,effort.value);
+  });
   const say=(node,text)=>{node.textContent=text;node.hidden=!text;};
   const saver=autoSave(form,async()=>{
-    const {nodeId,model,effort}=form.elements,[runtime,...rest]=model.value.split('|'),first=!state().configured;
+    const {nodeId,model,effort}=form.elements,[runtime,...rest]=model.value.split('|'),first=!state().configured,sent=chosen();
     if(first)say(feedback,t('Setting up…'));
     try{
-      getData().assistant=await api('/api/assistant',{method:'PUT',json:{nodeId:nodeId.value,runtime,model:rest.join('|'),effort:effort.value}});
-      editing=false;say(feedback,'');await refreshState({quiet:true});render();
+      const saved=await api('/api/assistant',{method:'PUT',json:{nodeId:nodeId.value,runtime,model:rest.join('|'),effort:effort.value}});
+      getData().assistant=saved;say(feedback,'');
+      // Something else was chosen meanwhile: it stays in the form and is saved next.
+      if(chosen()===sent)editing=false;
+      await refreshState({quiet:true});render();
     }catch(error){
       // The choice did not take: the form shows what is in force, with the reason below.
-      reset();say(feedback,t(error.message));return false;
+      if(chosen()===sent)reset();
+      say(feedback,t(error.message));return false;
     }
-  },{snapshot:()=>JSON.stringify([form.elements.nodeId.value,form.elements.model.value,form.elements.effort.value])});
+  },{snapshot:chosen});
   const rulesSaver=autoSave(rules,async()=>{
-    try{getData().assistant=await api('/api/assistant',{method:'PUT',json:{rules:rules.elements.rules.value}});shownRules=getData().assistant.rules;say(rulesFeedback,'');await refreshState({quiet:true});}
+    const area=rules.elements.rules,sent=area.value;
+    try{
+      // Lines added to the rules since they were shown here come back with the answer.
+      const saved=await api('/api/assistant',{method:'PUT',json:{rules:sent,base:shownRules??''}});
+      getData().assistant=saved;shownRules=saved.rules;if(area.value===sent&&area!==document.activeElement)area.value=saved.rules;
+      say(rulesFeedback,'');await refreshState({quiet:true});
+    }
     catch(error){say(rulesFeedback,t(error.message));return false;}
   });
 
@@ -88,10 +106,10 @@ export function assistantUI({api,getData,refreshState,create,unread,open,openSet
     const [tone,text]=!view.configured?['off','Not set up']:!worker?.online?['warn','Device offline']:now==='asking'?['warn','Waiting for your answer']:now==='running'?['ok','In progress']:['ok','Idle'];
     chip.className=`settings-chip ${tone}`;chip.textContent=t(text);openButton.hidden=!view.configured;rulesCard.hidden=!view.configured;
     // Drawn again only for something new, and never over a choice being made or words being typed.
-    const key=JSON.stringify([view,(getData().workers||[]).map(w=>[w.id,w.name,w.online,w.capabilities?.platformAssistant,usableRuntimes(w)])]);
+    const key=JSON.stringify([getLanguage(),view,(getData().workers||[]).map(w=>[w.id,w.name,w.online,w.capabilities?.platformAssistant,usableRuntimes(w)])]);
     if(key!==shown&&!editing&&!saver.busy()){shown=key;reset();}
     const area=rules.elements.rules;
     if(view.rules!==shownRules&&!rulesSaver.busy()&&area!==document.activeElement&&(shownRules===null||area.value.trim()===shownRules)){shownRules=view.rules;area.value=view.rules;rulesSaver.reset();}
   }
-  return {renderEntry,render,show(){shown='';say(feedback,'');say(rulesFeedback,'');render();}};
+  return {renderEntry,render,show(){shown='';if(!saver.busy())editing=false;say(feedback,'');say(rulesFeedback,'');render();}};
 }

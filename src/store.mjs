@@ -376,10 +376,11 @@ export class Store {
       this.timelineVersion = version;
     }
   }
-  /** When each chat last got something, from the display index alone: `${projectId}/${conversationId}` → time. */
+  /** When each chat last got something: `${projectId}/${conversationId}` → when Home received its newest message (a reply is
+   * displayed at the start of its turn, which can lie hours back). */
   latestChatTimes() {
     this.ensureChatKeys();
-    return new Map(this.db.prepare('SELECT project,chat,MAX(at) AS at FROM chat_keys GROUP BY project,chat').all().map(row=>[`${row.project}/${row.chat}`,row.at]));
+    return new Map(this.db.prepare('SELECT k.project,k.chat,m.received_at AS at FROM (SELECT project,chat,MAX(receipt) AS receipt FROM chat_keys GROUP BY project,chat) k JOIN room_message_receipts m ON m.seq=k.receipt').all().map(row=>[`${row.project}/${row.chat}`,row.at]));
   }
   chatWindow(projectId, conversationId, {before, after, through} = {}) {
     this.ensureChatKeys();
@@ -418,8 +419,9 @@ export class Store {
   receiptsAfter(projectId,after){return this.db.prepare("SELECT m.seq AS seq,COALESCE(NULLIF(json_extract(r.data,'$.conversationId'),''),m.project_id) AS conversationId,COALESCE(json_extract(r.data,'$.kind'),'')='summary' AS summary FROM room_message_receipts m JOIN records r ON r.kind='roomMessages' AND r.id=m.message_id WHERE m.project_id=? AND m.seq>? ORDER BY m.seq").all(projectId,after);}
   /** Phone notifications: the newest receipt of any project, and the messages after a cursor in arrival order. */
   latestReceiptSeq(){return this.db.prepare('SELECT COALESCE(MAX(seq),0) AS seq FROM room_message_receipts').get().seq;}
-  receiptsBefore(before,limit=200){return this.db.prepare("SELECT m.seq AS seq,r.data AS data FROM room_message_receipts m JOIN records r ON r.kind='roomMessages' AND r.id=m.message_id WHERE m.seq<? ORDER BY m.seq DESC LIMIT ?").all(before,limit).map(r=>({seq:r.seq,message:JSON.parse(r.data)}));}
-  receiptsSince(after,limit=200){return this.db.prepare("SELECT m.seq AS seq,r.data AS data FROM room_message_receipts m JOIN records r ON r.kind='roomMessages' AND r.id=m.message_id WHERE m.seq>? ORDER BY m.seq LIMIT ?").all(after,limit).map(r=>({seq:r.seq,message:JSON.parse(r.data)}));}
+  /** The messages before a cursor, newest first, of all projects or one. CROSS JOIN keeps the receipts as the outer loop, so a page reads only its own rows. */
+  receiptsBefore(before,limit=200,projectId=null){return this.db.prepare(`SELECT m.seq AS seq,r.data AS data FROM room_message_receipts m CROSS JOIN records r ON r.kind='roomMessages' AND r.id=m.message_id WHERE m.seq<? ${projectId?'AND m.project_id=? ':''}ORDER BY m.seq DESC LIMIT ?`).all(...(projectId?[before,projectId,limit]:[before,limit])).map(r=>({seq:r.seq,message:JSON.parse(r.data)}));}
+  receiptsSince(after,limit=200){return this.db.prepare("SELECT m.seq AS seq,r.data AS data FROM room_message_receipts m CROSS JOIN records r ON r.kind='roomMessages' AND r.id=m.message_id WHERE m.seq>? ORDER BY m.seq LIMIT ?").all(after,limit).map(r=>({seq:r.seq,message:JSON.parse(r.data)}));}
   /** Cards still waiting for the person (questions and permission requests), from a partial index of pending ones only. */
   pendingApprovals(){return this.db.prepare("SELECT data FROM records INDEXED BY records_pending_approvals WHERE kind='approvals' AND json_extract(data,'$.status')='pending' LIMIT 200").all().map(r=>JSON.parse(r.data));}
   /** The newest receipt of a project, from the index alone. */

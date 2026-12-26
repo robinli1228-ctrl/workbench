@@ -6,7 +6,7 @@ import { applyToQueuedWork } from './role-switch-policy.mjs';
 import { GroupConversations, conversationIdOf, conversationNotes } from './group-conversations.mjs';
 import { roleResponsibility } from './role-definition.mjs';
 import { deviceAccessFor } from './device-access.mjs';
-import { History } from './history.mjs';
+import { History, searchScope } from './history.mjs';
 import { tr } from './i18n.mjs';
 
 /**
@@ -18,9 +18,43 @@ export const ASSISTANT_PROJECT_ID = '00000000-0000-4000-8000-000000000002';
 export const ASSISTANT_ROLE_ID = `supervisor-${ASSISTANT_PROJECT_ID}`;
 export const isAssistantRun = run => run?.projectId === ASSISTANT_PROJECT_ID && run.roleSnapshot?.platformAssistant === true;
 
+/** The CLI sessions the assistant's turns run in. */
+const sessionsOf = db => new Set(db.listProject('roleSessions', ASSISTANT_PROJECT_ID).map(s => s.nativeSessionId).filter(Boolean));
+const OWNED = ['runs', 'tasks', 'approvals', 'roomMessages', 'coordinationRequests', 'roleSessions', 'conversationTasks', 'scheduledJobs', 'terminalSessions', 'nativeTurns', 'nativeCatalogEntries'];
+/** Whether what a share-link guest sent (path parts, query values or a JSON body) names the assistant, one of its records or its CLI session. */
+export function namesAssistant(db, value) {
+  const ids = new Set(), names = v => {
+    if (Array.isArray(v)) return v.some(names);
+    if (v && typeof v === 'object') return Object.entries(v).some(names);
+    if (typeof v !== 'string') return false;
+    if (v.length <= 400 && !/\s/.test(v)) for (const id of v.split(',')) if (id) ids.add(id);
+    return v.includes(ASSISTANT_PROJECT_ID);
+  };
+  if (names(value)) return true;
+  const sessions = sessionsOf(db);
+  const owned = record => Boolean(record) && (record.projectId === ASSISTANT_PROJECT_ID || sessions.has(record.sessionId) || Boolean(record.runId) && db.get('runs', record.runId)?.projectId === ASSISTANT_PROJECT_ID);
+  return [...ids].some(id => sessions.has(id) || OWNED.some(kind => owned(db.get(kind, id))));
+}
+/** What a guest is sent, without the assistant: its settings, its project, and the list entries of its project, turns and sessions. */
+export function withoutAssistant(db, value, depth = 4) {
+  const sessions = sessionsOf(db), runs = new Map();
+  const itsRun = id => { if (!runs.has(id)) runs.set(id, db.get('runs', id)?.projectId === ASSISTANT_PROJECT_ID); return runs.get(id); };
+  const hidden = v => Boolean(v) && typeof v === 'object' && (v.id === ASSISTANT_PROJECT_ID || (v.projectId ? v.projectId === ASSISTANT_PROJECT_ID : Boolean(v.runId) && itsRun(v.runId))
+    || [v.id, v.sessionId, v.nativeSessionId].some(id => sessions.has(id)));
+  const clean = (v, left) => {
+    if (Array.isArray(v)) { const kept = v.filter(item => !hidden(item)); return left > 1 ? kept.map(item => clean(item, left - 1)) : kept; }
+    if (!v || typeof v !== 'object' || !left) return v;
+    // Symbols too: a page state carries the identity of its cached summaries under one.
+    return Object.fromEntries(Reflect.ownKeys(v).filter(key => key !== ASSISTANT_PROJECT_ID && !(left === depth && key === 'assistant')).map(key => [key, typeof key === 'symbol' ? v[key] : clean(v[key], left - 1)]));
+  };
+  return clean(value, depth);
+}
+
 const LIVE_RUN = new Set(['queued', 'preparing', 'starting', 'running', 'waiting_user', 'stopping', 'reconciling']);
 const SESSION_TEXT = 16000, SESSION_MESSAGE = 4000;
 const one = (text, limit) => { const line = String(text || '').replace(/\s+/g, ' ').trim(); return line.length > limit ? `${line.slice(0, limit)}…` : line; };
+/** Between two parts of a long read everything else on Home gets its turn. */
+const rest = () => new Promise(resolve => setImmediate(resolve));
 const encode = value => Buffer.from(JSON.stringify(value)).toString('base64url');
 function decode(value) {
   try { const parsed = JSON.parse(Buffer.from(value, 'base64url').toString('utf8')); if (parsed && typeof parsed === 'object') return parsed; } catch {}
@@ -58,6 +92,10 @@ export class PlatformAssistant {
   /** Every choice in settings applies at once. The first one creates the assistant; later ones move or retune it. */
   async configure(input) {
     if (this.preparing) throw new Error(tr('assistant.preparing'));
+    this.preparing = true;
+    try { return await this.#apply(input); } finally { this.preparing = false; }
+  }
+  async #apply(input) {
     const nodeId = typeof input?.nodeId === 'string' ? input.nodeId : '', runtime = String(input?.runtime || '').trim(), model = String(input?.model || '').trim(), effort = String(input?.effort || '').trim() || null;
     // A CLI not checked lately is checked now, instead of asking the user to do it.
     if (this.online(nodeId) && this.db.get('workers', nodeId)?.runtimes?.some(r => r.type === runtime) && !runtimeReportFresh(this.db.get('workers', nodeId), runtime)) await this.refreshRuntimes(nodeId);
@@ -66,35 +104,38 @@ export class PlatformAssistant {
     if (worker.capabilities?.platformAssistant !== 1) throw new Error(tr('assistant.upgradeWorker', { device: worker.name || worker.id }));
     const old = this.role();
     if (old && (old.nodeId !== nodeId || old.runtime !== runtime) && this.busy()) throw new Error(tr('assistant.busy'));
-    this.preparing = true;
-    try {
-      const project = this.db.get('projects', ASSISTANT_PROJECT_ID) || this.db.createProject({ id: ASSISTANT_PROJECT_ID, name: tr('assistant.name') });
-      if (!project.assistant) this.db.put('projects', { ...project, systemConfig: true, assistant: true, folderName: 'workbench-assistant' });
-      if (!this.db.get('workspaces', `${ASSISTANT_PROJECT_ID}:${nodeId}`)) await this.projects.prepare(ASSISTANT_PROJECT_ID, nodeId);
-      // The device may have taken a while to make the folder; the conversation may have started work meanwhile.
-      if (old && (old.nodeId !== nodeId || old.runtime !== runtime) && this.busy()) throw new Error(tr('assistant.busy'));
-      const scope = permissionScopeIssue(worker, runtime, 'device') ? undefined : 'device';
-      const role = this.db.transaction(() => {
-        const current = this.role(), now = new Date().toISOString();
-        const saved = this.db.put('roles', withPermissionScope({ ...current, id: ASSISTANT_ROLE_ID, projectId: ASSISTANT_PROJECT_ID, name: current?.name || tr('assistant.name'), systemSupervisor: true, platformAssistant: true,
-          nodeId, runtime, model, effort, mode: 'workspace-write', autoApprove: true, repositoryId: null, instructions: '', responsibility: '', configured: true, enabled: true, revision: (current?.revision || 0) + 1, updatedAt: now }, scope));
-        this.db.put('projects', { ...this.db.get('projects', ASSISTANT_PROJECT_ID), supervisorNodeId: nodeId, supervisorRoleId: ASSISTANT_ROLE_ID });
-        return current ? applyToQueuedWork(this.db, current, saved) : saved;
-      });
-      this.change();
-      return { ...this.view(), revision: role.revision };
-    } finally { this.preparing = false; }
+    const project = this.db.get('projects', ASSISTANT_PROJECT_ID) || this.db.createProject({ id: ASSISTANT_PROJECT_ID, name: tr('assistant.name') });
+    if (!project.assistant) this.db.put('projects', { ...project, systemConfig: true, assistant: true, folderName: 'workbench-assistant' });
+    if (!this.db.get('workspaces', `${ASSISTANT_PROJECT_ID}:${nodeId}`)) await this.projects.prepare(ASSISTANT_PROJECT_ID, nodeId);
+    // The device may have taken a while to make the folder; the conversation may have started work meanwhile.
+    if (old && (old.nodeId !== nodeId || old.runtime !== runtime) && this.busy()) throw new Error(tr('assistant.busy'));
+    const scope = permissionScopeIssue(worker, runtime, 'device') ? undefined : 'device';
+    const role = this.db.transaction(() => {
+      const current = this.role(), now = new Date().toISOString();
+      const saved = this.db.put('roles', withPermissionScope({ ...current, id: ASSISTANT_ROLE_ID, projectId: ASSISTANT_PROJECT_ID, name: current?.name || tr('assistant.name'), systemSupervisor: true, platformAssistant: true,
+        nodeId, runtime, model, effort, mode: 'workspace-write', autoApprove: true, repositoryId: null, instructions: '', responsibility: '', configured: true, enabled: true, revision: (current?.revision || 0) + 1, updatedAt: now }, scope));
+      this.db.put('projects', { ...this.db.get('projects', ASSISTANT_PROJECT_ID), supervisorNodeId: nodeId, supervisorRoleId: ASSISTANT_ROLE_ID });
+      return current ? applyToQueuedWork(this.db, current, saved) : saved;
+    });
+    this.change();
+    return { ...this.view(), revision: role.revision };
   }
   /** Work that has started or waits for its turn keeps its device and CLI. */
   busy() {
     return this.db.activeRuns().some(r => r.projectId === ASSISTANT_PROJECT_ID && LIVE_RUN.has(r.status))
       || this.db.chatTasks(['ready', 'in_progress']).some(t => t.projectId === ASSISTANT_PROJECT_ID);
   }
-  /** The rules the user set. Memory organizing adds to them from this conversation, as with any project's notes. */
-  saveRules(text) {
-    if (!this.db.get('projects', ASSISTANT_PROJECT_ID)) throw new Error(tr('assistant.notConfigured'));
-    if (typeof text !== 'string' || text.length > 4000) throw new Error(tr('assistant.rulesTooLong'));
-    this.db.put('projects', { ...this.db.get('projects', ASSISTANT_PROJECT_ID), description: text.trim(), updatedAt: new Date().toISOString() });
+  /** The rules the user set. Memory organizing adds to them from this conversation, as with any project's notes; lines
+   * added since the page read them (`base`) stay. */
+  saveRules(text, base) {
+    const project = this.db.get('projects', ASSISTANT_PROJECT_ID), now = project?.description || '';
+    if (!project) throw new Error(tr('assistant.notConfigured'));
+    if (typeof text !== 'string') throw new Error(tr('assistant.rulesTooLong'));
+    const known = typeof base === 'string' && base !== now ? new Set([...base.split('\n'), ...text.split('\n')].map(line => line.trim())) : null;
+    const added = known ? now.split('\n').filter(line => line.trim() && !known.has(line.trim())) : [];
+    const rules = [text.trim(), ...added].filter(Boolean).join('\n');
+    if (rules.length > 4000) throw new Error(tr('assistant.rulesTooLong'));
+    this.db.put('projects', { ...project, description: rules, updatedAt: new Date().toISOString() });
     this.change(); return this.view();
   }
 
@@ -183,7 +224,7 @@ export class PlatformAssistant {
     if (!scopes.length && chat) throw new Error(projectName ? tr('wbCli.nativeHistoryChat', { chats: this.#chats(chosen[0].id).map(c => c.title).join(', ') || '-' }) : tr('assistant.chatNotFound', { chat }));
     return scopes;
   }
-  #search(projectName, chatName, { query = '', cursor, limit = 30, steps, ...filters }) {
+  async #search(projectName, chatName, { query = '', cursor, limit = 30, steps, ...filters }) {
     const scopes = this.#scopes(projectName, chatName);
     if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) throw new Error(tr('history.limitMustBeIntegerFrom', { maximum: 100 }));
     if (!String(query).trim() && !steps && !cursor) return this.#latest(scopes, { limit, ...filters });
@@ -194,6 +235,7 @@ export class PlatformAssistant {
     const history = new History(once, { index: this.historyIndex }), items = []; let more = false, note = null, answered = false, failure = null;
     for (const { project, chat } of scopes) {
       let found;
+      await rest();
       // A role filter names a role some projects do not have; those simply have no hits. No project having it is an error.
       try { found = history.search(project.id, { query, limit, steps, ...filters, conversationId: chat.id }); answered = true; } catch (error) { if (!filters.role) throw error; failure = error; continue; }
       more ||= Boolean(found.nextCursor); note ||= found.note || null;
@@ -203,26 +245,28 @@ export class PlatformAssistant {
     items.sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
     return { items: items.slice(0, limit), more: more || items.length > limit, ...(note ? { note } : {}) };
   }
-  /** The newest messages of the chosen chats, read back from the last one Home received, never the whole history. */
-  #latest(scopes, { limit, role, file, since, until }) {
-    const chats = new Map(scopes.map(({ project, chat }) => [`${project.id}/${chat.id}`, { project: project.name, chat: chat.title }]));
-    const names = [].concat(role || []).map(name => String(name).trim().toLowerCase()), human = names.some(name => ['user', 'human', 'me', '\u6211', '\u7528\u6237'].includes(name));
-    const known = new Set(scopes.flatMap(({ project }) => this.#roles(project.id).map(r => r.name.toLowerCase())));
-    if (names.length && !human && !names.some(name => known.has(name))) throw new Error(tr('history.roleNotFound', { name: names.join(', ') }));
+  /** The newest messages of the chosen chats, read back from the last one Home received until there are enough. */
+  async #latest(scopes, { limit, ...filters }) {
+    const chats = new Map(), projects = new Map(scopes.map(({ project }) => [project.id, project])), tests = new Map(); let failure = null;
+    // As with words: a role some projects do not have simply said nothing there; no project having it is an error.
+    for (const id of projects.keys()) { try { tests.set(id, searchScope(this.db, id, filters)); } catch (error) { if (!filters.role) throw error; failure = error; } }
+    if (!tests.size && failure) throw failure;
+    for (const { project, chat } of scopes) if (tests.has(project.id)) chats.set(`${project.id}/${chat.id}`, { project: project.name, chat: chat.title });
+    const since = [...tests.values()][0]?.from ?? null, only = tests.size === 1 ? [...tests.keys()][0] : null;
     const items = []; let before = Number.MAX_SAFE_INTEGER, more = false;
-    for (let round = 0; round < 25 && !more; round++) {
-      const rows = this.db.receiptsBefore(before, 200);
+    while (!more) {
+      const rows = this.db.receiptsBefore(before, 200, only);
       if (!rows.length) break;
       before = rows.at(-1).seq;
       for (const { message: m } of rows) {
-        const at = m.createdAt || '', place = m.visibility === 'internal' ? null : chats.get(`${m.projectId}/${conversationIdOf(m)}`);
-        if (!place || since && at < since || until && at > until || file && !String(m.text || '').includes(file)) continue;
-        if (names.length && !(m.sender === 'human' ? human : names.includes(String(m.senderName || '').toLowerCase()))) continue;
+        const at = m.createdAt || '', place = m.visibility === 'internal' ? null : chats.get(`${m.projectId}/${conversationIdOf(m)}`), test = place && tests.get(m.projectId);
+        if (!place || !test.when(at) || !test.mentions(m.text) || !test.saidBy(m)) continue;
         if (items.length === limit) { more = true; break; }
         items.push({ ...place, id: m.id, ...(m.runId ? { runId: m.runId } : {}), author: m.senderName || m.sender || null, ...(m.sender === 'human' && !m.guest && !m.scheduledJobId ? { user: true } : {}), createdAt: at, summary: one(m.text, 200) });
       }
       // Messages arrive in order of time but for a reconnecting device's; a day's margin covers those.
-      if (since && Date.parse(rows.at(-1).message.createdAt) < Date.parse(since) - 86400000) break;
+      if (since !== null && Date.parse(rows.at(-1).message.createdAt) < since - 86400000) break;
+      await rest();
     }
     return { items, more };
   }
@@ -246,6 +290,6 @@ export class PlatformAssistant {
     }
     for (const line of lines) if (line.from === 'tools') line.text = countNames(line.text);
     const older = first > 0 && rows[first]?.id ? { page: at, before: rows[first].id } : page.nextCursor ? { page: page.nextCursor } : null;
-    return { session: entry.title || entry.sessionId, id: entry.sessionId, device: this.#device(entry.nodeId), cli: entry.runtime, folder: entry.workspace || null, messages: lines, nextCursor: older ? encode(older) : null };
+    return { session: entry.title || entry.sessionId, id: entry.sessionId, device: this.#device(entry.nodeId), cli: entry.runtime, folder: entry.workspace || null, messages: lines, nextCursor: older ? encode(older) : null, ...(!lines.length && page.notice ? { note: page.notice } : {}) };
   }
 }

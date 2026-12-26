@@ -68,7 +68,7 @@ import {folderAccessFor,nativeFolderAccess,FolderPreparations,runOpenablePath} f
 import { CredentialStore, Hosting } from './hosting.mjs';
 import { ProjectAdmin } from './project-admin.mjs';
 import { DeviceAdmin } from './device-admin.mjs';
-import { PlatformAssistant, isAssistantRun, ASSISTANT_PROJECT_ID, ASSISTANT_ROLE_ID } from './platform-assistant.mjs';
+import { PlatformAssistant, isAssistantRun, namesAssistant, withoutAssistant, ASSISTANT_PROJECT_ID, ASSISTANT_ROLE_ID } from './platform-assistant.mjs';
 import { TokenUsage, createTokenUsageBackgroundCollector } from './token-usage.mjs';
 import { Attachments, AttachmentTransfers } from './attachments.mjs';
 import { ExecutionPlans, schedulingRules } from './execution-plans.mjs';
@@ -134,6 +134,7 @@ function shareScope(input) {
   }
   if(input?.kind==='native'){
     const nodeId=shareText(input.nodeId),runtime=shareText(input.runtime,32),sessionId=shareText(input.sessionId),entryId=shareText(input.entryId);
+    if(namesAssistant(db,[sessionId,entryId]))throw new Error(tr('assistant.ownerOnly'));
     if(!nodeId||!runtime||!(sessionId||entryId))throw new Error(tr('home.shareOptionsInvalid'));
     return {kind:'native',nodeId,runtime,...(sessionId?{sessionId}:{}),...(entryId?{entryId}:{}),title:shareText(input.title,120)||''};
   }
@@ -244,7 +245,7 @@ const queries = new Map();
 let deviceTransport=null;
 const cliRecovery=new CliRecoveryHome({db,query:workerQuery,online:id=>online(id),change:()=>{change();scheduleChatSoon();}});
 rooms.nativeRecoveryReason=(task,checked)=>cliRecovery.scheduleReason(task,checked);
-const workspaceFeed = new WorkspaceStateFeed();
+const workspaceFeed = new WorkspaceStateFeed(), guestFeed = new WorkspaceStateFeed();
 const roleSwitches=new RoleSwitches(db);
 const roleSwitchRuntime=new RoleSwitchRuntime({db,switches:roleSwitches,query:workerQuery,dispatch,change:()=>change(),
   stopRun:(runId,commandId)=>{const run=db.requestStop(runId,commandId);dispatch(run.nodeId);}});
@@ -665,10 +666,6 @@ async function projectAgentsMd(projectId) {
 }
 /** A share-link guest (marked by the gateway) never reaches the assistant, which holds the highest rights on every device. */
 const isGuest = req => Boolean(req.headers['x-workbench-guest']);
-function namesAssistant(text) {
-  return text.includes(ASSISTANT_PROJECT_ID) || /^\/api\/assistant(\/|$|\s)/.test(text)
-    || text.split(/[\/\s]/).some(id => id && ['runs', 'tasks', 'approvals'].some(kind => db.get(kind, id)?.projectId === ASSISTANT_PROJECT_ID));
-}
 async function body(req, limit = 128000) {
   // Bytes are joined before decoding: a character split across two network chunks would otherwise turn into garbage.
   const chunks = []; let bytes = 0;
@@ -676,7 +673,7 @@ async function body(req, limit = 128000) {
   const raw = Buffer.concat(chunks).toString('utf8');
   if (raw.length > limit) throw new Error(tr('home.requestTooLarge'));
   const value = raw ? JSON.parse(raw) : {};
-  if (isGuest(req) && namesAssistant(JSON.stringify(value))) throw new Error(tr('assistant.ownerOnly'));
+  if (isGuest(req) && namesAssistant(db, value)) throw new Error(tr('assistant.ownerOnly'));
   return value;
 }
 /** The page files Home serves, by URL path; also the set the service-worker fingerprint covers. */
@@ -760,7 +757,7 @@ async function staticFingerprint(files) {
   fingerprintCache = { key, value: hash.digest('hex').slice(0, 12) };
   return fingerprintCache.value;
 }
-function json(res, data, status = 200) { res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(data)); }
+function json(res, data, status = 200) { if (res.guest) data = withoutAssistant(db, data); res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(data)); }
 /** Path checks and file reads are both done by the target Worker; Home does not probe the remote filesystem. */
 function workerQuery(run, action, path, timeout = 10000) {
   if(fsFenced(run.nodeId)&&isFileQuery(action))throw Object.assign(new Error(tr('worker.fsStalled')),{code:'worker_fs_stalled'});
@@ -869,9 +866,13 @@ function findNativeSession(id){
   return found?{...found,nodeId,runtime}:null;
 }
 /** One page of a session's transcript as the Sessions page reads it. */
-function readNativeSessionPage(entry,cursor=null){
+async function readNativeSessionPage(entry,cursor=null){
+  const {nodeId,runtime,sessionId}=entry,stored=()=>nativeTurns.switches.historyPage({nodeId,runtime,sessionId},{cursor:cursor?.startsWith('home-turns:')?cursor:null});
+  if(cursor?.startsWith('home-turns:'))return stored()||{messages:[]};
   if(!online(entry.nodeId))throw new Error(tr('assistant.sessionUnreadable',{device:db.get('workers',entry.nodeId)?.name||entry.nodeId}));
-  return workerQuery({nodeId:entry.nodeId},'native_session',{runtime:entry.runtime,sessionId:entry.sessionId,scope:'all',record:entry,managedSessions:[],adoptedSessions:[],historyPage:true,toolPreview:db.get('workers',entry.nodeId)?.capabilities?.nativeToolDetails===1,cursor},30000);
+  const page=await workerQuery({nodeId},'native_session',{runtime,sessionId,scope:'all',record:entry,managedSessions:[],adoptedSessions:[],historyPage:true,toolPreview:db.get('workers',nodeId)?.capabilities?.nativeToolDetails===1,cursor},30000);
+  // A CLI whose transcript cannot be read leaves the turns Home kept itself.
+  return page?.previewAvailable===false?stored()||page:page;
 }
 /** wb history --sessions: sessions whose text has the words, or the latest ones the Sessions page created (their time comes
  * from the last catalog read and the newest page turns, so listing them asks no device). */
@@ -953,7 +954,10 @@ const server = http.createServer(async (req, res) => {
         if (!workerOk) return json(res, { error: tr('home.agentToolsOnlyAllowedThrough') }, 401);
       } else if (apiToken && !userOk) return json(res, { error: tr('home.accessTokenRequired') }, 401);
       if (req.headers.origin && new URL(req.headers.origin).host !== req.headers.host) return json(res, { error: tr('home.crossSiteRequestRejected') }, 403);
-      if (isGuest(req) && namesAssistant([pathname, ...url.searchParams.values()].join(' '))) return json(res, { error: tr('assistant.ownerOnly') }, 403);
+      if (isGuest(req)) {
+        if (/^\/api\/assistant(\/|$)/.test(pathname) || namesAssistant(db, [...pathname.split('/'), ...url.searchParams.values()])) return json(res, { error: tr('assistant.ownerOnly') }, 403);
+        res.guest = true;
+      }
       if(await remoteAccessSettings.handle(req,res,pathname))return;
       if(pathname==='/api/platform/version'&&req.method==='GET')return json(res,{instances:softwareInventory()});
       // The complete setup guide from docs/, for reading on the page or copying to an AI assistant; no state involved.
@@ -1076,12 +1080,12 @@ const server = http.createServer(async (req, res) => {
             scope.window={...chatPage,detailTaskId:url.searchParams.get('detailTaskId'),detailRunId:url.searchParams.get('detailRunId')};
           }
         }
-        const state=snapshot(scope);
+        const state=res.guest?withoutAssistant(db,snapshot(scope),2):snapshot(scope);
         if(chatPage){
           state.chatPage=chatPage;
           state.fullHistory=!scope.window;
         }
-        const view=workspace?workspaceFeed.read(state,url.searchParams.get('projectId'),url.searchParams.get('cursor'),url.searchParams.get('conversationId')):state;
+        const view=workspace?(res.guest?guestFeed:workspaceFeed).read(state,url.searchParams.get('projectId'),url.searchParams.get('cursor'),url.searchParams.get('conversationId')):state;
         return await sendBufferedResponse(req,res,Buffer.from(JSON.stringify(view)),{ 'Content-Type':'application/json; charset=utf-8', 'Cache-Control':'no-store' });
       }
       if((pathname.includes('native-')||/^\/api\/agent\/side-asks\/[^/]+\/[^/]+$/.test(pathname)||/^\/api\/projects\/[^/]+\/(?:messages|runs)\/[^/]+\/side$/.test(pathname))&&await nativeTurns.http(req,res,{pathname,url,json,body}))return;
@@ -1374,7 +1378,7 @@ const server = http.createServer(async (req, res) => {
       // Settings → Assistant: every choice applies at once; the first creates it.
       if (pathname === '/api/assistant' && req.method === 'GET') return json(res,assistant.view());
       if (pathname === '/api/assistant' && req.method === 'PUT') {
-        const b=await body(req),result=Object.hasOwn(b,'rules')?assistant.saveRules(b.rules):await assistant.configure(b);
+        const b=await body(req),result=Object.hasOwn(b,'rules')?assistant.saveRules(b.rules,b.base):await assistant.configure(b);
         scheduleChat();return json(res,result);
       }
       if (pathname === '/api/hosting/accounts' && req.method === 'POST') {
