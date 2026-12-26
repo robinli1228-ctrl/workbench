@@ -70,6 +70,8 @@ export function createGateway({ config, auth, readHomeToken }) {
 
   const server = http.createServer(async (req, res) => {
     try {
+      // Node 只保留前 1000 个请求头，超出的会被悄悄丢掉，访客标记和内容长度都可能因此丢失；正常浏览器只有几十个。
+      if (req.rawHeaders.length > 400) { res.shouldKeepAlive = false; return json(res, 431, { error: '请求头过多' }); }
       const publicOrigin = new URL(config.publicOrigin), home = new URL(config.homeUrl);
       // 别的网站上点开的链接是跨站的顶层导航（GET），要放行，分享链接正是这样被打开的；跨站的其他读取和所有写请求仍拒绝。
       const navigation = ['GET', 'HEAD'].includes(req.method) && req.headers['sec-fetch-mode'] === 'navigate';
