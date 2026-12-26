@@ -4,7 +4,7 @@ import { readFile, stat, writeFile, mkdir, rename, rm } from 'node:fs/promises';
 import { DEVICE_COPY_BYTES, DEVICE_TEXT_BYTES } from './device-access.mjs';
 import { loadTurnContext } from './turn-context.mjs';
 import { agentRequest } from './agent-bridge.mjs';
-import { setupCatalog, platformHistory } from './setup-tools.mjs';
+import { setupCatalog, platformHistory, relayWords } from './setup-tools.mjs';
 import { conversationTask, helpText, historySearchInput, memorySearchInput, chatPost, noteArgs, callRole, waitForRole, requestDelivery, parseDeliveryArgs } from './wb-tools.mjs';
 import { tr } from './i18n.mjs';
 import { traditionalInput, traditionalRecord } from './input-language.mjs';
@@ -28,6 +28,17 @@ function sessionOptions(args) {
   return values;
 }
 
+/** wb call for the assistant: the user's words for one numbered item. */
+export function assistantCallInput(args) {
+  const values={};
+  for(let i=0;i<args.length;i+=2){
+    const key={'--item':'item','--text':'text','--file':'file'}[args[i]];
+    if(!key||args[i+1]===undefined||values[key]!==undefined)throw new Error(tr('assistantReports.relayUsage'));
+    values[key]=args[i+1];
+  }
+  if(values.item===undefined||(values.text===undefined)===(values.file===undefined))throw new Error(tr('assistantReports.relayUsage'));
+  return values;
+}
 /** wb history for the assistant: --tasks, --sessions, read ID, or a search over every project (one with --project). */
 export function assistantHistoryInput(args) {
   const usage='assistant.historyUsage',rest=[...args];
@@ -209,6 +220,7 @@ export async function main(argv = process.argv.slice(2)) {
       const {requestId,commit,summary,...options}=parseDeliveryArgs(tail);
       return out(await requestDelivery(requestId,commit,summary,options));
     }
+    if (cmd === 'call' && assistant) return out(await relayWords(assistantCallInput(tail)));
     if (cmd === 'call') {
       const values = {}, flags = { '--role': 'role', '--kind': 'kind', '--request-id': 'requestId', '--text': 'text', '--file':'file', '--delivery-id': 'deliveryId','--source-sync-batch-id':'sourceSyncBatchId',
         '--task':'task','--goal':'goal','--scope':'scope','--input':'input','--return':'returns' };

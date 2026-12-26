@@ -26,6 +26,7 @@ import {RoleDiscussions} from './role-discussions.mjs';
 import {ProactiveFollowup,followupFor,privateFollowup} from './proactive-followup.mjs';
 import {legacyContinuationFeedback,waitQueueKey} from './coordination-wait.mjs';
 import {turnCalls,turnOrder} from './turn-calls.mjs';
+import {ASSISTANT_PROJECT_ID,ASSISTANT_ROLE_ID} from './assistant-matters.mjs';
 
 const now = () => new Date().toISOString();
 
@@ -112,7 +113,7 @@ export class Rooms {
     return this.db.transaction(()=>{
       const role=conversationRole(this.db,conversationId,this.db.get('roles',roleId));
       if(role?.projectId!==projectId||role.archivedAt||!role.enabled||!isRoleConfigured(role))throw new Error(tr('rooms.roleDisabled2'));
-      if(!['repair','peer','assignment','proactive_followup','call_outcome','task_return','task_start','stall_check'].includes(source?.kind))throw new Error(tr('rooms.projectNotFound'));
+      if(!['repair','peer','assignment','proactive_followup','call_outcome','task_return','task_start','stall_check','assistant_report'].includes(source?.kind))throw new Error(tr('rooms.projectNotFound'));
       const fingerprint=JSON.stringify({projectId,roleId,text,source,sourceInputs,execution,...(conversationId!==projectId?{conversationId}:{})}),prior=this.db.get('roomMessages',id);
       if(prior){if(prior.fingerprint!==fingerprint)throw new Error(tr('rooms.projectNotFound'));return prior;}
       const task=this.db.createTask({projectId,title:text.slice(0,80),prompt:text,model:role.model,mode:role.mode});
@@ -124,12 +125,27 @@ export class Rooms {
         ...(source.kind==='repair'?{sourceConflictId:source.conflictId,sourceConflictGeneration:source.generation,sourceConflictAssignmentId:source.assignmentId}:{}),
         ...(source.kind==='peer'?{sourceConflictPeerId:source.conflictId}:{}),
         ...(source.kind==='assignment'?{sourceConflictAssignmentRequestId:source.conflictId}:{})});
-      const platform=['proactive_followup','call_outcome','task_return','task_start','stall_check'].includes(source.kind);
+      const platform=['proactive_followup','call_outcome','task_return','task_start','stall_check','assistant_report'].includes(source.kind);
       const message=this.db.put('roomMessages',{id,projectId,conversationId,sender:'system',senderName:platform?'Workbench':tr('sourceSync.systemName'),kind:platform?source.kind:'source_conflict',text,taskIds:[task.id],source,fingerprint,createdAt:now(),
-        ...(source.kind==='proactive_followup'?{visibility:'internal',proactiveFollowup:source.context}:['call_outcome','task_return','task_start','stall_check'].includes(source.kind)?{visibility:'internal'}:{} )});
+        ...(source.kind==='proactive_followup'?{visibility:'internal',proactiveFollowup:source.context}:['call_outcome','task_return','task_start','stall_check','assistant_report'].includes(source.kind)?{visibility:'internal'}:{} )});
       this.touch(projectId,conversationId);return message;
     });
   }
+
+  /** What the platform says for the assistant in its conversation without a turn (a question of a role, a report in the fixed form). */
+  assistantNotice({id,text,internal=false}) {
+    const role=this.db.get('roles',ASSISTANT_ROLE_ID),projectId=role.projectId;
+    const message=this.db.put('roomMessages',{id,projectId,conversationId:projectId,sender:'agent',senderName:role.name,roleId:role.id,kind:'assistant_notice',text,replyToId:null,taskIds:[],...(internal?{visibility:'internal'}:{}),createdAt:now()});
+    this.touch(projectId,projectId);return message;
+  }
+  /** What the user said there that needs no turn: an answer a rule placed, or a message no turn could take. */
+  assistantHeard({id,text,replyToId=null,via=null}) {
+    const prior=this.db.get('roomMessages',id);if(prior)return prior;
+    const projectId=this.db.get('roles',ASSISTANT_ROLE_ID).projectId;
+    const message=this.db.put('roomMessages',{id,projectId,conversationId:projectId,sender:'human',senderName:this.#ownerName(),text,attachments:[],replyToId,taskIds:[],...(via?{via}:{}),createdAt:now()});
+    this.touch(projectId,projectId);return message;
+  }
+  #ownerName(){return String(this.db.get('settings','main')?.ownerName||'').trim()||tr('rooms.me');}
 
   /**
    * The chat's latest final reply of a role, when it is from the last 30 minutes and that role can take work now: an
@@ -277,7 +293,7 @@ export class Rooms {
   }
 
   /** The message and the execution records of all recipient roles are committed together; resending does not dispatch again. */
-  post(projectId, { clientMessageId, text = '', replyToId = null, attachmentIds = [], targetRoleId = null, scheduledJobId = null, conversationId, guestName = null }) {
+  post(projectId, { clientMessageId, text = '', replyToId = null, attachmentIds = [], targetRoleId = null, scheduledJobId = null, conversationId, guestName = null, guest: shared = false, via = null, relay = null }) {
     conversationId=resolveConversationId(this.db,projectId,conversationId);
     if (typeof clientMessageId !== 'string' || !/^[a-zA-Z0-9_-]{1,100}$/.test(clientMessageId)) throw new Error(tr('rooms.invalidMessageId'));
     if (typeof text !== 'string' || (!text.trim() && !attachmentIds.length) || text.length > 12000) throw new Error(tr('rooms.enterTextAddAttachmentText'));
@@ -287,6 +303,8 @@ export class Rooms {
     return this.db.transaction(() => {
       const prior = this.db.get('roomMessages', clientMessageId);
       if (prior) { if (prior.fingerprint !== fingerprint) throw new Error(tr('rooms.messageIdConflictsWithDifferent')); return prior; }
+      // In the assistant's conversation everything is for the assistant: a name after @ there is a role somewhere else.
+      if (projectId === ASSISTANT_PROJECT_ID) targetRoleId ||= ASSISTANT_ROLE_ID;
       if (!this.db.get('projects', projectId)) throw new Error(tr('rooms.projectNotFound2'));
       // Without @ or a quote, a message answers the role that replied last (within 30 minutes), as a quote of that reply would.
       if(!replyToId&&!targetRoleId&&!scheduledJobId&&!mentionNames(text).length)replyToId=this.implicitReply(projectId,conversationId);
@@ -355,8 +373,8 @@ export class Rooms {
       });
       // A timed reminder is set by a role, not typed by the user, and says so where it appears.
       // A guest on a share link signs with the name they typed; the owner's messages carry the user name from Basic Settings.
-      const guest = !scheduledJobId && typeof guestName === 'string' && guestName.trim() ? guestName.trim().slice(0, 32) : null;
-      const message = this.db.put('roomMessages', { id: clientMessageId, projectId, conversationId, sender: 'human', senderName: scheduledJobId ? tr('scheduledJobs.reminderSender') : guest || String(this.db.get('settings', 'main')?.ownerName || '').trim() || tr('rooms.me'), ...(guest ? { guest: true } : {}), ...(scheduledJobId ? { scheduledJobId } : {}), text, attachments, replyToId, taskIds, broadcast: broadcast || undefined, createdAt: now(), fingerprint });
+      const guest = scheduledJobId ? null : typeof guestName === 'string' && guestName.trim() ? guestName.trim().slice(0, 32) : shared ? tr('rooms.guest') : null;
+      const message = this.db.put('roomMessages', { id: clientMessageId, projectId, conversationId, sender: 'human', senderName: scheduledJobId ? tr('scheduledJobs.reminderSender') : guest || this.#ownerName(), ...(guest ? { guest: true } : {}), ...(via ? { via } : {}), ...(relay ? { relay } : {}), ...(scheduledJobId ? { scheduledJobId } : {}), text, attachments, replyToId, taskIds, broadcast: broadcast || undefined, createdAt: now(), fingerprint });
       if(!project.systemConfig||project.assistant)new ConversationContext(this.db).enqueue(projectId,conversationId);
       this.touch(projectId,conversationId);
       return message;

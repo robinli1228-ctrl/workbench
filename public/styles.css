@@ -5021,3 +5021,13 @@ body[data-workspace-view="settings"] #native-session-content { display: none; }
 }
 /* Its conversation has one role and no repositories: nothing to add, sync, bind or address there. */
 body[data-assistant][data-navigation-mode="groups"] :is(#add-role-sidebar, #connection-note, .role-device-management, .chat-recipient-list) { display: none; }
+/* Settings → Assistant → WeChat: the code to scan sits in its row; it needs a white ground in every theme. */
+#settings-page .assistant-wechat-login { align-items: flex-start; padding-block: 16px; }
+#settings-page .assistant-wechat-login [hidden] { display: none; }
+#settings-page .assistant-wechat-login .settings-row-value { justify-content: flex-start; }
+#assistant-wechat-qr { width: 188px; height: 188px; padding: 8px; border: 1px solid #e6e8ef; border-radius: 12px; background: #fff; }
+#assistant-wechat-qr.is-scanned { opacity: .35; }
+#settings-page #assistant-wechat-code { flex: none; width: 220px; letter-spacing: .12em; }
+/* The user's words passed on by the assistant: a small headset after the name. */
+.chat-relay { display: inline-flex; margin-left: 5px; vertical-align: -2px; color: #4f5bce; }
+.chat-relay svg { width: 14px; height: 14px; stroke-width: 2.2; }

@@ -6,7 +6,7 @@ import { request as httpsRequest } from 'node:https';
 import { tr } from './i18n.mjs';
 
 // Paths a role's wb command may reach; Home re-checks each request against the run and its role.
-const allowed = new Set(['/api/agent/conversation-tasks', '/api/agent/setup/catalog', '/api/agent/platform-history', '/api/agent/timers', '/api/agent/run-finish', '/api/agent/note', '/api/agent/calls', '/api/agent/wait', '/api/agent/deliveries', '/api/agent/deliveries/review', '/api/agent/history/search', '/api/agent/history/read', '/api/agent/sessions/current', '/api/agent/conversation/summary', '/api/agent/memory/search', '/api/agent/device-read', '/api/agent/device-write', '/api/agent/device-run', '/api/agent/native-memory/search','/api/agent/native-device-read', '/api/agent/native-device-write', '/api/agent/native-device-run', '/api/agent/native-history',
+const allowed = new Set(['/api/agent/conversation-tasks', '/api/agent/setup/catalog', '/api/agent/platform-history', '/api/agent/platform-relay', '/api/agent/timers', '/api/agent/run-finish', '/api/agent/note', '/api/agent/calls', '/api/agent/wait', '/api/agent/deliveries', '/api/agent/deliveries/review', '/api/agent/history/search', '/api/agent/history/read', '/api/agent/sessions/current', '/api/agent/conversation/summary', '/api/agent/memory/search', '/api/agent/device-read', '/api/agent/device-write', '/api/agent/device-run', '/api/agent/native-memory/search','/api/agent/native-device-read', '/api/agent/native-device-write', '/api/agent/native-device-run', '/api/agent/native-history',
   '/api/agent/discussions', '/api/agent/source-sync']);
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 

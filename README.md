@@ -65,6 +65,8 @@ These are example assignments, not fixed vendor roles. Any supported CLI can tak
 
 The assistant sits above both lists. In one conversation it looks up every group chat, session, task, project's notes and files on any device, and gives you advice. Choose its device, CLI and model under Settings → Assistant, where you also keep the rules it follows. It has full access to every device, so only the owner can use it; share links never reach it.
 
+Connect WeChat there by scanning a code, and the same conversation continues on your phone. The assistant then tells you what matters by itself: questions that wait for you (answer with a letter such as `4A`), failures nobody picked up, long work that is finished, and one daily summary of the rest. Say something about a numbered item and it passes your words on to that chat or session.
+
 ### Collaborate in a project group chat
 
 Keep requirements, assignments, discussion, and final results together. Use direct mentions, manager coordination, role consultations, or whole-task transfers to decide who works next.

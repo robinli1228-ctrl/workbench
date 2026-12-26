@@ -5,6 +5,7 @@ import {conversationIdOf,resolveConversationId,assertConversationRecord} from '.
 import {placeAtStart,queueKey} from './rooms.mjs';
 import {SessionQueue} from './session-queue.mjs';
 import {privateFollowup} from './proactive-followup.mjs';
+import {isEventTurn} from './assistant-matters.mjs';
 
 /** Roles whose running turn can take a queued message without being interrupted: resident Claude (next step) and Codex (turn/steer). */
 const SUPPLEMENT_RUNTIMES=new Set(['claude','codex']);
@@ -94,10 +95,11 @@ export class RoleSteering {
       const run=active.length===1?active[0]:null;
       const takes=run&&run.status==='running'&&run.roleSessionId&&!run.discussionDeliveryId&&!run.switchOperationId&&!run.diagnosis&&!run.stopRequested
         // A user's message must be answered by a turn whose reply is posted to the chat: not a private follow-up, an explicitly
-        // published collaboration turn, a background follow-up, a handoff wait or a read-only review. A role's correction
+        // published collaboration turn, a background follow-up, a handoff wait, a read-only review or a turn in which the
+        // platform has the assistant write a report. A role's correction
         // needs no answer of its own, so it goes into any working turn except the platform's own background follow-ups.
         &&(byRole?!run.backgroundFollowup&&!privateFollowup(this.db,run)
-          :!run.explicitPublish&&!run.backgroundFollowup&&!run.handoffWait&&!run.execution?.purpose&&!privateFollowup(this.db,run)&&!message.attachments?.length&&!String(message.text||'').trimStart().startsWith('/'))
+          :!run.explicitPublish&&!run.backgroundFollowup&&!run.handoffWait&&!run.execution?.purpose&&!privateFollowup(this.db,run)&&!isEventTurn(this.db,run)&&!message.attachments?.length&&!String(message.text||'').trimStart().startsWith('/'))
         &&run.nodeId===task.roleSnapshot.nodeId&&run.roleSnapshot?.runtime===task.roleSnapshot.runtime
         &&online(run.nodeId)&&this.db.get('workers',run.nodeId)?.capabilities?.groupSupplement===1;
       if(!takes)return this.#first(task);

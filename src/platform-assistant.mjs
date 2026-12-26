@@ -8,14 +8,14 @@ import { roleResponsibility } from './role-definition.mjs';
 import { deviceAccessFor } from './device-access.mjs';
 import { History, searchScope } from './history.mjs';
 import { tr } from './i18n.mjs';
+import { ASSISTANT_PROJECT_ID, ASSISTANT_ROLE_ID } from './assistant-matters.mjs';
 
 /**
  * The assistant: one role above all projects that looks things up for the user and advises, in one conversation pinned on
  * the page. It lives in a project of its own that no project list shows (systemConfig); everything a group chat has
  * (messages, attachments, questions, queue, sessions) works there unchanged. It holds the highest rights on every device.
  */
-export const ASSISTANT_PROJECT_ID = '00000000-0000-4000-8000-000000000002';
-export const ASSISTANT_ROLE_ID = `supervisor-${ASSISTANT_PROJECT_ID}`;
+export { ASSISTANT_PROJECT_ID, ASSISTANT_ROLE_ID };
 export const isAssistantRun = run => run?.projectId === ASSISTANT_PROJECT_ID && run.roleSnapshot?.platformAssistant === true;
 
 /** The CLI sessions the assistant's turns run in. */

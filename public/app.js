@@ -227,7 +227,7 @@ const memoryUI = platformMemoryUI({api,getData:()=>app.data,create,formatTime,vi
 const tokenUI = tokenUsageUI({api,getData:()=>app.data,create});
 const dataUI = createDataSettingsUI({api});
 const assistantPage = assistantUI({api,getData:()=>app.data,refreshState,create,openSettings,unread:{has:row=>unread.has(row)},
-  isOpen:()=>document.body.dataset.navigationMode==='groups'&&app.view!=='settings'&&isAssistant(getCurrentProject()),isShown:()=>app.view==='settings'&&app.settingsTab==='assistant',
+  isOpen:()=>document.body.dataset.navigationMode==='groups'&&app.view!=='settings'&&isAssistant(getCurrentProject()),isShown:()=>app.view==='settings'&&app.settingsTab==='assistant',formatTime,
   open:async projectId=>{
     // Chosen before the mode changes, or the chat shown last would count as read.
     selectProject(projectId);if(nativeSessionUI.active())document.querySelector('button[data-mode="groups"]').click();
@@ -333,7 +333,7 @@ const drawers = createMobileDrawers();
 const inspector=createWorkspaceInspector({api,documentPreview,refreshState,onError:setError,getConversationId:()=>app.selectedConversationId||app.selectedProjectId,onSideAskOpen:()=>{setInspectorMode('shown');mobilePanel('roles');},getProject:getCurrentProject,getData:()=>app.data,openDevices:()=>openSettings('devices'),openProjectFolder});
 const conversationTaskUI=createConversationTaskUI({api,getActivity:()=>({requests:app.data.requests||[],runs:app.data.runs||[]}),getScope:()=>({projectId:app.selectedProjectId,conversationId:app.selectedConversationId||app.selectedProjectId}),getRoles:()=>[...app.data.roles,...app.data.supervisorRoles],openMessage:async(scope,id)=>{mobilePanel('chat');await room.jumpMessage(scope,id);}});
 const unread=createUnreadMarks();
-const nativeSessionUI=createNativeSessionUI({api,documentPreview,getData:()=>app.data,onModeChange:()=>{app.view='workspace';render();},onPreview:()=>mobilePanel('chat'),onStateRefresh:()=>refreshState({quiet:true}),pushed:()=>live.connected(),unread,reading:()=>reading('sessions'),onSelect:()=>setTimeout(()=>desktopAttention.viewed())});
+const nativeSessionUI=createNativeSessionUI({api,documentPreview,getData:()=>app.data,onModeChange:()=>{app.view='workspace';render();},onPreview:()=>mobilePanel('chat'),onStateRefresh:()=>refreshState({quiet:true}),pushed:()=>live.connected(),unread,reading:()=>reading('sessions'),onSelect:()=>setTimeout(()=>{desktopAttention.viewed();presence.changed();})});
 sessionProjectId=()=>nativeSessionUI.currentProjectId();
 initWorkspaceColumns();
 const mobilePanel = drawers.set;
@@ -365,9 +365,13 @@ document.addEventListener('workbench:mobile-panel',reportChatRead);
 document.addEventListener('close',reportChatRead,true);
 // Back in front of the reader: the lists drop the open row's mark as they are drawn.
 for(const type of ['visibilitychange','workbench:mobile-panel'])document.addEventListener(type,()=>{renderProjects();if(nativeSessionUI.active())nativeSessionUI.renderList();});
-// Home skips notifying the group chat this page shows while it is visible; a share link never reports.
-const presence=startPresence({api,configured:()=>!document.documentElement.dataset.share&&notificationUI.configured(),
-  chat:()=>document.body.dataset.navigationMode==='groups'&&app.view!=='settings'&&app.selectedProjectId?{projectId:app.selectedProjectId,conversationId:app.selectedConversationId||app.selectedProjectId}:null});
+// Home skips notifying the group chat or session this page shows while it is visible; a share link never reports.
+const presence=startPresence({api,configured:()=>!document.documentElement.dataset.share&&(notificationUI.configured()||assistantPage.wechatBound()),
+  chat:()=>{
+    if(app.view==='settings')return null;
+    if(nativeSessionUI.active()){const session=nativeSessionUI.current();return session?{session:{nodeId:session.nodeId,runtime:session.runtime,sessionId:session.sessionId}}:null;}
+    return app.selectedProjectId?{projectId:app.selectedProjectId,conversationId:app.selectedConversationId||app.selectedProjectId}:null;
+  }});
 if(!document.documentElement.dataset.share)void notificationUI.refresh();
 // The Android app's Back button asks the page first: close the top layer; at the main chat the app goes to the background.
 const backNavigation=createBackNavigation({layers:[
@@ -1926,7 +1930,7 @@ function renderRunTabs(task, run) {
 
 const RUN_INPUT_LABELS={steering:'Direction change',task:'Current task',followup:'Reminder facts',discussion:'Discussion conclusion',roster:'Roles that must take part',
   references:'Related messages',deliveries:'Related deliveries',completion:'Completion requirement',dependencies:'Dependency status',sourceWorkspace:'Referenced execution directory',
-  sourceInputs:'Cross-device synced input',environment:'Environment',stage:'Stage boundary',wb:'wb command'};
+  sourceInputs:'Cross-device synced input',environment:'Environment',stage:'Stage boundary',wb:'wb command',matters:'Items told by number'};
 const RUN_INPUT_FIXED=[['identity','Identity'],['platform','Platform prompt'],['project','Project description'],['role','Role instructions'],['supervisor','Manager prompt'],['projectRules','Project rules (AGENTS.md)']];
 const RUN_INPUT_METHOD={claude:'Claude system prompt (--append-system-prompt)',codex:'Codex developer instructions',grok:'Grok rules (--rules)',agy:'Agy: first message of the session'};
 

@@ -25,8 +25,12 @@ export function assistantChoices(workers,saved,{nodeId=saved.nodeId,choice=model
   return {devices,groups,choice:model?choice:'',efforts};
 }
 
+/** The WeChat connection as the status chip says it. */
+export const wechatStatus=view=>!view?.bound?['off','Not connected']:({online:['ok','Connected'],expired:['bad','Connection ended, scan again'],offline:['warn','Interrupted, trying again']})[view.state]||['off','Connecting…'];
+const LOGIN_STEP={loading:'Getting a code…',wait:'Scan with WeChat on your phone',scanned:'Confirm on your phone',code:'Enter the digits WeChat shows',expired:'The code expired, connect again',failed:'Connecting failed, try again'};
+
 /** The entry pinned above the lists, and Settings → Assistant. */
-export function assistantUI({api,getData,refreshState,create,unread,open,openSettings,isOpen,isShown}) {
+export function assistantUI({api,getData,refreshState,create,unread,open,openSettings,isOpen,isShown,formatTime=String}) {
   const entry=document.querySelector('#assistant-entry'),panel=document.querySelector('#settings-assistant-panel');
   const form=panel.querySelector('#assistant-form'),rules=panel.querySelector('#assistant-rules-form'),rulesCard=panel.querySelector('#assistant-rules-card');
   const chip=panel.querySelector('#assistant-status'),feedback=panel.querySelector('#assistant-feedback'),rulesFeedback=panel.querySelector('#assistant-rules-feedback'),openButton=panel.querySelector('#assistant-open');
@@ -106,10 +110,74 @@ export function assistantUI({api,getData,refreshState,create,unread,open,openSet
     const [tone,text]=!view.configured?['off','Not set up']:!worker?.online?['warn','Device offline']:now==='asking'?['warn','Waiting for your answer']:now==='running'?['ok','In progress']:['ok','Idle'];
     chip.className=`settings-chip ${tone}`;chip.textContent=t(text);openButton.hidden=!view.configured;rulesCard.hidden=!view.configured;
     // Drawn again only for something new, and never over a choice being made or words being typed.
-    const key=JSON.stringify([getLanguage(),view,(getData().workers||[]).map(w=>[w.id,w.name,w.online,w.capabilities?.platformAssistant,usableRuntimes(w)])]);
+    const {wechat:_wechat,tell:_tell,...choices}=view,key=JSON.stringify([getLanguage(),choices,(getData().workers||[]).map(w=>[w.id,w.name,w.online,w.capabilities?.platformAssistant,usableRuntimes(w)])]);
     if(key!==shown&&!editing&&!saver.busy()){shown=key;reset();}
     const area=rules.elements.rules;
     if(view.rules!==shownRules&&!rulesSaver.busy()&&area!==document.activeElement&&(shownRules===null||area.value.trim()===shownRules)){shownRules=view.rules;area.value=view.rules;rulesSaver.reset();}
   }
-  return {renderEntry,render,show(){shown='';if(!saver.busy())editing=false;say(feedback,'');say(rulesFeedback,'');render();}};
+
+  // --- WeChat ---
+  const wechat=Object.fromEntries(['card','status','bind','unbind','login','step','qr','code','cancel','last','sent','feedback'].map(name=>[name,panel.querySelector(`#assistant-wechat-${name}`)]));
+  // The code to scan is not part of the page state: it is read here, and only while the tab is open.
+  let login=null,following=null,working=false;
+  function renderWechat() {
+    const view=state(),channel=view.wechat||{},[tone,text]=wechatStatus(channel);
+    wechat.card.hidden=!view.configured;
+    wechat.status.className=`settings-chip ${tone}`;wechat.status.textContent=t(text);
+    const over=Boolean(login)&&['expired','failed'].includes(login.state);
+    wechat.bind.hidden=!over&&(Boolean(login)||channel.bound&&channel.state!=='expired');wechat.unbind.hidden=!channel.bound||Boolean(login);wechat.bind.disabled=wechat.unbind.disabled=working;
+    wechat.login.hidden=!login;
+    if(login){
+      wechat.step.textContent=t(LOGIN_STEP[login.state]||LOGIN_STEP.wait);
+      const shown=login.qr&&['wait','scanned'].includes(login.state);wechat.qr.hidden=!shown;wechat.qr.classList.toggle('is-scanned',login.state==='scanned');
+      if(shown&&wechat.qr.dataset.code!==login.qr){wechat.qr.dataset.code=login.qr;wechat.qr.src=`data:image/svg+xml;charset=utf-8,${encodeURIComponent(login.qr)}`;}
+      const asks=login.state==='code';if(asks&&wechat.code.hidden){wechat.code.hidden=false;wechat.code.value='';wechat.code.focus();}else if(!asks)wechat.code.hidden=true;
+    }else{wechat.qr.removeAttribute('src');delete wechat.qr.dataset.code;wechat.code.hidden=true;}
+    const last=channel.bound?channel.lastSend:null;wechat.last.hidden=!last;
+    if(last)wechat.sent.textContent=last.delivered?formatTime(last.at):`${formatTime(last.at)} · ${t('not taken by WeChat; write anything there and it comes again')}`;
+  }
+  function follow(view) {
+    login=view.login;getData().assistant={...state(),wechat:{...view,login:undefined}};
+    clearTimeout(following);following=null;
+    if(login&&!['expired','failed'].includes(login.state)&&isShown())following=setTimeout(async()=>{
+      try{const next=await api('/api/assistant/wechat');if(following)follow(next);}catch{if(following&&login)follow({...state().wechat,login});}
+    },1500);
+    renderWechat();renderTell();
+  }
+  async function wechatAction(json) {
+    if(working)return;working=true;say(wechat.feedback,'');renderWechat();
+    try{follow(await api('/api/assistant/wechat',{method:'POST',json}));}catch(error){say(wechat.feedback,t(error.message));}
+    finally{working=false;renderWechat();}
+  }
+  wechat.bind.addEventListener('click',()=>{login={state:'loading'};void wechatAction({action:'bind'}).then(()=>{if(login?.state==='loading'){login=null;renderWechat();}});});
+  wechat.cancel.addEventListener('click',()=>void wechatAction({action:'cancel'}));
+  wechat.unbind.addEventListener('click',()=>void wechatAction({action:'unbind'}));
+  const enterCode=()=>{const code=wechat.code.value.trim();if(/^\d{4,12}$/.test(code)&&!wechat.code.hidden){wechat.code.value='';void wechatAction({action:'code',code});}};
+  wechat.code.addEventListener('change',enterCode);
+  wechat.code.addEventListener('keydown',event=>{if(event.key==='Enter'&&!event.isComposing){event.preventDefault();enterCode();}});
+
+  // --- When it tells me ---
+  const tellCard=panel.querySelector('#assistant-tell-card'),tellForm=panel.querySelector('#assistant-tell-form'),tellFeedback=panel.querySelector('#assistant-tell-feedback');
+  const SUMMARY=['08:00','12:00','18:00','21:00','23:00'];let tellShown='';
+  const tellSaver=autoSave(tellForm,async()=>{
+    const {answers,failures,minutes,summary}=tellForm.elements;
+    try{getData().assistant=await api('/api/assistant',{method:'PUT',json:{tell:{answers:answers.checked,failures:failures.checked,minutes:Number(minutes.value),summary:summary.value}}});say(tellFeedback,'');}
+    catch(error){tellShown='';say(tellFeedback,t(error.message));return false;}
+  },{snapshot:()=>JSON.stringify([...tellForm.elements].map(field=>field.type==='checkbox'?field.checked:field.value))});
+  function renderTell() {
+    const view=state(),tell=view.tell;tellCard.hidden=!view.configured||!view.wechat?.bound||!tell;
+    const key=JSON.stringify([getLanguage(),tell]);if(tellCard.hidden||key===tellShown||tellSaver.busy())return;
+    tellShown=key;const {answers,failures,minutes,summary}=tellForm.elements;
+    answers.checked=tell.answers;failures.checked=tell.failures;
+    minutes.replaceChildren(...[5,10,30,60].map(count=>option(String(count),t('{count} minutes',{count}),{selected:tell.minutes===count})),option('0',t('Only in the summary'),{selected:!tell.minutes}));
+    const times=SUMMARY.includes(tell.summary)||!tell.summary?SUMMARY:[...SUMMARY,tell.summary].sort();
+    summary.replaceChildren(...times.map(at=>option(at,t('Every day at {time}',{time:at}),{selected:tell.summary===at})),option('',t('No summary'),{selected:!tell.summary}));
+    tellSaver.reset();
+  }
+  return {renderEntry,render(){render();if(state()&&isShown()){renderWechat();renderTell();}},wechatBound:()=>Boolean(state()?.wechat?.bound),show(){
+    shown='';if(!saver.busy())editing=false;for(const node of [feedback,rulesFeedback,wechat.feedback,tellFeedback])say(node,'');render();
+    if(!state())return;renderWechat();renderTell();
+    // A code asked for before the tab was left is still good.
+    if(state().configured)void api('/api/assistant/wechat').then(view=>{if(isShown()&&!working)follow(view);}).catch(()=>{});
+  }};
 }

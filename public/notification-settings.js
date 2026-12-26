@@ -4,7 +4,7 @@ import { t } from './i18n.js';
  * Settings → Basic Settings → Phone notifications. The code printed by the relay's push install script is pasted once; event
  * switches apply on change. Inside the Android app (window.WorkbenchApp with enablePush) a row turns notifications on for this
  * phone: Home hands over the read-only subscription and the app keeps its own connection to the push server.
- * The page also tells Home which group chat it shows while visible, so a chat being watched is not notified.
+ * The page also tells Home which group chat or session it shows while visible, so one being watched is not notified.
  */
 const APP = () => (typeof window !== 'undefined' && window.WorkbenchApp && typeof window.WorkbenchApp.enablePush === 'function') ? window.WorkbenchApp : null;
 
@@ -70,22 +70,26 @@ export function createNotificationSettings({ api, root = document.querySelector(
   return { refresh, configured: () => Boolean(view?.configured) };
 }
 
-/** Reports the visible group chat every 30 s and on every change; nothing is sent while notifications are not set up. */
+const IDLE_MS = 180000;
+/** Reports the visible group chat or CLI session every 30 s and on every change; nothing is sent while neither phone notifications nor WeChat are set up. */
 export function startPresence({ api, chat, configured }) {
   // One id per page load: a duplicated tab copies sessionStorage, so an id kept there would make two tabs one.
   const id = (globalThis.crypto?.randomUUID?.() || `${Date.now()}${Math.random()}`).replace(/[^A-Za-z0-9]/g, '').slice(0, 32).padEnd(12, '0');
-  let last = '';
+  let last = '', touched = Date.now();
   const send = (force = false) => {
     if (!configured()) return;
-    const place = document.visibilityState === 'visible' ? chat() : null;
-    const body = { clientId: id, visible: Boolean(place), projectId: place?.projectId || null, conversationId: place?.conversationId || null };
+    // A page left open with nobody at it is not being read.
+    const place = document.visibilityState === 'visible' && Date.now() - touched < IDLE_MS ? chat() : null;
+    const body = { clientId: id, visible: Boolean(place), projectId: place?.projectId || null, conversationId: place?.conversationId || null, ...(place?.session ? { session: place.session } : {}) };
     const text = JSON.stringify(body);
     if (!force && text === last) return;
     last = text;
     // keepalive lets the "hidden" report finish while the page goes to the background, with the page's own credentials.
     void api('/api/notifications/presence', { method: 'POST', json: body, keepalive: true }).catch(() => {});
   };
-  document.addEventListener('visibilitychange', () => send(true));
+  const touch = () => { const back = Date.now() - touched >= IDLE_MS; touched = Date.now(); if (back) send(); };
+  for (const type of ['pointermove', 'pointerdown', 'keydown', 'wheel', 'touchstart']) document.addEventListener(type, touch, { passive: true, capture: true });
+  document.addEventListener('visibilitychange', () => { touched = Date.now(); send(true); });
   const timer = setInterval(() => send(true), 30000);
   return { changed: () => send(false), stop: () => clearInterval(timer) };
 }

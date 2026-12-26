@@ -292,7 +292,7 @@ export class NativeTurnsHome{
   this.change();return {...this.settings(nodeId,runtime,sessionId),applied:'next_turn'};
  }
  create(nodeId,worker,body,{gitCredential=null}={}){
-  const {runtime,sessionId,clientTurnId,attachmentIds=[]}=body||{};let {text='',control=null}=body||{};
+  const {runtime,sessionId,clientTurnId,attachmentIds=[],relay=null,guest=false}=body||{};let {text='',control=null}=body||{};
   this.assertExecutable?.({nodeId,runtime,sessionId});
   if(!NATIVE_TURN_RUNTIMES.includes(runtime))throw Error('Unsupported CLI');
   if(!idPattern.test(sessionId||''))throw Error('Invalid native session ID');
@@ -311,7 +311,7 @@ export class NativeTurnsHome{
   if(items.some(item=>item.mime.startsWith('image/'))&&!NATIVE_IMAGE_RUNTIMES.has(runtime))throw Error('This CLI cannot receive images in a takeover; send files or use iTerm');
   if(worker?.capabilities?.nativeTurns!==3)throw Error('Upgrade this Worker to take over native sessions');
   if(!this.online(nodeId))throw Error('Device offline or not connected');
-  const turn={id:randomUUID(),clientTurnId,nodeId,runtime,sessionId,prompt:text,text:'',events:[],attachments:items,status:'waiting',phase:null,createdAt:now(),updatedAt:now(),...(control?{control}:{})};
+  const turn={id:randomUUID(),clientTurnId,nodeId,runtime,sessionId,prompt:text,text:'',events:[],attachments:items,status:'waiting',phase:null,createdAt:now(),updatedAt:now(),...(control?{control}:{}),...(relay?{relay}:{}),...(guest?{guest:true}:{})};
   // A message sent while the session is replying waits in Home's queue, like a queued group-chat message; it starts when the reply ends.
   const waiting=this.waiting(nodeId,runtime,sessionId);
   if(this.active(nodeId,runtime,sessionId)||this.waitsForExit(nodeId,runtime,sessionId)||waiting.length||this.queueState(nodeId,runtime,sessionId).paused){
