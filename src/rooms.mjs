@@ -113,7 +113,7 @@ export class Rooms {
     return this.db.transaction(()=>{
       const role=conversationRole(this.db,conversationId,this.db.get('roles',roleId));
       if(role?.projectId!==projectId||role.archivedAt||!role.enabled||!isRoleConfigured(role))throw new Error(tr('rooms.roleDisabled2'));
-      if(!['repair','peer','assignment','proactive_followup','call_outcome','task_return','task_start','stall_check','assistant_report'].includes(source?.kind))throw new Error(tr('rooms.projectNotFound'));
+      if(!['repair','peer','assignment','proactive_followup','call_outcome','task_return','task_start','stall_check','assistant_report','assistant_question'].includes(source?.kind))throw new Error(tr('rooms.projectNotFound'));
       const fingerprint=JSON.stringify({projectId,roleId,text,source,sourceInputs,execution,...(conversationId!==projectId?{conversationId}:{})}),prior=this.db.get('roomMessages',id);
       if(prior){if(prior.fingerprint!==fingerprint)throw new Error(tr('rooms.projectNotFound'));return prior;}
       const task=this.db.createTask({projectId,title:text.slice(0,80),prompt:text,model:role.model,mode:role.mode});
@@ -125,9 +125,9 @@ export class Rooms {
         ...(source.kind==='repair'?{sourceConflictId:source.conflictId,sourceConflictGeneration:source.generation,sourceConflictAssignmentId:source.assignmentId}:{}),
         ...(source.kind==='peer'?{sourceConflictPeerId:source.conflictId}:{}),
         ...(source.kind==='assignment'?{sourceConflictAssignmentRequestId:source.conflictId}:{})});
-      const platform=['proactive_followup','call_outcome','task_return','task_start','stall_check','assistant_report'].includes(source.kind);
+      const platform=['proactive_followup','call_outcome','task_return','task_start','stall_check','assistant_report','assistant_question'].includes(source.kind);
       const message=this.db.put('roomMessages',{id,projectId,conversationId,sender:'system',senderName:platform?'Workbench':tr('sourceSync.systemName'),kind:platform?source.kind:'source_conflict',text,taskIds:[task.id],source,fingerprint,createdAt:now(),
-        ...(source.kind==='proactive_followup'?{visibility:'internal',proactiveFollowup:source.context}:['call_outcome','task_return','task_start','stall_check','assistant_report'].includes(source.kind)?{visibility:'internal'}:{} )});
+        ...(source.kind==='proactive_followup'?{visibility:'internal',proactiveFollowup:source.context}:['call_outcome','task_return','task_start','stall_check','assistant_report','assistant_question'].includes(source.kind)?{visibility:'internal'}:{} )});
       this.touch(projectId,conversationId);return message;
     });
   }
@@ -374,7 +374,7 @@ export class Rooms {
       // A timed reminder is set by a role, not typed by the user, and says so where it appears.
       // A guest on a share link signs with the name they typed; the owner's messages carry the user name from Basic Settings.
       const guest = scheduledJobId ? null : typeof guestName === 'string' && guestName.trim() ? guestName.trim().slice(0, 32) : shared ? tr('rooms.guest') : null;
-      const message = this.db.put('roomMessages', { id: clientMessageId, projectId, conversationId, sender: 'human', senderName: scheduledJobId ? tr('scheduledJobs.reminderSender') : guest || this.#ownerName(), ...(guest ? { guest: true } : {}), ...(via ? { via } : {}), ...(relay ? { relay } : {}), ...(scheduledJobId ? { scheduledJobId } : {}), text, attachments, replyToId, taskIds, broadcast: broadcast || undefined, createdAt: now(), fingerprint });
+      const message = this.db.put('roomMessages', { id: clientMessageId, projectId, conversationId, sender: 'human', senderName: scheduledJobId ? tr('scheduledJobs.reminderSender') : guest || (relay === 'assistant' ? tr('assistantActions.ownAuthor') : this.#ownerName()), ...(guest ? { guest: true } : {}), ...(via ? { via } : {}), ...(relay ? { relay } : {}), ...(scheduledJobId ? { scheduledJobId } : {}), text, attachments, replyToId, taskIds, broadcast: broadcast || undefined, createdAt: now(), fingerprint });
       if(!project.systemConfig||project.assistant)new ConversationContext(this.db).enqueue(projectId,conversationId);
       this.touch(projectId,conversationId);
       return message;
@@ -733,8 +733,10 @@ export class Rooms {
       // A turn stopped by a used-up quota that will carry on after the reset says when, and how to call it off.
       const resume=run.status==='failed'&&this.db.list('scheduledJobs').find(job=>job.autoContinue?.runId===run.id);
       const source=this.replySourceFor(run),sent=this.db.turnCalls(run.id);
+      // The assistant read a question by the user's rules: the answer shows at the question, the turn itself says nothing.
+      const unseen=this.db.get('roomMessages',run.sourceMessageId||'')?.source?.kind==='assistant_question';
       this.db.put('roomMessages', { id, projectId: run.projectId, conversationId:conversationIdOf(run), sender: 'agent', senderName: run.roleSnapshot.name,
-        ...(run.explicitPublish?{kind:question?'user_question':'technical_notice'}:{}),
+        ...(run.explicitPublish?{kind:question?'user_question':'technical_notice'}:{}),...(unseen?{visibility:'internal'}:{}),
         roleId: run.roleId, text:resume?.nextRunAt?`${text}\n\n${tr('rooms.quotaContinueAt',{time:shortTime(resume.nextRunAt)})}`:text, replyToId: source?.id||null,
         // A turn that called other roles sits below the replies it got while it was going.
         runId: run.id, taskIds: [], createdAt: now(), ...(sent.length?{orderAt:turnOrder(this.db,run,sent,run.finishedAt)}:{}) });

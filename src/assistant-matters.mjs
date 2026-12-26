@@ -1,4 +1,6 @@
-import { tr } from './i18n.mjs';
+import { createHash } from 'node:crypto';
+import { getLanguage, tr } from './i18n.mjs';
+import { nativeTurnRows } from './native-turns.mjs';
 
 /** The assistant's own project and role; the project is one no list shows. */
 export const ASSISTANT_PROJECT_ID = '00000000-0000-4000-8000-000000000002';
@@ -6,8 +8,19 @@ export const ASSISTANT_ROLE_ID = `supervisor-${ASSISTANT_PROJECT_ID}`;
 /** The items the assistant tells the user about (assistant-reports.mjs writes them). */
 export const MATTERS = 'assistantMatters';
 
-/** A turn of the assistant that the platform started (a report), not something the user said. */
+/** Words from the assistant's CLI, which reads and writes Traditional script, as the page shows them. */
+export const pageScript = async text => getLanguage() === 'zh' && typeof text === 'string' && text ? (await import('../public/output-language.js')).simplifiedCliOutput(text) : text;
+
+/** A turn of the assistant that the platform started (a report, a question to read), not something the user said. */
 export const isEventTurn = (db, run) => run.projectId === ASSISTANT_PROJECT_ID && db.get('roomMessages', run.sourceMessageId || '')?.sender === 'system';
+
+/** The ID of a relayed message: the same words to the same reader once more in one turn are the message sent already, unless that one was taken back. */
+export function relayId(db, parts) {
+  for (let n = 0; ; n++) {
+    const id = `relay-${createHash('sha256').update([...parts, n].join('\0')).digest('hex').slice(0, 40)}`;
+    if (!(db.get('roomMessages', id) || nativeTurnRows(db, { clientTurnId: id, limit: 1 })[0])?.withdrawn) return id;
+  }
+}
 
 /** The run a message continues after its quota came back; the timer itself is gone once it fired. */
 export function continuedRun(db, message) {

@@ -1,4 +1,4 @@
-const CACHE = 'agent-workbench-static-v265-assistant-wechat';
+const CACHE = 'agent-workbench-static-v266-assistant-relay';
 const STATIC = [
   '/render-budget.js', '/device-transport.js',
   '/native-side-ask.js', '/group-side-ask.js', '/source-sync-audit.js',

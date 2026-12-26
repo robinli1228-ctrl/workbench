@@ -36,7 +36,7 @@ async function env({ bound = true } = {}) {
   e.reports = new AssistantReports({ db, rooms, channel: e.channel, online: id => e.offline !== id, log: { error(...text) { throw new Error(text.join(' ')); } },
     watched: place => e.watching.has(place.conversationId || place.sessionId), notify: item => e.notified.push(item), sessionTitle: () => 'Fix the login', sessionQuestions: () => e.sessionQuestions || [],
     answers: { run: (id, input) => { e.answered.push([id, input.answers]); db.put('approvals', { ...db.get('approvals', id), status: 'responding', answers: input.answers }); }, approval: (id, decision) => { e.answered.push([id, decision]); db.put('approvals', { ...db.get('approvals', id), status: 'responding' }); }, session: (nodeId, id, input) => e.answered.push([id, input.answers]) },
-    sendToSession: async (place, input) => e.passed.push([place.sessionId, input.text]) });
+    sendToSession: async (place, input) => e.passed.push([place.sessionId, input.text]), rules: () => e.rules || '', stopItem: async matter => ({ stopped: [matter.id] }) });
   e.reports.tick();
   /** Time goes on, the scan runs, and what it sends arrives. */
   e.pass = async (seconds = 30) => { e.clock += seconds * 1000; e.reports.tick(); await e.reports.sending; };
@@ -358,6 +358,42 @@ test('unbound, nothing waits to be told later; guests and a letter sent twice ar
   assert.equal(e.rooms.post(ASSISTANT_PROJECT_ID, { clientMessageId: 'at', text: '@Planner should stop' }).taskIds.length, 1, 'a name after @ is a role elsewhere');
 });
 
+test('with rules, the assistant reads a question first; what no rule settles reaches the user', async () => {
+  const e = await env(); e.rules = '- keep nothing longer than needed';
+  const trigger = () => e.db.chatTasks(['ready', 'in_progress']).find(t => t.projectId === ASSISTANT_PROJECT_ID), turn = task => ({ id: `turn-${task.id}`, taskId: task.id, sourceMessageId: task.sourceMessageId });
+  e.card('q1', 'p1', [keep]); e.card('q2', 'p2', [{ ...keep, id: 'k2', question: 'Merge it now?' }]); e.card('q3', 'p2'); await e.pass(1); await e.pass(9);
+  assert.equal(e.sent.length, 1); assert.match(e.sent[0].text, /Video/); assert.equal(e.matters('deciding').length, 2, 'a permission is asked at once and never read');
+  const run = turn(trigger()), [first, second] = ['q1', 'q2'].map(id => e.matters().find(m => m.id === `card:${id}`).number);
+  await assert.rejects(e.reports.relay(run, { item: first, text: 'whatever you like' }), undefined, 'only one of the options'); await assert.rejects(e.reports.relay({ ...run, taskId: 'other' }, { item: first, text: 'A' }));
+  assert.equal((await e.reports.relay(run, { item: first, text: 'A' })).answer, '30 days'); assert.deepEqual(e.answered, [['q1', { keep: ['30 days'] }]]); assert.equal(e.db.get('approvals', 'q1').relay, 'assistant');
+  e.assistantReplies('answered 1 by the rule'); await e.pass(3);
+  assert.equal(e.db.listProject('roomMessages', ASSISTANT_PROJECT_ID).find(m => m.text === 'answered 1 by the rule').visibility, 'internal'); assert.equal(e.sent.length, 2); assert.match(e.sent[1].text, new RegExp(`^${mark(second)} Video.*Merge it now`));
+  await e.say(`${second}B`); assert.deepEqual(e.answered[1], ['q2', { k2: ['Forever'] }]); assert.equal(e.db.get('approvals', 'q2').relay, 'user');
+  const work = e.ask('p2', 'long'); await e.pass(900); e.reply(work, 'done'); await e.pass(30); await e.pass(10);
+  assert.match(e.db.get('roomMessages', trigger().sourceMessageId).text, /How long are photos kept[\s\S]*30 days/, 'what it decided comes with the next message');
+  // A turn that takes too long holds nothing back.
+  e.assistantReplies('ok'); await e.pass(3); const before = e.sent.length; e.card('q4', 'p1', [keep]); await e.pass(1); await e.pass(9); assert.equal(e.sent.length, before); await e.pass(95); assert.equal(e.sent.length, before + 1);
+});
+
+test('unasked, the assistant may only have a failed item tried again, once; asked, it may stop one', async () => {
+  const e = await env(), work = e.ask('p1', 'sync the data'); await e.pass(60); e.reply(work, 'timeout', { status: 'failed' }); const fine = e.ask('p2', 'cut'); await e.pass(900); e.reply(fine, 'cut'); await e.pass(30); await e.pass(10);
+  const task = e.db.chatTasks(['ready']).find(t => t.projectId === ASSISTANT_PROJECT_ID), run = { id: 'r', taskId: task.id, sourceMessageId: task.sourceMessageId }, number = title => e.matters().find(m => m.title === title).number;
+  await assert.rejects(e.reports.relay(run, { item: number('cut'), text: 'again' })); await assert.rejects(e.reports.relay(run, { item: number('sync the data'), stop: true }));
+  await e.reports.relay(run, { item: number('sync the data'), text: 'please try once more' }); await assert.rejects(e.reports.relay(run, { item: number('sync the data'), text: 'and again' }));
+  assert.deepEqual(e.db.listProject('roomMessages', 'p1').filter(m => m.relay).map(m => [m.text, m.relay]), [['please try once more', 'assistant']]);
+  e.assistantReplies('told'); await e.pass(3); await e.say('stop the first'); const heard = e.db.listProject('roomMessages', ASSISTANT_PROJECT_ID).at(-1);
+  assert.deepEqual((await e.reports.relay({ id: 'x', sourceMessageId: heard.id }, { item: number('sync the data'), stop: true })).stopped, [`work:${work.id}`]);
+});
+
+test('a turn continued after its quota came back belongs to what it continues', async () => {
+  const e = await env(), work = e.ask('p1', 'build'), run = e.reply(work, 'quota', { status: 'failed' });
+  e.db.put('scheduledOccurrences', { id: 'o', projectId: 'p1', conversationId: 'p1', jobId: 'gone', messageId: 'timer-gone-1', autoContinue: { runId: run.id } });
+  const message = e.rooms.post('p1', { clientMessageId: 'timer-gone-1', text: 'go on', scheduledJobId: 'gone', targetRoleId: 'boss-p1' });
+  assert.equal(originOf(e.db, { sourceMessageId: message.id }).id, work.id);
+  const plain = e.rooms.post('p1', { clientMessageId: 'timer-other-1', text: 'every day', scheduledJobId: 'other', targetRoleId: 'boss-p1' }); assert.equal(originOf(e.db, { sourceMessageId: plain.id }), null);
+  assert.deepEqual([e.reports.asked({ sourceMessageId: message.id }), e.reports.asked({ sourceMessageId: plain.id })], [true, true]);
+});
+
 test('a number means what was told last: in the list for the assistant, for its words and for a letter', async () => {
   const e = await env(), logo = e.ask('p1', 'recolour the logo'); await e.pass(900); e.reply(logo, 'done'); await e.pass(30); await e.pass(10); e.assistantReplies('told'); await e.pass(3);
   assert.match(matterLines(e.db), /^1\. TMS: recolour the logo/m);
@@ -423,6 +459,37 @@ test('an answer by number to what the phone showed counts; a page question stays
   e.db.put('scheduledOccurrences', { id: 'o', projectId: ASSISTANT_PROJECT_ID, conversationId: ASSISTANT_PROJECT_ID, jobId: 'gone', messageId: 'timer-gone-1', autoContinue: { runId: run.id } });
   e.reply(e.rooms.post(ASSISTANT_PROJECT_ID, { clientMessageId: 'timer-gone-1', text: 'go on', scheduledJobId: 'gone' }), 'the answer'); await e.pass(3); assert.equal(e.sent.length, sent);
   e.reports.saveTell({ minutes: 0, summary: '' }); assert.equal(e.reports.covers({ kind: 'reply', projectId: 'p1', run: e.reply(e.ask('p1', 'x'), 'done') }), false, 'told by nobody else, a reply is left to the phone');
+});
+
+test('a retry is one try: its failure is told, not tried again', async () => {
+  const e = await env(), task = () => e.db.chatTasks(['ready']).find(t => t.projectId === ASSISTANT_PROJECT_ID), turn = () => ({ id: `turn-${task().id}`, taskId: task().id, sourceMessageId: task().sourceMessageId }), offered = () => /--own/.test(e.db.get('roomMessages', task().sourceMessageId).text);
+  const work = e.ask('p1', 'sync the data'); await e.pass(60); e.reply(work, 'timeout', { status: 'failed' }); await e.pass(30); await e.pass(10); assert.equal(offered(), true);
+  const { id } = await e.reports.relay(turn(), { item: e.matters('reporting')[0].number, text: 'once more', own: true }); e.assistantReplies('trying again'); await e.pass(3);
+  e.reply(e.db.get('roomMessages', id), 'timeout', { status: 'failed' }); await e.pass(30); await e.pass(10); assert.equal(offered(), false);
+  await assert.rejects(e.reports.relay(turn(), { item: e.matters('reporting')[0].number, text: 'and again', own: true })); e.assistantReplies('it failed again'); await e.pass(3);
+  e.reports.sessionTurn({ id: 'x', nodeId: 'debian', runtime: 'claude', sessionId: 's1', prompt: 'migrate', error: 'overloaded', status: 'failed', relay: 'assistant', createdAt: e.iso(), endedAt: e.iso() }); await e.pass(1); await e.pass(10); assert.equal(offered(), false, 'nor in a session');
+});
+
+test('a question is read by the rules only when they can settle it now, and leaves nothing behind', async () => {
+  const e = await env(); e.rules = '- keep nothing longer than needed'; const reading = () => e.db.chatTasks(['ready']).filter(t => t.projectId === ASSISTANT_PROJECT_ID).length;
+  e.card('free', 'p1', [{ id: 'f', question: 'What should it be called?' }]); await e.pass(1); await e.pass(9); assert.deepEqual([e.sent.length, reading()], [1, 0], 'nothing to choose from');
+  const worker = e.db.get('workers', 'debian'); e.db.put('workers', { ...worker, capacity: 1 }); e.card('q1', 'p1', [keep]); await e.pass(1); await e.pass(9); assert.deepEqual([e.sent.length, reading()], [2, 0], 'no room for a turn');
+  e.db.put('workers', { ...e.db.get('workers', 'debian'), capacity: 9 }); e.card('q2', 'p2', [keep]); await e.pass(1); await e.pass(9); assert.deepEqual([e.sent.length, reading()], [2, 1]);
+  await e.pass(95); assert.deepEqual([e.sent.length, reading()], [3, 0], 'a turn that never began does not stay in the queue');
+  e.card('q3', 'p2', [keep]); await e.pass(1); await e.pass(9); assert.equal(reading(), 1); e.db.put('approvals', { ...e.db.get('approvals', 'q3'), status: 'answered', answers: { keep: ['Forever'] } }); await e.pass(3); assert.deepEqual([e.sent.length, reading()], [3, 0], 'answered on the page meanwhile');
+});
+
+test('a report that names what the rules decided goes out again when WeChat refused it', async () => {
+  const e = await env(); e.rules = '- keep nothing longer than needed'; const turn = () => { const task = e.db.chatTasks(['ready']).find(t => t.projectId === ASSISTANT_PROJECT_ID); return { id: `turn-${task.id}`, taskId: task.id, sourceMessageId: task.sourceMessageId }; };
+  e.card('q1', 'p1', [keep]); await e.pass(1); await e.pass(9); await e.reports.relay(turn(), { item: e.matters('deciding')[0].number, text: 'A' }); e.assistantReplies('ok'); await e.pass(3);
+  const work = e.ask('p2', 'long'); await e.pass(900); e.reply(work, 'done'); await e.pass(30); await e.pass(10); e.deliver = false; e.assistantReplies('Video is done; photos are kept 30 days'); await e.pass(3); assert.equal(e.sent.length, 0);
+  e.deliver = true; await e.say('hello'); assert.match(e.sent[0].text, /Video is done/);
+  assert.match(matterLines(e.db), /TMS: How long are photos kept.* \u2192 30 days/, 'and the user can come back to it by number');
+});
+
+test('the assistant never answers a waiting question in its own name', async () => {
+  const e = await env(); e.card('q1', 'p1', [keep]); await e.pass(1); await e.pass(9); await e.say('what do you think about 1?'); const run = { id: 'r', sourceMessageId: e.db.listProject('roomMessages', ASSISTANT_PROJECT_ID).at(-1).id };
+  await assert.rejects(e.reports.relay(run, { item: 1, text: 'A', own: true }), /--own/); assert.equal(e.answered.length, 0); assert.equal((await e.reports.relay(run, { item: 1, text: 'A' })).answer, '30 days');
 });
 
 test('phone notifications leave to the assistant what it tells, and only while WeChat is bound', async () => {

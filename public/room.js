@@ -1106,7 +1106,7 @@ export function createRoomUI({ api, showChatPage, documentPreview, refreshState,
     const base={projectId:run.projectId,conversationId:run.conversationId||run.projectId,synthetic:true},asked=(a.questions||[]).filter(q=>q?.question);
     const text=[a.lead,asked.length?questionsPlainText(asked):t('Asked you a question')].filter(Boolean).join('\n\n');
     return [{...base,id:`ask-${a.id}`,sender:'agent',senderName:role.name,roleId:run.roleId,runId:run.id,kind:'question_ask',lead:a.lead||'',questions:asked,text,createdAt:a.createdAt,partStart:start,...(source?{replyToId:source.id,replySource:source}:{})},
-      {...base,id:`answer-${a.id}`,sender:'human',kind:'answer',answer:record,asker,text:answerPlainText(record,{asker,t,questions:false}),createdAt:answeredAt(a)}];
+      {...base,id:`answer-${a.id}`,sender:'human',kind:'answer',answer:record,asker,text:answerPlainText(record,{asker,t,questions:false}),createdAt:answeredAt(a),...(a.relay?{relay:a.relay}:{})}];
   }
   /** The message a run replies to, as its result or live card quotes it. */
   function runReplySource(run,messages){
@@ -1447,7 +1447,7 @@ export function createRoomUI({ api, showChatPage, documentPreview, refreshState,
     if(agent||humanName)sender.setAttribute('translate','no');
     if(agent)sender.title=m.senderName||'';
     // The user's words, passed on by the assistant.
-    if(m.relay){const icon=create('span','chat-relay');icon.innerHTML=UI_ICON.headset;icon.title=t('Passed on by the assistant');icon.setAttribute('role','img');icon.setAttribute('aria-label',icon.title);sender.append(icon);}
+    if(m.relay){const icon=create('span','chat-relay');icon.innerHTML=UI_ICON.headset;icon.title=t(m.relay==='assistant'?'Decided by the assistant itself':'Passed on by the assistant');icon.setAttribute('role','img');icon.setAttribute('aria-label',icon.title);sender.append(icon);}
     // Name and send time share the line above the card; the card itself starts with the reply quote, if any.
     header.append(sender);
     if (agent) {

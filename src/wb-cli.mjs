@@ -4,7 +4,7 @@ import { readFile, stat, writeFile, mkdir, rename, rm } from 'node:fs/promises';
 import { DEVICE_COPY_BYTES, DEVICE_TEXT_BYTES } from './device-access.mjs';
 import { loadTurnContext } from './turn-context.mjs';
 import { agentRequest } from './agent-bridge.mjs';
-import { setupCatalog, platformHistory, relayWords } from './setup-tools.mjs';
+import { setupCatalog, setupSet, platformHistory, relayWords } from './setup-tools.mjs';
 import { conversationTask, helpText, historySearchInput, memorySearchInput, chatPost, noteArgs, callRole, waitForRole, requestDelivery, parseDeliveryArgs } from './wb-tools.mjs';
 import { tr } from './i18n.mjs';
 import { traditionalInput, traditionalRecord } from './input-language.mjs';
@@ -28,16 +28,25 @@ function sessionOptions(args) {
   return values;
 }
 
-/** wb call for the assistant: the user's words for one numbered item. */
+/** wb call for the assistant: words for a numbered item, a chat or a session, a stop there, or a message taken back. */
 export function assistantCallInput(args) {
-  const values={};
-  for(let i=0;i<args.length;i+=2){
-    const key={'--item':'item','--text':'text','--file':'file'}[args[i]];
-    if(!key||args[i+1]===undefined||values[key]!==undefined)throw new Error(tr('assistantReports.relayUsage'));
-    values[key]=args[i+1];
+  const values={},flags={'--own':'own','--now':'now','--stop':'stop'},fields={'--item':'item','--project':'project','--chat':'chat','--role':'role','--session':'session','--text':'text','--file':'file','--withdraw':'withdraw'};
+  const usage=()=>new Error(tr('assistantReports.relayUsage'));
+  for(let i=0;i<args.length;i++){
+    if(flags[args[i]]){values[flags[args[i]]]=true;continue;}
+    const key=fields[args[i]];
+    if(!key||args[i+1]===undefined||values[key]!==undefined)throw usage();
+    values[key]=args[++i];
   }
-  if(values.item===undefined||(values.text===undefined)===(values.file===undefined))throw new Error(tr('assistantReports.relayUsage'));
+  const targets=['item','project','session','withdraw'].filter(key=>values[key]!==undefined),words=(values.text!==undefined)+(values.file!==undefined);
+  if(targets.length!==1||values.project===undefined&&(values.chat!==undefined||values.role!==undefined)||words!==(values.stop||values.withdraw?0:1)||(values.stop||values.withdraw)&&(values.own||values.now)||values.item!==undefined&&values.now||values.stop&&values.withdraw)throw usage();
   return values;
+}
+/** wb setup set '<JSON>' (or --file PATH). */
+export async function setupChange(args) {
+  const text=args[0]==='--file'&&args.length===2?await readFile(args[1],'utf8'):args.length===1?args[0]:'';
+  try{const value=JSON.parse(text);if(value&&typeof value==='object'&&!Array.isArray(value))return value;}catch{ /* The usage below says how it is written. */ }
+  throw new Error(tr('assistantActions.setUsage'));
 }
 /** wb history for the assistant: --tasks, --sessions, read ID, or a search over every project (one with --project). */
 export function assistantHistoryInput(args) {
@@ -168,12 +177,12 @@ export async function main(argv = process.argv.slice(2)) {
     }
     if (cmd === 'capabilities') return out({protocol:2,sourceSyncTools:sourceSync?1:0,sessionTools:1,timerTools:1,transfer:1,
       tools:[...(sourceSync?['sync status','sync read','sync request','sync propose']:[]),'task list','task show','task create','task update','discuss peers','call','wait','note','timer',
-        'history','history search','history read','history summary','memory search','device ls','device read','device write','device run','deliver','session current',...(process.env.WB_PLATFORM_ASSISTANT==='1'?['setup catalog']:[])]});
+        'history','history search','history read','history summary','memory search','device ls','device read','device write','device run','deliver','session current',...(process.env.WB_PLATFORM_ASSISTANT==='1'?['setup catalog','setup set']:[])]});
     if (cmd === 'session' && sub === 'current') return out(await agentRequest('/api/agent/sessions/current',{runId:process.env.WB_RUN_ID}));
     // The whole platform belongs to the user's assistant; project roles read the team with wb discuss peers.
     const assistant = process.env.WB_PLATFORM_ASSISTANT === '1';
     if (cmd === 'setup' && !assistant) throw new Error(tr('wbCli.setupAssistantOnly'));
-    if (cmd === 'setup') { if (sub !== 'catalog') throw new Error(helpText()); return out(traditionalRecord(await setupCatalog(rest.join(' ').trim()))); }
+    if (cmd === 'setup') { if (sub === 'set') return out(await setupSet(await setupChange(rest))); if (sub !== 'catalog') throw new Error(helpText()); return out(traditionalRecord(await setupCatalog(rest.join(' ').trim()))); }
     if (cmd === 'history' && assistant && sub !== 'summary') {
       const input = assistantHistoryInput(tail), result = await platformHistory(input);
       return out(input.action === 'read' && input.at === undefined && !result.messages ? historyPage(result) : traditionalRecord(result));

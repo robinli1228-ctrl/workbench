@@ -71,6 +71,7 @@ import { ProjectAdmin } from './project-admin.mjs';
 import { DeviceAdmin } from './device-admin.mjs';
 import { WechatChannel } from './wechat-channel.mjs';
 import { AssistantReports } from './assistant-reports.mjs';
+import { AssistantActions } from './assistant-actions.mjs';
 import { PlatformAssistant, isAssistantRun, namesAssistant, withoutAssistant, ASSISTANT_PROJECT_ID, ASSISTANT_ROLE_ID } from './platform-assistant.mjs';
 import { TokenUsage, createTokenUsageBackgroundCollector } from './token-usage.mjs';
 import { Attachments, AttachmentTransfers } from './attachments.mjs';
@@ -323,9 +324,17 @@ const wechat = new WechatChannel({store:credentials,version:softwareVersion.vers
 assistantReports = new AssistantReports({db,rooms,channel:wechat,online,change:()=>change(),schedule:()=>scheduleChat(),watched:place=>pushNotifications.watched(place),notify:item=>pushNotifications.notify(item),
   sessionTitle:(nodeId,runtime,sessionId)=>ownedNativeSession(nodeId,runtime,sessionId)?.title,sessionQuestions:()=>pushNotifications.sessionQuestions(),
   answers:{run:answerRunQuestion,approval:respondApproval,session:(nodeId,id,input)=>nativeTurns.turns.answer(nodeId,id,input)},
-  sendToSession:({nodeId,runtime,sessionId},{clientTurnId,text})=>nativeTurns.post(nodeId,{clientTurnId,runtime,sessionId,text,relay:'user'}),
+  sendToSession:({nodeId,runtime,sessionId},{clientTurnId,text,relay='user'})=>nativeTurns.post(nodeId,{clientTurnId,runtime,sessionId,text,relay}),stopItem:matter=>assistantActions.stopItem(matter),rules:()=>assistant.view().rules||'',
   // What the user sends in WeChat becomes an attachment of the assistant's conversation, like an upload on the page.
   saveMedia:items=>Promise.all(items.map(async item=>{const {name,bytes}=await wechat.media(item);return (await attachments.upload(ASSISTANT_PROJECT_ID,Object.assign(Readable.from([bytes]),{headers:{'x-file-name':encodeURIComponent(name)}}))).id;}))});
+/** A request of the page to this Home, for what the user has the assistant do: the same checks, queue and refresh. */
+async function pageRequest(method,path,input){
+  const response=await fetch(`http://${['0.0.0.0','::',''].includes(host)?'127.0.0.1':host.includes(':')?`[${host}]`:host}:${port}${path}`,{method,headers:{...(input===undefined?{}:{'content-type':'application/json'}),...(apiToken?{authorization:`Bearer ${apiToken}`}:{})},body:input===undefined?undefined:JSON.stringify(input),signal:AbortSignal.timeout(60000)});
+  const result=await response.json().catch(()=>null);if(!response.ok)throw new Error(result?.error||`HTTP ${response.status}`);return result;
+}
+const assistantActions = new AssistantActions({db,api:pageRequest,findSession:findNativeSession,sessionModel:async entry=>(await readNativeSessionPage(entry))?.sessionConfiguration?.model||null,reports:assistantReports,assistant,
+  post:(projectId,input)=>{const message=db.transaction(()=>rooms.post(projectId,input));scheduleChat();change();return message;},
+  postSession:({nodeId,runtime,sessionId},input)=>nativeTurns.post(nodeId,{runtime,sessionId,...input})});
 /** What the page may know of the assistant; the code to scan is read apart, only while it is shown. */
 const assistantView = () => { const {login:_login,...channel}=wechat.view();return {...assistant.view(),tell:assistantReports.tell(),wechat:channel}; };
 const tokenUsage = new TokenUsage(db,workerQuery,online,change);
@@ -1541,7 +1550,13 @@ const server = http.createServer(async (req, res) => {
         if (pathname === '/api/agent/conversation/summary') return json(res,new SessionTools(readView).chatSummary(run,b));
         if (pathname === '/api/agent/platform-relay') {
           if (!isAssistantRun(run)) throw new Error(tr('assistant.only'));
-          return json(res, await assistantReports.relay(run, { item: b.item, text: b.text }));
+          const {runId:_run,...input}=b;
+          if(input.item!==undefined)return json(res, await assistantReports.relay(run, input));
+          assistantReports.assertAsked(run);return json(res, await assistantActions.call(run, input));
+        }
+        if (pathname === '/api/agent/setup/set') {
+          if (!isAssistantRun(run)) throw new Error(tr('assistant.only'));
+          assistantReports.assertAsked(run);return json(res, await assistantActions.set(b.change));
         }
         if (pathname === '/api/agent/setup/catalog' || pathname === '/api/agent/platform-history') {
           if (!isAssistantRun(run)) throw new Error(tr('assistant.only'));
@@ -1549,6 +1564,8 @@ const server = http.createServer(async (req, res) => {
         }
         if (pathname === '/api/agent/timers') {
           if (db.get('workers',run.nodeId)?.capabilities?.timerTools!==1) throw new Error(tr('home.upgradeCurrentWorkerUseScheduled'));
+          // The assistant acts for the user when its timer fires, so only the user's own words may set one.
+          if (isAssistantRun(run) && ['create','update','resume'].includes(b.action)) assistantReports.assertAsked(run);
           const result=timerAgent.execute(run,b.action,Object.fromEntries(Object.entries(b).filter(([key])=>!['runId','action'].includes(key))));
           if(b.action!=='list')change();
           return json(res,result);
@@ -1849,7 +1866,7 @@ const server = http.createServer(async (req, res) => {
         if (req.method === 'GET' && url.searchParams.has('id')) return json(res, rooms.messageReceipt(m[1], url.searchParams.get('id'), url.searchParams.get('conversationId') ?? undefined));
         if (req.method === 'GET') return await sendBufferedResponse(req,res,Buffer.from(JSON.stringify(rooms.messages(m[1],url.searchParams.get('before'),url.searchParams.get('conversationId')??undefined,url.searchParams.get('afterReceipt')))),{ 'Content-Type':'application/json; charset=utf-8', 'Cache-Control':'no-store' });
         if (req.method === 'POST') {
-          const {via:_via,relay:_relay,guest:_guest,...input} = await body(req);
+          const {via:_via,relay:_relay,guest:_guest,scheduledJobId:_job,...input} = await body(req);
           // In the assistant's conversation an answer by letter goes straight to the question it belongs to.
           const taken = m[1]===ASSISTANT_PROJECT_ID&&!input.attachmentIds?.length&&/^[a-zA-Z0-9_-]{1,100}$/.test(input.clientMessageId||'') ? assistantReports.takeChoice({id:input.clientMessageId,text:input.text,replyToId:input.replyToId||null}) : null;
           const r = taken || db.transaction(() => rooms.post(m[1], {...input,guest:isGuest(req)}));

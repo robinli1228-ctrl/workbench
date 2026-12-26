@@ -74,6 +74,9 @@ function renderReceipts(receipts) {
  * a wait continuation, a stall or timer reminder and other system tasks are the platform's own.
  */
 export function turnOrigin(db,task,request) {
+  const source=task?.sourceMessageId?db.get('roomMessages',task.sourceMessageId):null;
+  // The assistant's own words are no instruction of the user; every Worker shows a role's name next to the label.
+  if(source?.relay==='assistant')return {kind:'role',name:tr('assistantActions.ownLabel'),own:true};
   if(task?.steering)return task.roleSteer?{kind:'role',name:task.roleSteer.byRole||null}:{kind:'human'};
   const seen=new Set();
   for(let r=request;r&&!seen.has(r.id);r=r.reassignedFrom?db.get('coordinationRequests',r.reassignedFrom):null) {
@@ -87,7 +90,6 @@ export function turnOrigin(db,task,request) {
     return {kind:'role',name:caller};
   }
   if(task?.scheduledJobId)return {kind:'platform'};
-  const source=task?.sourceMessageId?db.get('roomMessages',task.sourceMessageId):null;
   if(source?.sender==='system')return {kind:'platform'};
   if(source?.sender==='agent')return {kind:'role',name:source.senderName||null};
   // A guest on a share link is named, so roles can tell several people apart; the owner stays the plain user message.
@@ -155,6 +157,7 @@ export function renderRunInputParts(packet) {
 
 /** The source text is not rewritten by the summarizer; the background carries a coverage range and a fallback marker so it is not mistaken for a new instruction. */
 export function renderRunPrompt(packet,{minimal=false}={}) {
+  if(packet.origin?.own)packet={...packet,instruction:`${tr('assistantActions.ownPrefix')}\n${packet.instruction}`};
   const taskContext=packet.conversationTask?[taskText(packet.conversationTask,true),ownerReminder(packet)].filter(Boolean).join('\n'):'';
   if(minimal)return [packet.instruction,taskContext,
     packet.followup?tr('followup.context',{context:JSON.stringify(packet.followup)}):'',

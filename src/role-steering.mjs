@@ -104,7 +104,7 @@ export class RoleSteering {
         &&online(run.nodeId)&&this.db.get('workers',run.nodeId)?.capabilities?.groupSupplement===1;
       if(!takes)return this.#first(task);
       const at=new Date().toISOString(),id=`supplement-${task.id}-${run.id}`;
-      const text=byRole?tr('roleSteering.roleSteerText',{name:byRole.byRole,text:task.prompt||''}):tr('roleSteering.supplementText',{text:message.text||''});
+      const text=byRole?tr('roleSteering.roleSteerText',{name:byRole.byRole,text:task.prompt||''}):message.relay==='assistant'?tr('roleSteering.roleSteerText',{name:tr('assistantActions.ownLabel'),text:message.text||''}):tr('roleSteering.supplementText',{text:message.text||''});
       this.db.put('tasks',{...task,supplementing:{runId:run.id,at},waitingReason:tr('roleSteering.addingToCurrentTurn')});
       if(!this.db.get('commands',id))this.db.put('commands',{id,type:'supplement',runId:run.id,nodeId:run.nodeId,taskId:task.id,text,acked:false,createdAt:at});
       return {supplementing:true,runId:run.id,nodeId:run.nodeId};

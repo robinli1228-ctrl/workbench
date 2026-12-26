@@ -1,10 +1,11 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { getLanguage, tr } from './i18n.mjs';
+import { tr } from './i18n.mjs';
 import { conversationIdOf } from './group-conversations.mjs';
 import { cliUnavailable } from './cli-availability.mjs';
+import { reservedTerminalSlots } from './device-capacity.mjs';
 import { plainLine } from './push-notifications.mjs';
 import { ATTACHMENT_COUNT } from './attachments.mjs';
-import { ASSISTANT_PROJECT_ID, ASSISTANT_ROLE_ID, MATTERS, continuedRun, originOf } from './assistant-matters.mjs';
+import { ASSISTANT_PROJECT_ID, ASSISTANT_ROLE_ID, MATTERS, continuedRun, originOf, pageScript, relayId } from './assistant-matters.mjs';
 
 /**
  * What the assistant tells the user without being asked, and how an answer finds its way back.
@@ -20,8 +21,8 @@ import { ASSISTANT_PROJECT_ID, ASSISTANT_ROLE_ID, MATTERS, continuedRun, originO
  * show the same conversation. What WeChat does not take goes out as a phone notification and again when the user writes.
  */
 const STATE = 'assistantReports';
-const MERGE_MS = 8000, IMAGE_MS = 10000, SETTLE_MS = 20000, REPORT_WAIT_MS = 600000, KEEP = 300, KEEP_MS = 7 * 86400000, RESEND_MS = 2 * 86400000;
-const REPORT_ITEMS = 12, SUMMARY_ITEMS = 20, OPEN = ['new', 'waiting', 'open', 'due', 'held', 'reporting'];
+const MERGE_MS = 8000, IMAGE_MS = 10000, SETTLE_MS = 20000, REPORT_WAIT_MS = 600000, DECIDE_MS = 90000, KEEP = 300, KEEP_MS = 7 * 86400000, RESEND_MS = 2 * 86400000;
+const REPORT_ITEMS = 12, SUMMARY_ITEMS = 20, OPEN = ['new', 'waiting', 'deciding', 'open', 'due', 'held', 'reporting'];
 const ITEM_TEXT = 2500, REPORT_TEXT = 14000;
 export const TELL_MINUTES = Object.freeze([0, 5, 10, 30, 60]);
 const DEFAULT_TELL = Object.freeze({ answers: true, failures: true, minutes: 10, summary: '21:00' });
@@ -72,9 +73,9 @@ export class AssistantReports {
    * `channel` is the WeChat conversation; `watched(place)` and `notify(item)` are the phone notifications'; `answers` holds
    * how each kind of question is answered (run, approval, session); `post` and `sendToSession` carry the user's words on.
    */
-  constructor({ db, rooms, channel, online, watched = () => false, notify = () => {}, sessionTitle = () => null, sessionQuestions = () => [], answers = {}, sendToSession = async () => {}, saveMedia = async () => [],
+  constructor({ db, rooms, channel, online, watched = () => false, notify = () => {}, sessionTitle = () => null, sessionQuestions = () => [], answers = {}, sendToSession = async () => {}, stopItem = async () => {}, rules = () => '', saveMedia = async () => [],
     change = () => {}, schedule = () => {}, now = () => new Date(), log = console }) {
-    Object.assign(this, { db, rooms, channel, online, watched, notify, sessionTitle, sessionQuestions, answers, sendToSession, saveMedia, change, schedule, now, log });
+    Object.assign(this, { db, rooms, channel, online, watched, notify, sessionTitle, sessionQuestions, answers, sendToSession, stopItem, rules, saveMedia, change, schedule, now, log });
     this.origins = new Map(); this.sending = null; this.items = null; this.broken = false;
   }
 
@@ -101,7 +102,7 @@ export class AssistantReports {
   }
   /** Numbers run from 1 to 20 and start over, past those whose question is still open or whose report is being written. */
   #number(state) {
-    const used = new Set([...this.#matters().values()].filter(m => ['waiting', 'reporting'].includes(m.status)).map(m => m.number));
+    const used = new Set([...this.#matters().values()].filter(m => ['waiting', 'deciding', 'reporting'].includes(m.status) || m.status === 'new' && m.decideAt).map(m => m.number));
     let next = state.number;
     for (let i = 0; i < 20; i++) { next = next % 20 + 1; if (!used.has(next)) break; }
     if (used.has(next)) for (next = 21; used.has(next);) next++;
@@ -155,7 +156,7 @@ export class AssistantReports {
     // One of several roles the user wrote to failed: what the others bring does not cover it, only its own next success.
     const { [run.roleId]: _over, ...failures } = !again && old?.failures || {};
     if (run.status === 'failed' && this.db.get('tasks', run.taskId)?.sourceMessageId === origin.id) failures[run.roleId] = last;
-    this.#put({ ...old, id, kind: 'work', place, where: this.#where(place), title: plainLine(origin.text, 120), relayed: Boolean(origin.relay), startedAt: !old || again ? again ? run.createdAt : origin.createdAt : old.startedAt,
+    this.#put({ ...old, id, kind: 'work', place, where: this.#where(place), title: plainLine(origin.text, 120), relayed: Boolean(origin.relay), ...(origin.relay === 'assistant' ? { retried: true } : {}), startedAt: !old || again ? again ? run.createdAt : origin.createdAt : old.startedAt,
       last, failures, also: null, status: 'open', at: this.now().toISOString() });
   }
   /** The user wrote there: they saw what had ended before. */
@@ -171,7 +172,7 @@ export class AssistantReports {
     if (this.db.listProject('roleSessions', ASSISTANT_PROJECT_ID).some(s => s.nativeSessionId === sessionId)) return;
     const place = { nodeId, runtime, sessionId }, at = this.now().toISOString();
     if (!['succeeded', 'failed'].includes(status)) { if (['waiting', 'queued'].includes(status) && !relay) this.#wrote(place, at); return; }
-    this.#put({ id: `turn:${id}`, kind: 'work', place, where: this.#where(place), title: plainLine(prompt, 120), relayed: Boolean(relay), startedAt: createdAt,
+    this.#put({ id: `turn:${id}`, kind: 'work', place, where: this.#where(place), title: plainLine(prompt, 120), relayed: Boolean(relay), ...(relay === 'assistant' ? { retried: true } : {}), startedAt: createdAt,
       last: { status, at: endedAt || at, text: ends(String(status === 'failed' ? error || text || '' : text || ''), ITEM_TEXT) }, status: 'open', at });
   }
   #origin(kind, record) {
@@ -222,18 +223,42 @@ export class AssistantReports {
     }
     for (const turn of this.sessionQuestions()) cards.set(`session:${turn.id}:${turn.question.id}`, { place: { nodeId: turn.nodeId, runtime: turn.runtime, sessionId: turn.sessionId }, role: '', questions: turn.question.questions, card: { kind: 'session', id: turn.id, nodeId: turn.nodeId, questionId: turn.question.id } });
     for (const [id, card] of cards) if (card && !this.#matters().has(id)) this.#put({ id, kind: 'question', ...card, where: this.#where(card.place), ask: askLine(card), status: 'new', at: now.toISOString() });
+    const reading = new Set([...this.#matters().values()].filter(m => m.status === 'deciding').map(m => m.taskId));
     // Answered on the page, withdrawn by the CLI, or its turn ended.
-    for (const m of this.#matters().values()) if (['new', 'waiting'].includes(m.status) && m.card && !cards.has(m.id)) this.#put({ ...m, status: 'answered', by: 'page', answer: this.#givenAnswer(m) });
+    for (const m of this.#matters().values()) if (['new', 'waiting', 'deciding'].includes(m.status) && m.card && !cards.has(m.id)) this.#put({ ...m, status: 'answered', by: 'page', answer: this.#givenAnswer(m) });
+    // A question the rules were to settle and did not goes to the user, whatever became of that turn.
+    for (const m of this.#matters().values()) if (m.status === 'deciding' && (now.getTime() - Date.parse(m.decideAt) > DECIDE_MS || !['ready', 'in_progress'].includes(this.db.get('tasks', m.taskId)?.status))) this.#put({ ...m, status: 'new' });
+    // A turn that never began to read them would only keep its place before the user's own messages.
+    for (const taskId of reading) if (![...this.#matters().values()].some(m => m.status === 'deciding' && m.taskId === taskId)) this.#callOff(taskId);
     // What the assistant itself asks somebody who wrote in WeChat goes there, whatever the page shows and the settings leave out.
     const { answers } = this.tell(), direct = m => isOwn(m) && this.#toWechat(this.db.get('runs', this.db.get('approvals', m.card.id)?.runId));
     const fresh = [...this.#matters().values()].filter(m => m.status === 'new' && cards.get(m.id) !== null && (direct(m) || answers && !this.watched(m.place)));
     // Questions of the same moment go out as one message.
     if (!fresh.length || now.getTime() - Math.min(...fresh.map(m => Date.parse(m.at))) < MERGE_MS) return;
+    const read = this.#decide(state, fresh), asking = fresh.filter(m => !read.has(m.id)); if (!asking.length) return;
     const id = `notice-${randomUUID()}`;
-    const told = fresh.map(m => this.#put({ ...m, status: 'waiting', number: this.#number(state), noticeId: id, toldAt: now.toISOString() }));
+    const told = asking.map(m => this.#put({ ...m, status: 'waiting', number: m.decideAt ? m.number : this.#number(state), noticeId: id, toldAt: now.toISOString() }));
     // Its own question already stands in its conversation as a card.
     this.#say(state, id, told.map(questionText).join('\n\n'), 'answer', { internal: told.every(isOwn) });
   }
+  /**
+   * With rules of the user, the assistant reads a role's question first and answers it when a rule already says what to
+   * choose; without them, without options to choose from, or while it cannot work at once, the question goes straight to the user. Returns what it reads.
+   */
+  #decide(state, fresh) {
+    const items = String(this.rules() || '').trim() ? fresh.filter(m => !m.decideAt && m.questions && m.card && !isOwn(m) && m.questions.every(q => q.options?.length && !q.secret)) : [];
+    if (!items.length || this.#busy() || !this.#able() || !this.#slot()) return new Set();
+    const numbered = items.map(m => this.#put({ ...m, status: 'deciding', number: this.#number(state), decideAt: this.now().toISOString() }));
+    const text = tr('assistantReports.decide', { items: numbered.map(m => tr('assistantReports.decideItem', { mark: mark(m.number), where: m.where, role: m.role ? ` ${m.role}` : '', text: choicesText(m) })).join('\n\n') });
+    const message = this.rooms.postSystemTask(ASSISTANT_PROJECT_ID, { id: `decide-${randomUUID()}`, roleId: ASSISTANT_ROLE_ID, text, source: { kind: 'assistant_question', matters: numbered.map(m => m.id) } });
+    for (const m of numbered) this.#put({ ...m, taskId: message.taskIds[0] });
+    this.schedule(); return new Set(numbered.map(m => m.id));
+  }
+  #busy() { return this.db.activeRuns().some(r => r.projectId === ASSISTANT_PROJECT_ID) || this.db.chatTasks(['ready', 'in_progress']).some(t => t.projectId === ASSISTANT_PROJECT_ID); }
+  /** Whether the assistant's device and CLI can work now. */
+  #able() { const role = this.db.get('roles', ASSISTANT_ROLE_ID); return this.online(role.nodeId) && !cliUnavailable(this.db.get('workers', role.nodeId), role.runtime, role.model); }
+  /** Whether its device has room for one more turn; the role that asks keeps its own place while it waits. */
+  #slot() { const { nodeId } = this.db.get('roles', ASSISTANT_ROLE_ID), worker = this.db.get('workers', nodeId); return this.db.activeRuns(nodeId).length + reservedTerminalSlots(this.db, nodeId) + (worker?.organizerBusy || 0) < (worker?.capacity || 1); }
   #givenAnswer(m) {
     const given = m.card.kind === 'session' ? null : this.db.get('approvals', m.card.id)?.answers;
     return given ? Object.values(given).flat().join(', ').slice(0, 200) : '';
@@ -260,17 +285,18 @@ export class AssistantReports {
     const oldest = list => list.sort((a, b) => String(a.last.at).localeCompare(String(b.last.at)));
     const waited = due.length ? now.getTime() - Math.min(...due.map(m => Date.parse(m.at))) : MERGE_MS;
     if (waited < MERGE_MS) { if (summary) state.summaryDay = ''; return; }
-    const role = this.db.get('roles', ASSISTANT_ROLE_ID), worker = this.db.get('workers', role.nodeId), items = oldest([...oldest(due), ...oldest(held)].slice(0, summary ? SUMMARY_ITEMS : REPORT_ITEMS));
+    const items = oldest([...oldest(due), ...oldest(held)].slice(0, summary ? SUMMARY_ITEMS : REPORT_ITEMS));
     // An evening with more than one message holds goes on in the next one.
     if (summary && due.length + held.length > items.length) state.summaryDay = '';
-    const busy = this.db.activeRuns().some(r => r.projectId === ASSISTANT_PROJECT_ID) || this.db.chatTasks(['ready', 'in_progress']).some(t => t.projectId === ASSISTANT_PROJECT_ID);
+    const busy = this.#busy();
     // The user's own question goes first; a device or CLI that cannot work now does not hold the news back.
-    if (!this.online(role.nodeId) || cliUnavailable(worker, role.runtime, role.model) || busy && waited > REPORT_WAIT_MS) return this.#plain(state, items);
+    if (!this.#able() || busy && waited > REPORT_WAIT_MS) return this.#plain(state, items);
     if (busy) { if (summary) state.summaryDay = ''; return; }
     const numbered = items.map(m => this.#put({ ...m, number: this.#number(state), status: 'reporting', telling: [m.last, ...m.also || []].map(item => item.runId) }));
     const each = Math.min(ITEM_TEXT, Math.floor(REPORT_TEXT / numbered.length));
-    const text = tr('assistantReports.event', { items: numbered.map(m => tr('assistantReports.item', { mark: mark(m.number), where: m.where, asked: m.title, minutes: Math.max(1, m.minutes), outcome: tr(m.last.status === 'failed' ? 'assistantReports.failed' : 'assistantReports.done'),
-      id: m.last.messageId || m.place.sessionId, text: this.#results(m).map((text, _, all) => ends(text, Math.floor(each / all.length))).join('\n\n') || '-' })).join('\n\n') });
+    const text = tr('assistantReports.event', { items: numbered.map(m => tr('assistantReports.item', { mark: mark(m.number), where: m.where, asked: m.title, minutes: Math.max(1, m.minutes), outcome: tr(`assistantReports.${m.last.status === 'failed' ? 'failed' : m.last.status === 'decided' ? 'decided' : 'done'}`),
+      id: m.last.messageId || m.place.sessionId || '-', text: this.#results(m).map((text, _, all) => ends(text, Math.floor(each / all.length))).join('\n\n') || '-' })).join('\n\n') })
+      + (numbered.some(m => m.last.status === 'failed' && !m.retried) ? `\n\n${tr('assistantReports.retry')}` : '');
     const message = this.rooms.postSystemTask(ASSISTANT_PROJECT_ID, { id: `report-${randomUUID()}`, roleId: ASSISTANT_ROLE_ID, text, source: { kind: 'assistant_report', matters: numbered.map(m => m.id) } });
     for (const m of numbered) this.#put({ ...m, taskId: message.taskIds[0] });
     this.schedule();
@@ -290,7 +316,7 @@ export class AssistantReports {
     // Each has its number before the first counts as told, so that none stands twice in one message.
     const numbered = items.map(m => m.number && m.status === 'reporting' ? m : this.#put({ ...m, number: this.#number(state), status: 'reporting' }));
     const told = numbered.map(m => this.#put({ ...m, status: 'reported', taskId: null, noticeId: id, toldAt: at }));
-    this.#say(state, id, told.map(m => tr(m.last.status === 'failed' ? 'assistantReports.plainFailed' : 'assistantReports.plainDone', { mark: mark(m.number), where: m.where, minutes: Math.max(1, m.minutes), text: this.#results(m).map(text => plainLine(text, 160)).filter(Boolean).join(' / ') || m.title })).join('\n'), items.every(m => m.last.status === 'failed') ? 'failure' : 'reply');
+    this.#say(state, id, told.map(m => tr(`assistantReports.${m.last.status === 'failed' ? 'plainFailed' : m.last.status === 'decided' ? 'plainDecided' : 'plainDone'}`, { mark: mark(m.number), where: m.where, minutes: Math.max(1, m.minutes), text: this.#results(m).map(text => plainLine(text, 160)).filter(Boolean).join(' / ') || m.title })).join('\n'), items.every(m => m.last.status === 'failed') ? 'failure' : 'reply');
   }
   /** The assistant's own reply: a report, or an answer to something said in WeChat, goes there too. */
   #ownReply(state, m) {
@@ -346,10 +372,7 @@ export class AssistantReports {
   }
   #send() { return this.sending ||= this.#drain().catch(error => this.#fault(error)).finally(() => { this.sending = null; }); }
   /** A message of the conversation as WeChat shows it, in the script the page shows. */
-  async #text(id) {
-    const text = wechatText(this.db.get('roomMessages', id)?.text || '');
-    return getLanguage() === 'zh' && text ? (await import('../public/output-language.js')).simplifiedCliOutput(text) : text;
-  }
+  #text(id) { return pageScript(wechatText(this.db.get('roomMessages', id)?.text || '')); }
   async #drain() {
     for (let entry; (entry = this.#state().outbox.find(item => !item.failed));) {
       const text = await this.#text(entry.id);
@@ -366,8 +389,8 @@ export class AssistantReports {
   /** WeChat takes messages again once the user wrote: what it refused before goes out as one, each question by itself so that a quote names it. */
   async #catchUp() {
     const missed = this.#state().outbox.filter(item => item.failed); if (!missed.length) return;
-    // A question answered meanwhile is not asked again.
-    const asked = item => [...this.#matters().values()].filter(m => m.noticeId === item.id && m.kind === 'question'), news = missed.filter(item => !asked(item).length);
+    // A question answered meanwhile is not asked again; one the rules settled is news in its report.
+    const asked = item => [...this.#matters().values()].filter(m => m.noticeId === item.id && m.kind === 'question' && m.by !== 'rules'), news = missed.filter(item => !asked(item).length);
     for (const item of missed) if (!news.includes(item) && !asked(item).some(m => m.status === 'waiting')) this.#entry(item.id, null);
     for (const group of [news, ...missed.filter(item => asked(item).some(m => m.status === 'waiting')).map(item => [item])]) {
       const texts = (await Promise.all(group.map(item => this.#text(item.id)))).filter(Boolean);
@@ -465,7 +488,7 @@ export class AssistantReports {
     const picked = [...letters], commandId = `assistant-${randomUUID()}`;
     if (m.permission !== undefined) {
       if (picked.length !== 1 || !'AB'.includes(picked[0])) throw new Error(tr('assistantReports.options', { letters: 'A, B' }));
-      this.answers.approval(m.card.id, picked[0] === 'A' ? 'accept' : 'decline', commandId);
+      this.answers.approval(m.card.id, picked[0] === 'A' ? 'accept' : 'decline', commandId); this.#signed(m);
       return this.#put({ ...m, status: 'answered', by: 'user', answer: tr(picked[0] === 'A' ? 'assistantReports.allow' : 'assistantReports.refuse'), at: this.now().toISOString() });
     }
     const [first] = m.questions, given = {}, several = m.questions.length === 1 && first.multiSelect === true;
@@ -478,35 +501,57 @@ export class AssistantReports {
     });
     return this.#give(m, given, commandId);
   }
+  /** The chat shows that the answer came through the assistant, and whether it was its own by the user's rules. */
+  #signed(m) { const card = this.db.get('approvals', m.card.id); if (card) this.db.put('approvals', { ...card, relay: m.status === 'deciding' ? 'assistant' : 'user' }); }
   #give(m, given, commandId = `assistant-${randomUUID()}`) {
     if (m.card.kind === 'session') this.answers.session(m.card.nodeId, m.card.id, { questionId: m.card.questionId, answers: given });
-    else this.answers.run(m.card.id, { answers: given, commandId });
+    else { this.answers.run(m.card.id, { answers: given, commandId }); this.#signed(m); }
     return this.#put({ ...m, status: 'answered', by: 'user', answer: Object.values(given).flat().join(', ').slice(0, 200), at: this.now().toISOString() });
+  }
+  /** Whether the user stands behind a turn: they wrote what started it, or had the assistant set the timer that did. */
+  asked(run) {
+    const source = this.db.get('roomMessages', run?.sourceMessageId || ''); if (source?.sender !== 'human') return false;
+    // A turn continued by itself after its quota came back has the standing of the turn it continues.
+    const before = source.scheduledJobId ? continuedRun(this.db, source) : null;
+    return before ? this.asked(this.db.get('runs', before)) : true;
+  }
+  assertAsked(run) { if (!this.asked(run)) throw new Error(tr('assistantReports.notAsked')); }
+  #told(number, fits) {
+    const m = Number.isSafeInteger(number) ? [...this.#matters().values()].filter(x => x.number === number && fits(x)).sort((a, b) => String(b.toldAt || b.at).localeCompare(String(a.toldAt || a.at)))[0] : null;
+    if (!m) throw new Error(tr('assistantReports.noItem', { number })); return m;
   }
   /**
    * wb call --item N: the user's words for one of the numbered items. A question takes them as its answer; anything else gets
-   * them as a message where the item belongs. Only in a turn the user started, and never for a permission card.
+   * them as a message where the item belongs. Never for a permission card. In a turn the user did not start, the assistant
+   * may answer only the questions it was given to read, by the user's rules, and have a failed item tried again once.
    */
-  async relay(run, { item, text }) {
-    const number = Number(item), words = String(text || '').trim(), source = this.db.get('roomMessages', run.sourceMessageId || '');
-    if (source?.sender !== 'human' || source.scheduledJobId) throw new Error(tr('assistantReports.notAsked'));
-    if (!Number.isSafeInteger(number) || !words || words.length > 12000) throw new Error(tr('assistantReports.relayUsage'));
-    const m = [...this.#matters().values()].filter(x => x.number === number && x.toldAt).sort((a, b) => String(b.toldAt).localeCompare(String(a.toldAt)))[0];
-    if (!m) throw new Error(tr('assistantReports.noItem', { number }));
+  async relay(run, { item, text, own = false, stop = false }) {
+    const number = Number(String(item).replace(/^#/, '')), words = await pageScript(String(text || '').trim()), asked = this.asked(run);
+    if (stop) { this.assertAsked(run); return this.stopItem(this.#told(number, m => m.toldAt)); }
+    if (!words || words.length > 12000) throw new Error(tr('assistantReports.relayUsage'));
     // The same words for the same question once more in one turn: they are its answer already.
-    if (m.given?.runId === run.id && m.given.words === words) return { sent: true, item: number, to: m.where, as: 'answer' };
-    if (m.card && m.status === 'waiting') {
+    const done = [...this.#matters().values()].find(m => m.number === number && m.given?.runId === run.id && m.given.words === words);
+    if (done) return { sent: true, item: number, to: done.where, as: 'answer', answer: done.answer };
+    const kind = this.db.get('roomMessages', run.sourceMessageId || '')?.source?.kind, m = this.#told(number, asked ? m => m.toldAt : m => ['deciding', 'reporting'].includes(m.status));
+    const deciding = !asked && kind === 'assistant_question' && m.status === 'deciding' && m.taskId === run.taskId, retry = !asked && kind === 'assistant_report' && m.status === 'reporting' && m.taskId === run.taskId && m.last?.status === 'failed' && !m.retried;
+    if (!asked && !deciding && !retry) throw new Error(tr('assistantReports.ownLimited'));
+    if (m.card && ['waiting', 'deciding'].includes(m.status)) {
       if (m.permission !== undefined || m.questions.some(q => q.secret)) throw new Error(tr('assistantReports.byUserOnly', { number }));
-      const choices = parseChoices(words);
-      if (choices?.length === 1 && !choices[0].number) this.#answer(m, choices[0].letters);
-      else if (m.questions.length === 1) this.#give(m, { [m.questions[0].id]: [words] });
-      else throw new Error(tr('assistantReports.oneEach', { count: m.questions.length }));
-      this.#put({ ...this.#matters().get(m.id), given: { runId: run.id, words } }); this.change(); return { sent: true, item: number, to: m.where, as: 'answer' };
+      if (own && asked) throw new Error(tr('assistantReports.ownAnswer', { number }));
+      const choices = parseChoices(words); let answered;
+      if (choices?.length === 1 && !choices[0].number) answered = this.#answer(m, choices[0].letters);
+      else if (m.questions.length === 1 && !deciding) answered = this.#give(m, { [m.questions[0].id]: [words] });
+      else throw new Error(tr(deciding ? 'assistantReports.options' : 'assistantReports.oneEach', { count: m.questions.length, letters: 'A, B, …' }));
+      answered = this.#put({ ...answered, given: { runId: run.id, words } });
+      // What it decided by the rules is told with the next message, not as news of its own.
+      if (deciding) this.#put({ ...answered, by: 'rules', status: 'held', title: m.ask, minutes: 0, last: { status: 'decided', at: answered.at, text: answered.answer } });
+      this.change(); return { sent: true, item: number, to: m.where, as: 'answer', answer: answered.answer };
     }
-    const id = `relay-${createHash('sha256').update(`${run.id}\0${m.id}\0${words}`).digest('hex').slice(0, 40)}`;
-    if (m.place.sessionId) await this.sendToSession(m.place, { clientTurnId: id, text: words });
-    else { this.rooms.post(m.place.projectId, { clientMessageId: id, conversationId: m.place.conversationId, text: words, replyToId: m.last?.messageId || null, relay: 'user' }); this.schedule(); }
-    this.change(); return { sent: true, item: number, to: m.where, as: 'message' };
+    const relay = own || !asked ? 'assistant' : 'user', id = relayId(this.db, [run.id, m.id, relay, words]);
+    if (m.place.sessionId) await this.sendToSession(m.place, { clientTurnId: id, text: relay === 'assistant' ? `${tr('assistantActions.ownPrefix')}\n${words}` : words, relay });
+    else { this.rooms.post(m.place.projectId, { clientMessageId: id, conversationId: m.place.conversationId, text: words, replyToId: m.last?.messageId || null, relay }); this.schedule(); }
+    if (retry) this.#put({ ...m, retried: true });
+    this.change(); return { sent: true, item: number, to: m.where, as: 'message', id: m.place.sessionId ? undefined : id };
   }
 }
 
@@ -520,13 +565,15 @@ function permissionText(card) {
 }
 const askLine = card => card.permission !== undefined ? card.permission
   : card.questions.map(q => `${plainLine(q.question || q.header, 300)}${(q.options || []).length ? ` (${q.options.slice(0, 8).map((o, i) => `${LETTERS[i]} ${plainLine(o.label, 80)}`).join('; ')})` : ''}`).join(' / ');
+const optionLines = q => (q.options || []).slice(0, 8).map((o, i) => `${LETTERS[i]} ${plainLine(o.label, 120)}${o.description ? `\uff08${plainLine(o.description, 120)}\uff09` : ''}`);
+/** The questions of a card with their options by letter, as the assistant reads them. */
+const choicesText = m => m.questions.map((q, i) => [`${m.questions.length > 1 ? `${i + 1}) ` : ''}${plainLine(q.question || q.header, 600)}`, ...optionLines(q)].join('\n')).join('\n');
 /** A question as it goes to the phone: the options by letter, one line each. */
 function questionText(m) {
   const head = body => isOwn(m) ? `${mark(m.number)} ${body}` : tr('assistantReports.asks', { mark: mark(m.number), where: m.where, role: m.role ? ` ${m.role}` : '', text: body });
   if (m.permission !== undefined) return `${head(m.permission)}\nA ${tr('assistantReports.allow')}\nB ${tr('assistantReports.refuse')}`;
   if (!m.questions) return head(m.ask);
   if (m.questions.some(q => q.secret)) return `${head(plainLine(m.questions[0].question || m.questions[0].header, 600))}\n${tr('assistantReports.secret')}`;
-  const options = q => (q.options || []).slice(0, 8).map((o, i) => `${LETTERS[i]} ${plainLine(o.label, 120)}${o.description ? `\uff08${plainLine(o.description, 120)}\uff09` : ''}`);
-  if (m.questions.length === 1) return [head(plainLine(m.questions[0].question || m.questions[0].header, 600)), ...options(m.questions[0])].join('\n');
-  return [head(tr('assistantReports.several', { count: m.questions.length, example: `${m.number}${'A'.repeat(m.questions.length)}` })), ...m.questions.flatMap((q, i) => [`${i + 1}) ${plainLine(q.question || q.header, 400)}`, ...options(q)])].join('\n');
+  if (m.questions.length === 1) return [head(plainLine(m.questions[0].question || m.questions[0].header, 600)), ...optionLines(m.questions[0])].join('\n');
+  return [head(tr('assistantReports.several', { count: m.questions.length, example: `${m.number}${'A'.repeat(m.questions.length)}` })), ...m.questions.flatMap((q, i) => [`${i + 1}) ${plainLine(q.question || q.header, 400)}`, ...optionLines(q)])].join('\n');
 }
