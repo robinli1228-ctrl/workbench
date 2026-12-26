@@ -68,6 +68,69 @@ export function createGateway({ config, auth, readHomeToken }) {
   }
   auth.events.on('revoke', revoke);
 
+  /** 把已经核对过身份的请求转给 Home：换上 Home 的凭证，去掉浏览器带来的身份信息；登录或分享失效时断开。 */
+  async function forward(req, res, { home, session, guest = false, page = false, api = false, upstreamPath }) {
+    let upstream, deadline, finished = false;
+    const connections = active.get(session.id) || new Set();
+    const close = () => {
+      finished = true; upstream?.destroy();
+      if (!res.headersSent) json(res, 401, { error: '登录已失效，请重新登录' });
+      else if (String(res.getHeader('content-type')).includes('text/event-stream')) res.end();
+      else res.destroy();
+    };
+    connections.add(close); active.set(session.id, connections);
+    const expiry = setTimeout(close, Math.max(0, session.expiresAt - Date.now())); expiry.unref();
+    function cleanup() {
+      finished = true; clearTimeout(expiry); clearTimeout(deadline);
+      connections.delete(close); if (!connections.size) active.delete(session.id);
+      upstream?.destroy();
+    }
+    res.once('close', cleanup);
+    req.once('aborted', close);
+    let homeToken;
+    try { homeToken = await readHomeToken(); }
+    catch { return json(res, 503, { error: 'Mac 尚未配置 Home 访问凭证' }); }
+    if (finished || res.destroyed) return;
+    if (typeof homeToken !== 'string' || !homeToken.trim() || /[\r\n]/.test(homeToken)) return json(res, 503, { error: 'Home 访问凭证不可用' });
+
+    const headers = copyHeaders(req.headers);
+    for (const key of Object.keys(headers)) if (key === 'cookie' || key === 'authorization' || key === 'forwarded' || key.startsWith('x-forwarded-') || key === 'x-real-ip' || key === 'x-workbench-guest') delete headers[key];
+    headers.host = home.host;
+    headers.authorization = `Bearer ${homeToken.trim()}`;
+    if (req.headers.origin && !page) headers.origin = home.origin;
+    // 请求体要么按原来的边界转发，要么不转发：没有边界的内容会被 Home 当成下一条请求，等于绕过这里的全部检查。
+    // 边界只看解析后的请求，不受 Connection 里点名的字段影响。
+    const readOnly = ['GET', 'HEAD'].includes(req.method);
+    delete headers['content-length']; delete headers['transfer-encoding'];
+    if (!readOnly && req.headers['transfer-encoding']) headers['transfer-encoding'] = 'chunked';
+    else if (!readOnly) headers['content-length'] = req.headers['content-length'] || '0';
+    // Home keeps share-link guests away from the assistant, which holds the highest rights on every device.
+    if (guest) headers['x-workbench-guest'] = '1';
+    if (page) for (const key of Object.keys(headers)) if (key === 'origin' || key === 'referer' || key.startsWith('sec-')) delete headers[key];
+    upstream = http.request({ protocol: home.protocol, hostname: home.hostname.replace(/^\[|\]$/g, ''), port: home.port || 80, method: req.method, path: upstreamPath, headers }, response => {
+      clearTimeout(deadline);
+      if (finished) { response.destroy(); return; }
+      const responseHeaders = copyHeaders(response.headers);
+      delete responseHeaders['set-cookie'];
+      if (api) responseHeaders['cache-control'] = 'no-store';
+      responseHeaders['x-content-type-options'] = 'nosniff';
+      responseHeaders['referrer-policy'] = 'no-referrer';
+      for (const [name, value] of Object.entries(responseHeaders)) if (value !== undefined) res.setHeader(name, value);
+      res.writeHead(response.statusCode || 502);
+      response.on('error', () => res.destroy());
+      response.pipe(res);
+    });
+    // 上传结束后才计算响应等待预算，不能用总时长限制误伤大文件上传。
+    upstream.once('finish', () => { deadline = setTimeout(() => upstream.destroy(), 120000); deadline.unref(); });
+    upstream.on('error', () => {
+      if (finished || res.destroyed) return;
+      if (res.headersSent) res.destroy();
+      else if (req.method === 'GET' && String(req.headers.accept).includes('text/html')) notice(res, 502, '主人的电脑暂时离线', '恢复连接后刷新页面即可继续。');
+      else json(res, 502, { error: 'Mac Home 暂时无法访问，请稍后刷新；本次写请求不会自动重发' });
+    });
+    if (readOnly) { req.resume(); upstream.end(); } else req.pipe(upstream);
+  }
+
   const server = http.createServer(async (req, res) => {
     try {
       // Node 只保留前 1000 个请求头，超出的会被悄悄丢掉，访客标记和内容长度都可能因此丢失；正常浏览器只有几十个。
@@ -75,7 +138,18 @@ export function createGateway({ config, auth, readHomeToken }) {
       const publicOrigin = new URL(config.publicOrigin), home = new URL(config.homeUrl);
       // 别的网站上点开的链接是跨站的顶层导航（GET），要放行，分享链接正是这样被打开的；跨站的其他读取和所有写请求仍拒绝。
       const navigation = ['GET', 'HEAD'].includes(req.method) && req.headers['sec-fetch-mode'] === 'navigate';
-      if (req.headers.host !== publicOrigin.host || (req.headers.origin && req.headers.origin !== publicOrigin.origin) || (req.headers['sec-fetch-site'] === 'cross-site' && !navigation)) return json(res, 403, { error: '访问来源不匹配' });
+      const refuse = () => json(res, 403, { error: '访问来源不匹配' });
+      if (req.headers.host !== publicOrigin.host) return refuse();
+      // 单页分享：链接里的令牌就是凭据，页面和它引用的文件都在这个地址下读取，不种 Cookie，也不借用主人的登录。
+      // 页面在沙箱里没有自己的来源，它的读取请求一律算跨站，所以要在来源检查之前处理。
+      const pageLink = ['GET', 'HEAD'].includes(req.method) && route(req).pathname.match(/^\/s\/([A-Za-z0-9_-]{43})(?:\/(.*))?$/);
+      if (pageLink) {
+        const [, token, file] = pageLink, shared = await auth.verifyPage(token);
+        if (shared && file) return await forward(req, res, { home, session: shared, guest: true, page: true, upstreamPath: `/api/page-links/${encodeURIComponent(shared.share.scope.page)}/${file.split('/').map(encodeURIComponent).join('/')}` });
+        if (shared) { res.writeHead(302, { location: `/s/${token}/${encodeURIComponent(shared.share.scope.file)}`, 'cache-control': 'no-store', 'referrer-policy': 'no-referrer' }); return res.end(); }
+        if (file !== undefined) return shareEnded(res);
+      }
+      if ((req.headers.origin && req.headers.origin !== publicOrigin.origin) || (req.headers['sec-fetch-site'] === 'cross-site' && !navigation)) return refuse();
       if (!['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) return json(res, 405, { error: '请求方式不支持' });
       if (!['GET', 'HEAD'].includes(req.method) && req.headers.origin !== publicOrigin.origin) return json(res, 403, { error: '写请求必须来自本站' });
       const { pathname, upstreamPath } = route(req);
@@ -137,64 +211,7 @@ export function createGateway({ config, auth, readHomeToken }) {
       }
       if (pathname === '/_access' || pathname.startsWith('/_access/')) return json(res, 404, { error: '访问入口不存在' });
 
-      let upstream, deadline, finished = false;
-      const connections = active.get(session.id) || new Set();
-      const close = () => {
-        finished = true; upstream?.destroy();
-        if (!res.headersSent) json(res, 401, { error: '登录已失效，请重新登录' });
-        else if (String(res.getHeader('content-type')).includes('text/event-stream')) res.end();
-        else res.destroy();
-      };
-      connections.add(close); active.set(session.id, connections);
-      const expiry = setTimeout(close, Math.max(0, session.expiresAt - Date.now())); expiry.unref();
-      function cleanup() {
-        finished = true; clearTimeout(expiry); clearTimeout(deadline);
-        connections.delete(close); if (!connections.size) active.delete(session.id);
-        upstream?.destroy();
-      }
-      res.once('close', cleanup);
-      req.once('aborted', close);
-      let homeToken;
-      try { homeToken = await readHomeToken(); }
-      catch { return json(res, 503, { error: 'Mac 尚未配置 Home 访问凭证' }); }
-      if (finished || res.destroyed) return;
-      if (typeof homeToken !== 'string' || !homeToken.trim() || /[\r\n]/.test(homeToken)) return json(res, 503, { error: 'Home 访问凭证不可用' });
-
-      const headers = copyHeaders(req.headers);
-      for (const key of Object.keys(headers)) if (key === 'cookie' || key === 'authorization' || key === 'forwarded' || key.startsWith('x-forwarded-') || key === 'x-real-ip' || key === 'x-workbench-guest') delete headers[key];
-      headers.host = home.host;
-      headers.authorization = `Bearer ${homeToken.trim()}`;
-      if (req.headers.origin) headers.origin = home.origin;
-      // 请求体要么按原来的边界转发，要么不转发：没有边界的内容会被 Home 当成下一条请求，等于绕过这里的全部检查。
-      // 边界只看解析后的请求，不受 Connection 里点名的字段影响。
-      const readOnly = ['GET', 'HEAD'].includes(req.method);
-      delete headers['content-length']; delete headers['transfer-encoding'];
-      if (!readOnly && req.headers['transfer-encoding']) headers['transfer-encoding'] = 'chunked';
-      else if (!readOnly) headers['content-length'] = req.headers['content-length'] || '0';
-      // Home keeps share-link guests away from the assistant, which holds the highest rights on every device.
-      if (shared) headers['x-workbench-guest'] = '1';
-      upstream = http.request({ protocol: home.protocol, hostname: home.hostname.replace(/^\[|\]$/g, ''), port: home.port || 80, method: req.method, path: upstreamPath, headers }, response => {
-        clearTimeout(deadline);
-        if (finished) { response.destroy(); return; }
-        const responseHeaders = copyHeaders(response.headers);
-        delete responseHeaders['set-cookie'];
-        if (pathname.startsWith('/api/') || pathname.startsWith('/media/')) responseHeaders['cache-control'] = 'no-store';
-        responseHeaders['x-content-type-options'] = 'nosniff';
-        responseHeaders['referrer-policy'] = 'no-referrer';
-        for (const [name, value] of Object.entries(responseHeaders)) if (value !== undefined) res.setHeader(name, value);
-        res.writeHead(response.statusCode || 502);
-        response.on('error', () => res.destroy());
-        response.pipe(res);
-      });
-      // 上传结束后才计算响应等待预算，不能用总时长限制误伤大文件上传。
-      upstream.once('finish', () => { deadline = setTimeout(() => upstream.destroy(), 120000); deadline.unref(); });
-      upstream.on('error', () => {
-        if (finished || res.destroyed) return;
-        if (res.headersSent) res.destroy();
-        else if (req.method === 'GET' && String(req.headers.accept).includes('text/html')) notice(res, 502, '主人的电脑暂时离线', '恢复连接后刷新页面即可继续。');
-        else json(res, 502, { error: 'Mac Home 暂时无法访问，请稍后刷新；本次写请求不会自动重发' });
-      });
-      if (readOnly) { req.resume(); upstream.end(); } else req.pipe(upstream);
+      return await forward(req, res, { home, session, guest: Boolean(shared), upstreamPath, api: pathname.startsWith('/api/') || pathname.startsWith('/media/') });
     } catch (error) {
       const status = [400, 413, 429].includes(error.status) ? error.status : error instanceof URIError ? 400 : 500;
       if (status === 413) res.shouldKeepAlive = false;

@@ -7,6 +7,8 @@ export const ASSISTANT_PROJECT_ID = '00000000-0000-4000-8000-000000000002';
 export const ASSISTANT_ROLE_ID = `supervisor-${ASSISTANT_PROJECT_ID}`;
 /** The items the assistant tells the user about (assistant-reports.mjs writes them). */
 export const MATTERS = 'assistantMatters';
+/** Marks a message of the conversation that tells what became of a file on its way to WeChat (assistant-files.mjs). */
+export const FILE_NOTICE = 'file';
 
 /** Words from the assistant's CLI, which reads and writes Traditional script, as the page shows them. */
 export const pageScript = async text => getLanguage() === 'zh' && typeof text === 'string' && text ? (await import('../public/output-language.js')).simplifiedCliOutput(text) : text;
@@ -47,6 +49,12 @@ export function originOf(db, record) {
   return null;
 }
 
+/** What became of files since the assistant's last turn ended: it was told of none of it, and the user may mean one. */
+export function fileLines(messages, lastRun) {
+  const since = lastRun?.finishedAt || lastRun?.createdAt; if (!since) return null;
+  const told = messages.filter(m => m.about === FILE_NOTICE && m.createdAt > since).slice(-10).map(m => `- ${m.text.replace(/\s*\n\s*/g, ' | ')}`);
+  return told.length ? tr('assistantFiles.since', { files: told.join('\n') }) : null;
+}
 /** The items the user may refer to, for the assistant's turn: number, place, and what is asked or was told. */
 export function matterLines(db) {
   const matters = db.list(MATTERS).filter(m => m.number && m.toldAt).sort((a, b) => String(b.toldAt).localeCompare(String(a.toldAt)));

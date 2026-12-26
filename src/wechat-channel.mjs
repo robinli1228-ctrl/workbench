@@ -1,5 +1,6 @@
 import { createDecipheriv, randomBytes, randomUUID } from 'node:crypto';
 import { qrSvg } from './qr-code.mjs';
+import { WECHAT_CDN, cipherSize, wechatHost } from './wechat-media.mjs';
 import { tr } from './i18n.mjs';
 
 /**
@@ -10,7 +11,7 @@ import { tr } from './i18n.mjs';
  * state, a log or an error. WeChat answers some sends with success although nothing arrives; only an answer with a message
  * ID counts as delivered.
  */
-const LOGIN = 'https://ilinkai.weixin.qq.com', MEDIA = 'https://novac2c.cdn.weixin.qq.com/c2c', FILE = 'wechat', MEDIA_LIMIT = 20 * 1024 * 1024;
+const LOGIN = 'https://ilinkai.weixin.qq.com', FILE = 'wechat', MEDIA_LIMIT = 20 * 1024 * 1024;
 // The interface reads the first three numbers as the version of its own plugin; another host adds itself after them.
 const PLUGIN = [2, 4, 10];
 const POLL_MS = 35000, SEND_MS = 15000, STATUS_MS = 1000, RETRY_MS = 2000, REST_MS = 30000, STALE_MS = 3600000, TEXT_LIMIT = 3500, KEEP = 200;
@@ -24,11 +25,7 @@ export function parseReply(text) {
     return whole.replace(/:\s*(-?\d+)$/, ':"$1"');
   }));
 }
-/** The interface may move the account to another of its own hosts; a token is never sent anywhere else. */
-export function wechatHost(value) {
-  let url = null; try { url = new URL(/^https?:/i.test(value) ? value : `https://${value}`); } catch {}
-  return url && url.protocol === 'https:' && !url.username && !url.port && /(^|\.)weixin\.qq\.com$/.test(url.hostname) ? url.origin : null;
-}
+export { wechatHost };
 /** Long texts go out in several messages, cut at a line end when there is one in the last third. */
 export function chunks(text, limit = TEXT_LIMIT) {
   const parts = []; let rest = String(text || '').trim();
@@ -39,6 +36,8 @@ export function chunks(text, limit = TEXT_LIMIT) {
   }
   return rest ? [...parts, rest] : parts;
 }
+/** Why the interface refused, in its own words when it gives any. */
+const refusal = reply => reply.ret ? `ret=${reply.ret}${reply.errmsg ? ` ${String(reply.errmsg).slice(0, 200)}` : ''}` : null;
 const messageId = message => String(message?.message_id || message?.client_id || message?.seq || '');
 /** What the user sent, in the words of the chat: text and the transcript of a voice message; media by its kind. */
 export function readMessage(message) {
@@ -227,7 +226,7 @@ export class WechatChannel {
   /** An image, file or video the user sent, fetched from WeChat's own store and decrypted: {name, bytes}. */
   async media(item) {
     const body = item.image_item || item.file_item || item.video_item || {}, media = body.media || {};
-    const address = media.full_url || (media.encrypt_query_param ? `${MEDIA}/download?encrypted_query_param=${encodeURIComponent(media.encrypt_query_param)}` : '');
+    const address = media.full_url || (media.encrypt_query_param ? `${WECHAT_CDN}/download?encrypted_query_param=${encodeURIComponent(media.encrypt_query_param)}` : '');
     if (!address || !wechatHost(address)) throw new Error('no media address');
     const response = await this.fetch(address, { redirect: 'error', signal: AbortSignal.timeout(60000) });
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
@@ -247,21 +246,45 @@ export class WechatChannel {
    */
   async send(text, { ref = null } = {}) {
     const account = this.saved; if (!account?.token) return { delivered: false, reason: 'unbound' };
-    let reason = null, delivered = false;
-    for (const part of chunks(text)) {
-      delivered = false;
-      try {
-        const clientId = `workbench-${randomUUID()}`;
-        const reply = await this.#post(account.baseUrl, 'sendmessage', { msg: { from_user_id: '', to_user_id: account.userId, client_id: clientId, message_type: 2, message_state: 2,
-          item_list: [{ type: 1, text_item: { text: part } }], ...(account.contextToken ? { context_token: account.contextToken } : {}) } }, { token: account.token });
-        if (reply.ret) reason = `ret=${reply.ret}`;
-        else if (!reply.message_id) reason = 'no message_id';
-        else { delivered = true; if (ref) account.sent = [...account.sent, { id: String(reply.message_id), ref }].slice(-KEEP); }
-      } catch (error) { reason = error.name === 'TimeoutError' ? 'timeout' : error.message; }
-      if (!delivered) break;
-    }
-    await this.#save(account, { sent: account.sent, lastSend: { at: new Date(this.now()).toISOString(), delivered, ...(delivered ? {} : { reason }) } });
-    this.onChange();
-    return { delivered, reason: delivered ? null : reason };
+    let reason = null;
+    for (const part of chunks(text)) { ({ reason } = await this.#deliver(account, { type: 1, text_item: { text: part } }, ref)); if (reason) break; }
+    return this.#sent(account, reason);
+  }
+  /**
+   * Sends one file as WeChat shows it (`as`: image, video or file). Its bytes never come through here: `upload({url, key})`
+   * has the device that holds it encrypt it and put it into WeChat's store, and returns the store's name for it; what fails
+   * there is thrown. Only the account bound since `boundAt` gets it. `doubt`: no answer came, so it may have arrived.
+   */
+  async sendFile({ name, size, md5, as }, { ref = null, boundAt, upload }) {
+    const account = this.saved, here = () => account?.token && this.saved === account && account.boundAt === boundAt;
+    if (!here()) return { delivered: false, reason: 'unbound' };
+    let url, key;
+    try {
+      key = randomBytes(16).toString('hex'); const filekey = randomBytes(16).toString('hex');
+      const place = await this.#post(account.baseUrl, 'getuploadurl', { filekey, media_type: { image: 1, video: 2, file: 3 }[as], to_user_id: account.userId, rawsize: size, rawfilemd5: md5, filesize: cipherSize(size), no_need_thumb: true, aeskey: key }, { token: account.token });
+      url = place.upload_full_url || (place.upload_param ? `${WECHAT_CDN}/upload?encrypted_query_param=${encodeURIComponent(place.upload_param)}&filekey=${filekey}` : '');
+      if (!wechatHost(url)) throw new Error(refusal(place) || 'no upload address');
+    } catch (error) { return { delivered: false, reason: error.name === 'TimeoutError' ? 'timeout' : error.message }; }
+    const param = await upload({ url, key }), encrypted = cipherSize(size); if (!here()) return { delivered: false, reason: 'unbound' };
+    // The interface wants the key's hex digits in Base64, not its bytes.
+    const media = { encrypt_query_param: param, aes_key: Buffer.from(key).toString('base64'), encrypt_type: 1 };
+    const item = { image: { type: 2, image_item: { media, mid_size: encrypted } }, video: { type: 5, video_item: { media, video_size: encrypted } }, file: { type: 4, file_item: { media, file_name: name, len: String(size) } } }[as];
+    const { reason, doubt } = await this.#deliver(account, item, ref);
+    // A file is not sent again by itself like a text, so only one that arrived is the last thing sent.
+    return reason ? { delivered: false, reason, doubt } : this.#sent(account, null);
+  }
+  /** One message with one item: `reason` when it was not delivered, `doubt` when no answer says so. */
+  async #deliver(account, item, ref) {
+    try {
+      const reply = await this.#post(account.baseUrl, 'sendmessage', { msg: { from_user_id: '', to_user_id: account.userId, client_id: `workbench-${randomUUID()}`, message_type: 2, message_state: 2,
+        item_list: [item], ...(account.contextToken ? { context_token: account.contextToken } : {}) } }, { token: account.token });
+      if (reply.ret || !reply.message_id) return { reason: refusal(reply) || 'no message_id', doubt: false };
+      if (ref) account.sent = [...account.sent, { id: String(reply.message_id), ref }].slice(-KEEP);
+      return { reason: null, doubt: false };
+    } catch (error) { return { reason: error.name === 'TimeoutError' ? 'timeout' : error.message, doubt: true }; }
+  }
+  async #sent(account, reason) {
+    await this.#save(account, { sent: account.sent, lastSend: { at: new Date(this.now()).toISOString(), delivered: !reason, ...(reason ? { reason } : {}) } });
+    this.onChange(); return { delivered: !reason, reason };
   }
 }

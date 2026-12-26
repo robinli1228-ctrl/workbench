@@ -46,6 +46,14 @@ const characters=(bytes,limit)=>bytes.subarray(0,wholeCharacters(bytes,limit)).t
 const fail=code=>Object.assign(new Error(`device_read: ${code}`),{code});
 const within=(root,path)=>path===root||path.startsWith(root.endsWith(sep)?root:root+sep);
 
+/**
+ * The root a path has on a whole device: its drive or network share, whichever drive the Worker runs from. Raw devices and a
+ * way back to this machine's own disks through the network, which would get around the folders kept out, have none.
+ */
+export const wholeRoot=(path,rootOf=parse)=>{const {root}=rootOf(path);return /^\\\\(?:[?.]\\|localhost\\|127\.|\[?::1|[^\\]+\\[^\\]*\$)/i.test(root)?null:root||null;};
+/** The allowed folder a path sits in, if any. */
+const rootFor=(roots,whole,path)=>whole?wholeRoot(path):roots.find(r=>within(r,path));
+
 /** A folder that is the filesystem root, the home folder or contains it would open everything; it is never readable. */
 let homeReal=null;
 async function tooWide(path){homeReal??=await realpath(homedir()).catch(()=>resolve(homedir()));return path===parse(path).root||within(path,homeReal);}
@@ -63,17 +71,17 @@ export async function readRootsFrom(value,delimiter){
  */
 async function locate(options,path){
   if(typeof path!=='string'||!path||path.length>4096||path.includes('\0'))throw fail('invalid_path');
-  const {roots,project,denyRoots}=await scopeOf(options);
+  const {roots,whole,project,denyRoots}=await scopeOf(options);
   if(!roots.length)throw fail('no_readable_folders');
   if(!project&&!isAbsolute(path))throw fail('absolute_path_required');
   const literal=isAbsolute(path)?resolve(path):resolve(project,path);
   const check=candidate=>{
-    const root=roots.find(r=>within(r,candidate));if(!root||denyRoots.some(d=>within(d,candidate)))throw fail('outside_allowed_folders');
+    const root=rootFor(roots,whole,candidate);if(!root||denyRoots.some(d=>within(d,candidate)))throw fail('outside_allowed_folders');
     if(secretPath(relative(root,candidate).split(sep).filter(Boolean)))throw fail('secret_path');
     return root;
   };
-  if(!roots.some(r=>within(r,literal)))throw fail('outside_allowed_folders');
-  const literalRoot=roots.find(r=>within(r,literal));if(secretPath(relative(literalRoot,literal).split(sep).filter(Boolean)))throw fail('secret_path');
+  const literalRoot=rootFor(roots,whole,literal);if(!literalRoot)throw fail('outside_allowed_folders');
+  if(secretPath(relative(literalRoot,literal).split(sep).filter(Boolean)))throw fail('secret_path');
   let target;try{target=await realpath(literal);}catch(e){throw fail(e.code==='ENOENT'||e.code==='ENOTDIR'?'not_found':'unreadable');}
   return {target,root:check(target),project,check,denyRoots};
 }
@@ -88,7 +96,7 @@ async function scopeOf({projectRoot=null,readRoots=[],denyRoots=[],scope=null},{
   const deny=[...denyRoots,...await Promise.all((scope?.deny||[]).filter(d=>typeof d==='string'&&isAbsolute(d)).map(d=>realpath(d).catch(()=>resolve(d))))];
   // Relative paths start only at the folder Home names as the base; without one, paths must be absolute.
   const base=scope?.base?await realpath(scope.base).catch(()=>null):null;
-  if(scope?.all)return {roots:[parse(resolve('/')).root],project:base,denyRoots:deny};
+  if(scope?.all)return {roots:[parse(resolve('/')).root],whole:true,project:base,denyRoots:deny};
   const folders=scope?scope.roots||[]:projectRoot?[projectRoot]:[],roots=[];
   for(const folder of folders){const real=await realpath(folder).catch(()=>null);if(real&&!await tooWide(real))roots.push(real);}
   if(!scope&&projectRoot&&!roots.length)throw fail('outside_allowed_folders');
@@ -183,14 +191,8 @@ async function matchLines(read,size,match,tail){
   return {mode:'match',match,lines:picked.length,matches:total,scannedFrom:start,...(partial?{partial:true,scannedTo:position}:{}),...(cut?{lineCut:true}:{}),content:picked.join('\n')};
 }
 
-/**
- * A text page of one file: the last `tail` lines (within the last 512 KiB), the lines containing `match` anywhere in the
- * file (matchLines), or `limit` bytes from `offset`. A file whose first 8 KiB hold a NUL byte is binary and refused
- * whatever text page is asked for; `raw` pages carry any file's bytes (base64) for a copy.
- */
-export async function deviceRead(options){
-  const {tail,offset,limit,match,raw}=options;
-  if(match!==undefined&&(typeof match!=='string'||!match||match.length>200))throw fail('invalid_match');
+/** The file at a path of the scope, opened: {handle, target, info}. The caller closes it. */
+export async function openDeviceFile(options){
   const {target,check}=await locate(options,options.path);
   // No link is followed and nothing blocks (a FIFO swapped in); the opened file must be the regular file that was checked.
   const handle=await open(target,constants.O_RDONLY|(constants.O_NOFOLLOW??0)|(constants.O_NONBLOCK??0)).catch(e=>{throw fail(e.code==='ENOENT'?'not_found':'unreadable');});
@@ -199,6 +201,20 @@ export async function deviceRead(options){
     const again=await realpath(target).catch(()=>null),now=again&&await stat(again).catch(()=>null);
     if(again!==target||!now||now.ino!==info.ino||now.dev!==info.dev)throw fail('changed_while_reading');
     check(again);
+    return {handle,target,info};
+  }catch(error){await handle.close().catch(()=>{});throw error;}
+}
+
+/**
+ * A text page of one file: the last `tail` lines (within the last 512 KiB), the lines containing `match` anywhere in the
+ * file (matchLines), or `limit` bytes from `offset`. A file whose first 8 KiB hold a NUL byte is binary and refused
+ * whatever text page is asked for; `raw` pages carry any file's bytes (base64) for a copy.
+ */
+export async function deviceRead(options){
+  const {tail,offset,limit,match,raw}=options;
+  if(match!==undefined&&(typeof match!=='string'||!match||match.length>200))throw fail('invalid_match');
+  const {handle,target,info}=await openDeviceFile(options);
+  try{
     const read=async(start,length)=>{const buffer=Buffer.alloc(length),{bytesRead}=await handle.read(buffer,0,length,start);return buffer.subarray(0,bytesRead);};
     const common={path:target,size:info.size,modifiedAt:info.mtime.toISOString()};
     // A copy (wb device read with "to") takes the bytes as they are, any kind of file, one page at a time.
@@ -251,10 +267,10 @@ export async function deviceRead(options){
  */
 async function writable(options,path){
   if(typeof path!=='string'||!path||path.length>4096||path.includes('\0'))throw fail('invalid_path');
-  const {roots,project,denyRoots}=await scopeOf(options,{write:true});if(!roots.length)throw fail('no_writable_folders');
+  const {roots,whole,project,denyRoots}=await scopeOf(options,{write:true});if(!roots.length)throw fail('no_writable_folders');
   if(!project&&!isAbsolute(path))throw fail('absolute_path_required');
   const literal=isAbsolute(path)?resolve(path):resolve(project,path);
-  const inside=candidate=>{const root=roots.find(r=>within(r,candidate));if(!root||denyRoots.some(d=>within(d,candidate)))throw fail('outside_allowed_folders');
+  const inside=candidate=>{const root=rootFor(roots,whole,candidate);if(!root||denyRoots.some(d=>within(d,candidate)))throw fail('outside_allowed_folders');
     if(secretPath(relative(root,candidate).split(sep).filter(Boolean)))throw fail('secret_path');return root;};
   inside(literal);
   return {literal,inside,roots,project};
@@ -355,8 +371,8 @@ export async function deviceRemove(options){
 export async function deviceMove(options){
   const {target,info}=await entryOf(options,options.path);
   // Moving something into reach would get around the read level: the source must be inside what may be read too.
-  if(options.readScope){const {roots,denyRoots}=await scopeOf({scope:options.readScope});
-    if(!roots.some(root=>within(root,target))||denyRoots.some(d=>within(d,target)))throw fail('outside_allowed_folders');}
+  if(options.readScope){const {roots,whole,denyRoots}=await scopeOf({scope:options.readScope});
+    if(!rootFor(roots,whole,target)||denyRoots.some(d=>within(d,target)))throw fail('outside_allowed_folders');}
   const {literal,inside}=await writable(options,options.moveTo);
   const parent=await parentFolder(literal,inside),destination=join(parent,basename(literal));inside(destination);
   if(within(target,destination))throw fail('move_into_itself');

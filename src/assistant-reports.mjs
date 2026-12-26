@@ -5,7 +5,7 @@ import { cliUnavailable } from './cli-availability.mjs';
 import { reservedTerminalSlots } from './device-capacity.mjs';
 import { plainLine } from './push-notifications.mjs';
 import { ATTACHMENT_COUNT } from './attachments.mjs';
-import { ASSISTANT_PROJECT_ID, ASSISTANT_ROLE_ID, MATTERS, continuedRun, originOf, pageScript, relayId } from './assistant-matters.mjs';
+import { ASSISTANT_PROJECT_ID, ASSISTANT_ROLE_ID, FILE_NOTICE, MATTERS, continuedRun, originOf, pageScript, relayId } from './assistant-matters.mjs';
 
 /**
  * What the assistant tells the user without being asked, and how an answer finds its way back.
@@ -363,11 +363,13 @@ export class AssistantReports {
   }
 
   // --- To WeChat -------------------------------------------------------------------------------------------------------
-  #say(state, id, text, kind, { internal = false } = {}) { this.rooms.assistantNotice({ id, text, internal }); state.outbox.push({ id, kind }); }
+  #say(state, id, text, kind, { internal = false, about = null } = {}) { this.rooms.assistantNotice({ id, text, internal, about }); state.outbox.push({ id, kind }); }
+  /** Tells the user something outside a turn, in WeChat while it is bound. */
+  say(text, about = null) { this.#saySoon(text, this.active(), about); }
   /** Says something outside a tick (an answer that did not work). */
-  #saySoon(text, wechat) {
+  #saySoon(text, wechat, about = null) {
     const id = `notice-${randomUUID()}`, state = this.#state();
-    if (wechat) this.#say(state, id, text, 'reply'); else this.rooms.assistantNotice({ id, text });
+    if (wechat) this.#say(state, id, text, 'reply', { about }); else this.rooms.assistantNotice({ id, text, about });
     this.db.put(STATE, state); this.change(); void this.#send();
   }
   #send() { return this.sending ||= this.#drain().catch(error => this.#fault(error)).finally(() => { this.sending = null; }); }
@@ -470,7 +472,8 @@ export class AssistantReports {
         // A bare letter answers the only open question, and only while that is the last thing the assistant said.
         if (quote) return null;
         targets = questions.filter(m => m.status === 'waiting');
-        const last = this.db.latestConversationMessageId(ASSISTANT_PROJECT_ID, ASSISTANT_PROJECT_ID, { visibleOnly: true }), said = this.db.get('roomMessages', last || '')?.createdAt || '';
+        // A file that arrived meanwhile is nothing the assistant said.
+        const last = this.db.latestConversationMessageId(ASSISTANT_PROJECT_ID, ASSISTANT_PROJECT_ID, { visibleOnly: true, except: FILE_NOTICE }), said = this.db.get('roomMessages', last || '')?.createdAt || '';
         if (!targets.some(m => seen(m) && (m.noticeId === last || isOwn(m) && said <= m.toldAt))) return null;
       }
       const open = targets.filter(m => m.status === 'waiting');

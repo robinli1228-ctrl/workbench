@@ -32,7 +32,7 @@ export function createAdmin({ configFile, auth, tunnel, adminKey, onConfigSaved 
         return res.end(url.pathname === '/' ? page : script);
       }
       if (!authorized(req.headers.authorization, adminKey)) return json(res, 401, { error: '管理凭据已失效，请在 Mac 上重新打开设置页' });
-      if (req.method === 'GET' && url.pathname === '/api/status') return json(res, 200, { passwordConfigured: auth.configured(), tunnel: tunnel.status(), capabilities: { configPatch: 1, shares: 1 } });
+      if (req.method === 'GET' && url.pathname === '/api/status') return json(res, 200, { passwordConfigured: auth.configured(), tunnel: tunnel.status(), capabilities: { configPatch: 1, shares: 1, pages: 1 } });
       if (req.method === 'GET' && url.pathname === '/api/config') return json(res, 200, await loadConfig(configFile));
       if (req.method === 'POST' && url.pathname === '/api/config-patch') {
         const patch = await readJson(req, 16384);

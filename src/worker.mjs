@@ -22,7 +22,8 @@ import {validateCliCapacity,reservedTerminalSlots} from './device-capacity.mjs';
 import { readRunDocument } from './run-document.mjs';
 import {readRecordedArtifact} from './run-artifact-source.mjs';
 import {readProjectFile,listProjectFiles} from './project-file-read.mjs';
-import {deviceList,deviceWrite,deviceRead,deviceRemove,deviceMove,deviceRun,readRootsFrom} from './device-read.mjs';
+import {deviceList,deviceWrite,deviceRead,deviceRemove,deviceMove,deviceRun,openDeviceFile,readRootsFrom} from './device-read.mjs';
+import {WechatUploads} from './wechat-media.mjs';
 import {budgetReadReply} from './read-query-response.mjs';
 import {inspectReadSource,readSourceCurrent} from './cross-device-read-worker.mjs';
 import {executeReadQuery,normalizeFileRead,normalizeReadQuery,readError} from './node-query-recipes.mjs';
@@ -108,7 +109,7 @@ const roots = await Promise.all((process.env.WORKER_ROOTS || base).split(delimit
 // Extra folders the device owner lets roles on other devices read (wb device), e.g. logs kept outside the project.
 const readRoots = await readRootsFrom(process.env.WORKER_READ_ROOTS, delimiter);
 // Media uploads in progress, by relay ID, so Home can stop one it no longer waits for; all of them share one paced budget.
-const mediaUploads=new Map(),mediaPace=new MediaPace();
+const mediaUploads=new Map(),mediaPace=new MediaPace(),wechatUploads=new WechatUploads({open:openDeviceFile});
 /** Uploads end when a viewer closes or seeks (Home then drops the request): only other failures are worth a log line. */
 function logMediaFailure(error){
   const cause=error?.cause,detail=[error?.code,error?.message,cause?.code,cause?.message].filter(Boolean).join(' · ');
@@ -757,8 +758,8 @@ async function query(m,emit=send) {
   const guarded=['source_inspect','source_read','read_query','project_file','file','document','artifact_source','collaboration_documents','device_read'].includes(m.action);
   const fileQuery=isFileQuery(m.action);
   const filePath=typeof m.path==='string'?m.path:m.path?.path||m.path?.input?.path||m.path?.sourceRoot||m.path?.source?.root||m.path?.root||m.path?.workspace;
-  // A command (wb device run) may take minutes by design; it is not a slow file request.
-  const queryDone=fileQuery&&m.action!=='device_run'?traceFileWait(m.id,m.action,filePath):null;
+  // A command (wb device run) may take minutes by design, and a file on its way to WeChat is asked after with a pause; neither is a slow file request.
+  const queryDone=fileQuery&&!['device_run','device_send'].includes(m.action)?traceFileWait(m.id,m.action,filePath):null;
   const reply=result=>send(guarded?budgetReadReply({id:m.id,result}).message:{type:'reply',id:m.id,result});
   try {
     if(m.action==='native_takeover_state'){reply(nativeTurns.refresh(m.path));return;}
@@ -858,7 +859,8 @@ async function query(m,emit=send) {
       send({type:'reply',id:m.id,result});return;
     }
     if(m.action==='source_sync_changes'){reply(await sourceSync.changeLists.changes(m.path));return;}
-    if(['device_read','device_write','device_remove','device_move','device_run'].includes(m.action)){
+    if(m.action==='device_send'&&m.path?.step!=='prepare'){reply(await wechatUploads.handle(m.path||{}));return;}
+    if(['device_read','device_write','device_remove','device_move','device_run','device_send'].includes(m.action)){
       // Home sends the scope its project or session settings allow here (folders or the whole device). An older Home names
       // only the project folder, checked as a granted folder; a Sessions-page CLI then reads only WORKER_READ_ROOTS.
       const scope=m.path?.scope&&typeof m.path.scope==='object'?{all:m.path.scope.all===true,roots:Array.isArray(m.path.scope.roots)?m.path.scope.roots.filter(r=>typeof r==='string'&&isAbsolute(r)):[],base:typeof m.path.scope.base==='string'?m.path.scope.base:null,deny:Array.isArray(m.path.scope.deny)?m.path.scope.deny.filter(r=>typeof r==='string'&&isAbsolute(r)):[],keep:Array.isArray(m.path.scope.keep)?m.path.scope.keep.filter(r=>typeof r==='string'&&isAbsolute(r)):[]}:null;
@@ -868,6 +870,7 @@ async function query(m,emit=send) {
       if(m.action==='device_remove'){reply(await deviceRemove(args));return;}
       if(m.action==='device_move'){reply(await deviceMove(args));return;}
       if(m.action==='device_run'){reply(await deviceRun(args));return;}
+      if(m.action==='device_send'){reply(await wechatUploads.handle(args));return;}
       reply(m.path?.list?await deviceList(args):await deviceRead(args));return;
     }
     if(m.action==='project_file'||m.action==='project_files'){
@@ -1397,7 +1400,7 @@ function connect() {
     send({ type: 'register', nativeTurns: nativeTurns?.activeIds?.() || [], node: { id: identity.nodeId, name: process.env.NODE_NAME || hostname(), platform: systemPlatform,link:linkView(),organizerBusy:organizerRunning,
       nodeKind: resolveNodeKind(process.env.NODE_KIND, systemPlatform),softwareVersion,
       remoteDesktopUrl: windowsDesktopUrl(process.env.WINDOWS_DESKTOP_LOCAL_PORT) || normalizeRemoteDesktopUrl(process.env.REMOTE_DESKTOP_URL),
-      workspaceRoot:defaultRoot,warmSessions:warmSessions.snapshot(), capabilities: { launchConfiguration:1,platformAssistant:1,repositoryAlign:1,timerConditions:process.platform==='win32'?0:1,nativeSearch:1,deviceRead:4,runProcesses:1,concurrentWrites:1,recordedArtifacts:1,nativeToolDetails:1,reviewDeliveries:1,localFolderSelection:folderAccess.local?1:0,permissionScopes:workerPermissionScopes(systemPlatform),permissionContract:PERMISSION_CONTRACT_VERSION,nativeDefaultFolder:1,nativeProjectFolder:1,nativeAgentsMd:1,groupConversations:1,projectFolderShare:1,projectFolderBranch:1,projectTeamCopy:1,nativeSessions:2,nativeSessionOwnership:1,nativeHistoryPages:1,dataRetention:1,nativeSideAsk:1,groupSideAsk:1,groupSideAskPrevious:1,nativePageInstructions:1,nativeSupplement:1,groupSupplement:1,roleCompaction:1,nativeAgentSwitch:1,nativeTakeover:1,nativeTakeoverRefresh:1,nativePageOpen:1,nativeFiles:1,nativeControls:1,fastReplies:1,nativeTurns:3,cliRecovery:1,minimalInstructions:1,terminalFresh:1,terminalControl:['darwin','linux'].includes(systemPlatform)?1:0,terminalAutoReturn:1,cliCapacity:1,roleSwitch:1,sourceSync:1,syncLaunchDeferral:1,sourceSyncBatching:1,sourceSyncDirectory:1,sourceSyncMetadataMode:1,sourceSyncOutputs:1,sourceSyncTools:1,sourceSyncChanges:1,projectFiles:1,openProjectFolder:systemPlatform==='darwin'&&resolveNodeKind(process.env.NODE_KIND,systemPlatform)==='local'?1:0,peerStatus:1,...discussionCapabilities(),summaryBatches:1,memoryOrganizer:1,stableInstructions:1,warmSessions:1,gitVersions:1,attachmentTransfer:1,mediaStream:1,mediaPace:1,workspaceGit:1,nativeSessionTitle:1,nativeBranch:1,managedResume:1,sessionTools:1,timerTools:1,terminalResume:1,collaborationTools:2,sessionQueue:2,executionScheduling:1,attachments:1, projectSpace:1, workspaceBindings: true, roomRoles: true, projectBrowser: true, directoryCreate:1, runtimeDiscovery: true, tokenUsage:1, coordinationVersion: 1, projectSetup: 1 }, allowedRoots: roots, runtimes, capacity } });
+      workspaceRoot:defaultRoot,warmSessions:warmSessions.snapshot(), capabilities: { launchConfiguration:1,platformAssistant:1,repositoryAlign:1,timerConditions:process.platform==='win32'?0:1,nativeSearch:1,deviceRead:4,deviceSend:1,runProcesses:1,concurrentWrites:1,recordedArtifacts:1,nativeToolDetails:1,reviewDeliveries:1,localFolderSelection:folderAccess.local?1:0,permissionScopes:workerPermissionScopes(systemPlatform),permissionContract:PERMISSION_CONTRACT_VERSION,nativeDefaultFolder:1,nativeProjectFolder:1,nativeAgentsMd:1,groupConversations:1,projectFolderShare:1,projectFolderBranch:1,projectTeamCopy:1,nativeSessions:2,nativeSessionOwnership:1,nativeHistoryPages:1,dataRetention:1,nativeSideAsk:1,groupSideAsk:1,groupSideAskPrevious:1,nativePageInstructions:1,nativeSupplement:1,groupSupplement:1,roleCompaction:1,nativeAgentSwitch:1,nativeTakeover:1,nativeTakeoverRefresh:1,nativePageOpen:1,nativeFiles:1,nativeControls:1,fastReplies:1,nativeTurns:3,cliRecovery:1,minimalInstructions:1,terminalFresh:1,terminalControl:['darwin','linux'].includes(systemPlatform)?1:0,terminalAutoReturn:1,cliCapacity:1,roleSwitch:1,sourceSync:1,syncLaunchDeferral:1,sourceSyncBatching:1,sourceSyncDirectory:1,sourceSyncMetadataMode:1,sourceSyncOutputs:1,sourceSyncTools:1,sourceSyncChanges:1,projectFiles:1,openProjectFolder:systemPlatform==='darwin'&&resolveNodeKind(process.env.NODE_KIND,systemPlatform)==='local'?1:0,peerStatus:1,...discussionCapabilities(),summaryBatches:1,memoryOrganizer:1,stableInstructions:1,warmSessions:1,gitVersions:1,attachmentTransfer:1,mediaStream:1,mediaPace:1,workspaceGit:1,nativeSessionTitle:1,nativeBranch:1,managedResume:1,sessionTools:1,timerTools:1,terminalResume:1,collaborationTools:2,sessionQueue:2,executionScheduling:1,attachments:1, projectSpace:1, workspaceBindings: true, roomRoles: true, projectBrowser: true, directoryCreate:1, runtimeDiscovery: true, tokenUsage:1, coordinationVersion: 1, projectSetup: 1 }, allowedRoots: roots, runtimes, capacity } });
   });
   socket.on('message', async bytes => {
     if(socket!==ws)return;link.inbound();
