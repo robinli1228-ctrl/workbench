@@ -4,6 +4,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
+import { connect } from 'node:net';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -174,4 +175,29 @@ test('share tab helpers: time left and the scope query', () => {
   assert.equal(shareTimeLeft(now + 6 * DAY, t, now), '6 days left');
   assert.equal(shareTimeLeft(now - 1, t, now), 'Expired');
   assert.equal(shareQuery({ kind: 'native', nodeId: 'n1', runtime: 'claude', sessionId: '', entryId: 'e1' }), 'kind=native&nodeId=n1&runtime=claude&entryId=e1');
+});
+
+test('a request body never reaches Home as a request of its own', async () => {
+  // Home answers with what it took each request for; both sides keep their connections open.
+  const dir = await mkdtemp(join(tmpdir(), 'xxxxx-share-frame-')), seen = [];
+  const home = http.createServer(async (req, res) => { let body = ''; for await (const part of req) body += part; seen.push([req.method, req.url, body]); res.end('ok'); });
+  await new Promise(resolve => home.listen(0, '127.0.0.1', resolve));
+  const auth = await createAuthStore({ stateDir: dir }); await auth.setPassword('a long enough password');
+  const gateway = createGateway({ config: { publicOrigin: 'https://xxxxx.example.com', homeUrl: `http://127.0.0.1:${home.address().port}` }, auth, readHomeToken: async () => 'home-token' });
+  await new Promise(resolve => gateway.listen(0, '127.0.0.1', resolve));
+  try {
+    const guest = (await auth.createShare({ scope, mode: 'ro', ttlMs: DAY })).token, owner = (await auth.login('a long enough password')).token;
+    const hidden = 'PUT /api/language HTTP/1.1\r\nHost: x\r\nX-Rest: ', chunked = `${hidden.length.toString(16)}\r\n${hidden}\r\n0\r\n\r\n`;
+    /** Raw bytes, as no browser would send them; a second plain request follows on the same way. */
+    const raw = (method, cookie, headers, body) => new Promise((resolve, reject) => {
+      const socket = connect(gateway.address().port, '127.0.0.1'); let text = ''; socket.on('error', reject); socket.on('data', part => { text += part; }); socket.on('close', () => resolve(text)); setTimeout(() => socket.destroy(), 250);
+      socket.write(`${method} /api/first HTTP/1.1\r\nHost: xxxxx.example.com\r\nOrigin: https://xxxxx.example.com\r\nCookie: ${cookie}\r\n${headers.join('\r\n')}\r\n\r\n${body}`);
+    });
+    for (const [method, cookie] of [['GET', `__Host-wb-share=${guest}`], ['HEAD', `__Host-wb-share=${guest}`], ['GET', `__Host-wb-access=${owner}`], ['DELETE', `__Host-wb-access=${owner}`], ['POST', `__Host-wb-access=${owner}`]])
+      for (const [headers, body] of [[['Transfer-Encoding: chunked'], chunked], [[`Content-Length: ${hidden.length}`], hidden], [[`Content-Length: ${hidden.length}`, 'Connection: keep-alive, content-length'], hidden]]) {
+        seen.length = 0; await raw(method, cookie, headers, body); await raw('GET', cookie, [], '');
+        const expected = ['GET', 'HEAD'].includes(method) ? '' : hidden, label = `${method} ${headers.join(' ')}`;
+        assert.deepEqual(seen, [[method, '/api/first', expected], ['GET', '/api/first', '']], label);
+      }
+  } finally { gateway.closeAllConnections(); gateway.close(); home.closeAllConnections(); home.close(); await rm(dir, { recursive: true, force: true }); }
 });
