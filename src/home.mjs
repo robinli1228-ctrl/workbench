@@ -70,6 +70,7 @@ import { CredentialStore, Hosting } from './hosting.mjs';
 import { ProjectAdmin } from './project-admin.mjs';
 import { DeviceAdmin } from './device-admin.mjs';
 import { WechatChannel } from './wechat-channel.mjs';
+import { AssistantFiles } from './assistant-files.mjs';
 import { AssistantReports } from './assistant-reports.mjs';
 import { AssistantActions } from './assistant-actions.mjs';
 import { PlatformAssistant, isAssistantRun, namesAssistant, withoutAssistant, ASSISTANT_PROJECT_ID, ASSISTANT_ROLE_ID } from './platform-assistant.mjs';
@@ -327,6 +328,7 @@ assistantReports = new AssistantReports({db,rooms,channel:wechat,online,change:(
   sendToSession:({nodeId,runtime,sessionId},{clientTurnId,text,relay='user'})=>nativeTurns.post(nodeId,{clientTurnId,runtime,sessionId,text,relay}),stopItem:matter=>assistantActions.stopItem(matter),rules:()=>assistant.view().rules||'',
   // What the user sends in WeChat becomes an attachment of the assistant's conversation, like an upload on the page.
   saveMedia:items=>Promise.all(items.map(async item=>{const {name,bytes}=await wechat.media(item);return (await attachments.upload(ASSISTANT_PROJECT_ID,Object.assign(Readable.from([bytes]),{headers:{'x-file-name':encodeURIComponent(name)}}))).id;}))});
+const assistantFiles = new AssistantFiles({db,rooms,channel:wechat,query:workerQuery,say:text=>assistantReports.say(text),change:()=>change()});
 /** A request of the page to this Home, for what the user has the assistant do: the same checks, queue and refresh. */
 async function pageRequest(method,path,input){
   const response=await fetch(`http://${['0.0.0.0','::',''].includes(host)?'127.0.0.1':host.includes(':')?`[${host}]`:host}:${port}${path}`,{method,headers:{...(input===undefined?{}:{'content-type':'application/json'}),...(apiToken?{authorization:`Bearer ${apiToken}`}:{})},body:input===undefined?undefined:JSON.stringify(input),signal:AbortSignal.timeout(60000)});
@@ -1545,7 +1547,8 @@ const server = http.createServer(async (req, res) => {
         }
         if (/^\/api\/agent\/device-(?:read|write|run)$/.test(pathname)) {
           // A role reads and writes another device's files as far as the project's settings allow on that device.
-          return json(res,await deviceOperation(b,{owner:db.get('projects',run.projectId),projectId:run.projectId,usage:tr('wbCli.deviceUsage'),keys:['runId'],route:pathname.split('-').pop()}));
+          return json(res,await deviceOperation(b,{owner:db.get('projects',run.projectId),projectId:run.projectId,usage:tr('wbCli.deviceUsage'),keys:['runId'],route:pathname.split('-').pop(),
+            sendFile:isAssistantRun(run)?file=>assistantFiles.send(run,file):null}));
         }
         if (pathname === '/api/agent/conversation/summary') return json(res,new SessionTools(readView).chatSummary(run,b));
         if (pathname === '/api/agent/platform-relay') {
@@ -2317,7 +2320,7 @@ const pushScanner=setInterval(()=>{
   try{assistantReports.tick();}catch(e){console.error(tr('wechat.log',{reason:e.message}));}
   try{pushNotifications.scan();}catch(e){console.error(tr('push.sendFailedLog'),e.message);}
 },3000);pushScanner.unref();
-void wechat.start().catch(e=>console.error(tr('wechat.log',{reason:e.message})));
+void wechat.start().then(()=>assistantFiles.start()).catch(e=>console.error(tr('wechat.log',{reason:e.message})));
 // A quiet turn's silence alert gets one look at its processes on the device (again after ten more quiet minutes), and the
 // supervisor's stall check waits for that look so it carries the facts (run-processes.mjs).
 const probingRuns=new Set();

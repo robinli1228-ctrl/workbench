@@ -1,0 +1,73 @@
+import { createHash, randomUUID } from 'node:crypto';
+import { basename } from 'node:path';
+import { tr } from './i18n.mjs';
+
+/**
+ * Pictures, videos and files the assistant sends the user in WeChat (wb device read with "send"), from any device. The device
+ * holding a file puts it into WeChat's store itself (src/wechat-media.mjs); Home only follows that and sends the message.
+ * A call waits a while for the end. What takes longer goes on without it: the file then simply arrives, and only a failure
+ * is told, also after a restart of Home. Each file that arrived stands in the conversation, so the page, a quote and the
+ * assistant's next turn know it, and the same file is not sent twice in one turn.
+ */
+const STATE = 'assistantReports', PENDING = 'files';
+const megabytes = size => size >= 1024 * 1024 ? `${(size / 1024 / 1024).toFixed(size < 10 * 1024 * 1024 ? 1 : 0)} MB` : `${Math.max(1, Math.round(size / 1024))} KB`;
+
+export class AssistantFiles {
+  /** `query(target, action, input, timeout)` asks a Worker; `say(text)` tells the user something outside a turn. */
+  constructor({ db, rooms, channel, query, say, change = () => {}, answerMs = 50000, awayMs = 300000, retryMs = 2000, now = () => new Date() }) {
+    Object.assign(this, { db, rooms, channel, query, say, change, answerMs, awayMs, retryMs, now }); this.jobs = new Map();
+  }
+
+  /** What an earlier process of Home was still sending did not arrive: the devices stop such an upload by themselves. */
+  start() {
+    const items = this.#pending(); if (!items.length) return;
+    this.#keep([]); this.say(tr('assistantFiles.interrupted', { names: items.map(item => item.name).join(', ') }));
+  }
+  #pending() { return this.db.get(STATE, PENDING)?.items || []; }
+  #keep(items) { if (items.length) this.db.put(STATE, { id: PENDING, items }); else this.db.remove(STATE, PENDING); }
+
+  /** `slot(work)` gives each device a few uploads at a time; `as` is 'file' to keep the original instead of a picture or video. */
+  async send(run, { nodeId, device, scope, path, as = null, slot = work => work() }) {
+    if (!this.channel.view().bound) throw new Error(tr('assistantFiles.unbound'));
+    const key = JSON.stringify([run.id, nodeId, path, as]);
+    let job = this.jobs.get(key);
+    if (!job) {
+      job = { run, nodeId, device, scope, path, as, id: randomUUID(), name: basename(String(path).replace(/\\/g, '/')), size: null, sent: 0, late: false };
+      this.jobs.set(key, job); this.#keep([...this.#pending(), { id: job.id, name: job.name }]);
+      job.done = slot(() => this.#work(job)).finally(() => { this.jobs.delete(key); this.#keep(this.#pending().filter(item => item.id !== job.id)); });
+      job.done.catch(error => { if (job.late) this.say(tr('assistantFiles.failed', { name: job.name, device, reason: error.message })); });
+    }
+    let timer; const waited = new Promise(resolve => { timer = setTimeout(resolve, this.answerMs, null); });
+    const result = await Promise.race([job.done, waited]).finally(() => clearTimeout(timer));
+    if (result) return result;
+    job.late = true;
+    return { device, path, name: job.name, ...(job.size === null ? {} : { size: job.size }), sending: true, progress: `${job.size ? Math.floor(job.sent / job.size * 100) : 0}%`, note: tr('assistantFiles.background') };
+  }
+
+  async #work(job) {
+    const ask = (step, input = {}) => this.query({ nodeId: job.nodeId }, 'device_send', { id: job.id, step, ...input }, 20000);
+    try {
+      const file = await this.#follow(job, ask, await ask('prepare', { scope: job.scope, path: job.path }), 'ready');
+      const { path, name, size, md5 } = file, as = job.as || file.as, told = { device: job.device, path, name, size, as };
+      Object.assign(job, { name, size, sent: 0 });
+      const ref = `sent-${createHash('sha256').update(JSON.stringify([job.run.id, job.nodeId, path, md5, as])).digest('hex').slice(0, 40)}`;
+      if (this.db.get('roomMessages', ref)) return { ...told, sent: true, already: true };
+      const result = await this.channel.sendFile({ name, size, md5, as }, { ref, upload: async place => (await this.#follow(job, ask, file, 'done', place)).param });
+      if (!result.delivered) throw new Error(tr('assistantFiles.refused', { reason: result.reason }));
+      this.rooms.assistantNotice({ id: ref, text: tr('assistantFiles.sent', { name, size: megabytes(size), device: job.device, path }) }); this.change();
+      return { ...told, sent: true };
+    } finally { void Promise.resolve().then(() => ask('drop')).catch(() => {}); }
+  }
+  /** Asks until the device's job is in the state `goal`. A link that drops meanwhile is waited for: the device goes on. */
+  async #follow(job, ask, status, goal, place = null) {
+    for (let heard = Date.now(); ;) {
+      if (status.state === goal) return status;
+      if (status.state === 'failed') throw new Error(status.error);
+      if (status.state === 'unknown') throw new Error(tr('assistantFiles.stopped', { device: job.device }));
+      if (goal === 'done') job.sent = status.sent || 0;
+      // An upload whose request got lost is asked for again.
+      try { status = await (place && status.state === 'ready' ? ask('upload', place) : ask('status', { seen: status.state })); heard = Date.now(); }
+      catch (error) { if (Date.now() - heard > this.awayMs) throw error; await new Promise(resolve => setTimeout(resolve, this.retryMs)); }
+    }
+  }
+}

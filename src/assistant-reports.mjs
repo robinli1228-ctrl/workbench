@@ -364,6 +364,8 @@ export class AssistantReports {
 
   // --- To WeChat -------------------------------------------------------------------------------------------------------
   #say(state, id, text, kind, { internal = false } = {}) { this.rooms.assistantNotice({ id, text, internal }); state.outbox.push({ id, kind }); }
+  /** Tells the user something outside a turn, in WeChat while it is bound. */
+  say(text) { this.#saySoon(text, this.active()); }
   /** Says something outside a tick (an answer that did not work). */
   #saySoon(text, wechat) {
     const id = `notice-${randomUUID()}`, state = this.#state();

@@ -183,14 +183,8 @@ async function matchLines(read,size,match,tail){
   return {mode:'match',match,lines:picked.length,matches:total,scannedFrom:start,...(partial?{partial:true,scannedTo:position}:{}),...(cut?{lineCut:true}:{}),content:picked.join('\n')};
 }
 
-/**
- * A text page of one file: the last `tail` lines (within the last 512 KiB), the lines containing `match` anywhere in the
- * file (matchLines), or `limit` bytes from `offset`. A file whose first 8 KiB hold a NUL byte is binary and refused
- * whatever text page is asked for; `raw` pages carry any file's bytes (base64) for a copy.
- */
-export async function deviceRead(options){
-  const {tail,offset,limit,match,raw}=options;
-  if(match!==undefined&&(typeof match!=='string'||!match||match.length>200))throw fail('invalid_match');
+/** The file at a path of the scope, opened: {handle, target, info}. The caller closes it. */
+export async function openDeviceFile(options){
   const {target,check}=await locate(options,options.path);
   // No link is followed and nothing blocks (a FIFO swapped in); the opened file must be the regular file that was checked.
   const handle=await open(target,constants.O_RDONLY|(constants.O_NOFOLLOW??0)|(constants.O_NONBLOCK??0)).catch(e=>{throw fail(e.code==='ENOENT'?'not_found':'unreadable');});
@@ -199,6 +193,20 @@ export async function deviceRead(options){
     const again=await realpath(target).catch(()=>null),now=again&&await stat(again).catch(()=>null);
     if(again!==target||!now||now.ino!==info.ino||now.dev!==info.dev)throw fail('changed_while_reading');
     check(again);
+    return {handle,target,info};
+  }catch(error){await handle.close().catch(()=>{});throw error;}
+}
+
+/**
+ * A text page of one file: the last `tail` lines (within the last 512 KiB), the lines containing `match` anywhere in the
+ * file (matchLines), or `limit` bytes from `offset`. A file whose first 8 KiB hold a NUL byte is binary and refused
+ * whatever text page is asked for; `raw` pages carry any file's bytes (base64) for a copy.
+ */
+export async function deviceRead(options){
+  const {tail,offset,limit,match,raw}=options;
+  if(match!==undefined&&(typeof match!=='string'||!match||match.length>200))throw fail('invalid_match');
+  const {handle,target,info}=await openDeviceFile(options);
+  try{
     const read=async(start,length)=>{const buffer=Buffer.alloc(length),{bytesRead}=await handle.read(buffer,0,length,start);return buffer.subarray(0,bytesRead);};
     const common={path:target,size:info.size,modifiedAt:info.mtime.toISOString()};
     // A copy (wb device read with "to") takes the bytes as they are, any kind of file, one page at a time.
