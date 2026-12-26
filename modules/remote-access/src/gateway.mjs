@@ -163,6 +163,12 @@ export function createGateway({ config, auth, readHomeToken }) {
       headers.host = home.host;
       headers.authorization = `Bearer ${homeToken.trim()}`;
       if (req.headers.origin) headers.origin = home.origin;
+      // 请求体要么按原来的边界转发，要么不转发：没有边界的内容会被 Home 当成下一条请求，等于绕过这里的全部检查。
+      // 边界只看解析后的请求，不受 Connection 里点名的字段影响。
+      const readOnly = ['GET', 'HEAD'].includes(req.method);
+      delete headers['content-length']; delete headers['transfer-encoding'];
+      if (!readOnly && req.headers['transfer-encoding']) headers['transfer-encoding'] = 'chunked';
+      else if (!readOnly) headers['content-length'] = req.headers['content-length'] || '0';
       // Home keeps share-link guests away from the assistant, which holds the highest rights on every device.
       if (shared) headers['x-workbench-guest'] = '1';
       upstream = http.request({ protocol: home.protocol, hostname: home.hostname.replace(/^\[|\]$/g, ''), port: home.port || 80, method: req.method, path: upstreamPath, headers }, response => {
@@ -186,7 +192,7 @@ export function createGateway({ config, auth, readHomeToken }) {
         else if (req.method === 'GET' && String(req.headers.accept).includes('text/html')) notice(res, 502, '主人的电脑暂时离线', '恢复连接后刷新页面即可继续。');
         else json(res, 502, { error: 'Mac Home 暂时无法访问，请稍后刷新；本次写请求不会自动重发' });
       });
-      req.pipe(upstream);
+      if (readOnly) { req.resume(); upstream.end(); } else req.pipe(upstream);
     } catch (error) {
       const status = [400, 413, 429].includes(error.status) ? error.status : error instanceof URIError ? 400 : 500;
       if (status === 413) res.shouldKeepAlive = false;
