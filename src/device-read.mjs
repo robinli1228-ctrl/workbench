@@ -46,13 +46,8 @@ const characters=(bytes,limit)=>bytes.subarray(0,wholeCharacters(bytes,limit)).t
 const fail=code=>Object.assign(new Error(`device_read: ${code}`),{code});
 const within=(root,path)=>path===root||path.startsWith(root.endsWith(sep)?root:root+sep);
 
-/**
- * The root a path has on a whole device: its drive or network share, whichever drive the Worker runs from. Raw devices and a
- * way back to this machine's own disks through the network, which would get around the folders kept out, have none.
- */
+/** The Worker's own root, determined before looking at a requested path. Reject raw devices and administrative shares. */
 export const wholeRoot=(path,rootOf=parse)=>{const {root}=rootOf(path);return /^\\\\(?:[?.]\\|localhost\\|127\.|\[?::1|[^\\]+\\[^\\]*\$)/i.test(root)?null:root||null;};
-/** The allowed folder a path sits in, if any. */
-const rootFor=(roots,whole,path)=>whole?wholeRoot(path):roots.find(r=>within(r,path));
 
 /** A folder that is the filesystem root, the home folder or contains it would open everything; it is never readable. */
 let homeReal=null;
@@ -71,17 +66,17 @@ export async function readRootsFrom(value,delimiter){
  */
 async function locate(options,path){
   if(typeof path!=='string'||!path||path.length>4096||path.includes('\0'))throw fail('invalid_path');
-  const {roots,whole,project,denyRoots}=await scopeOf(options);
+  const {roots,project,denyRoots}=await scopeOf(options);
   if(!roots.length)throw fail('no_readable_folders');
   if(!project&&!isAbsolute(path))throw fail('absolute_path_required');
   const literal=isAbsolute(path)?resolve(path):resolve(project,path);
   const check=candidate=>{
-    const root=rootFor(roots,whole,candidate);if(!root||denyRoots.some(d=>within(d,candidate)))throw fail('outside_allowed_folders');
+    const root=roots.find(r=>within(r,candidate));if(!root||denyRoots.some(d=>within(d,candidate)))throw fail('outside_allowed_folders');
     if(secretPath(relative(root,candidate).split(sep).filter(Boolean)))throw fail('secret_path');
     return root;
   };
-  const literalRoot=rootFor(roots,whole,literal);if(!literalRoot)throw fail('outside_allowed_folders');
-  if(secretPath(relative(literalRoot,literal).split(sep).filter(Boolean)))throw fail('secret_path');
+  if(!roots.some(r=>within(r,literal)))throw fail('outside_allowed_folders');
+  const literalRoot=roots.find(r=>within(r,literal));if(secretPath(relative(literalRoot,literal).split(sep).filter(Boolean)))throw fail('secret_path');
   let target;try{target=await realpath(literal);}catch(e){throw fail(e.code==='ENOENT'||e.code==='ENOTDIR'?'not_found':'unreadable');}
   return {target,root:check(target),project,check,denyRoots};
 }
@@ -96,7 +91,8 @@ async function scopeOf({projectRoot=null,readRoots=[],denyRoots=[],scope=null},{
   const deny=[...denyRoots,...await Promise.all((scope?.deny||[]).filter(d=>typeof d==='string'&&isAbsolute(d)).map(d=>realpath(d).catch(()=>resolve(d))))];
   // Relative paths start only at the folder Home names as the base; without one, paths must be absolute.
   const base=scope?.base?await realpath(scope.base).catch(()=>null):null;
-  if(scope?.all)return {roots:[parse(resolve('/')).root],whole:true,project:base,denyRoots:deny};
+  // A requested drive or network share cannot grant itself access. Other folders need a separately granted scope.
+  if(scope?.all)return {roots:[wholeRoot(resolve('/'))].filter(Boolean),project:base,denyRoots:deny};
   const folders=scope?scope.roots||[]:projectRoot?[projectRoot]:[],roots=[];
   for(const folder of folders){const real=await realpath(folder).catch(()=>null);if(real&&!await tooWide(real))roots.push(real);}
   if(!scope&&projectRoot&&!roots.length)throw fail('outside_allowed_folders');
@@ -267,10 +263,10 @@ export async function deviceRead(options){
  */
 async function writable(options,path){
   if(typeof path!=='string'||!path||path.length>4096||path.includes('\0'))throw fail('invalid_path');
-  const {roots,whole,project,denyRoots}=await scopeOf(options,{write:true});if(!roots.length)throw fail('no_writable_folders');
+  const {roots,project,denyRoots}=await scopeOf(options,{write:true});if(!roots.length)throw fail('no_writable_folders');
   if(!project&&!isAbsolute(path))throw fail('absolute_path_required');
   const literal=isAbsolute(path)?resolve(path):resolve(project,path);
-  const inside=candidate=>{const root=rootFor(roots,whole,candidate);if(!root||denyRoots.some(d=>within(d,candidate)))throw fail('outside_allowed_folders');
+  const inside=candidate=>{const root=roots.find(r=>within(r,candidate));if(!root||denyRoots.some(d=>within(d,candidate)))throw fail('outside_allowed_folders');
     if(secretPath(relative(root,candidate).split(sep).filter(Boolean)))throw fail('secret_path');return root;};
   inside(literal);
   return {literal,inside,roots,project};
@@ -371,8 +367,8 @@ export async function deviceRemove(options){
 export async function deviceMove(options){
   const {target,info}=await entryOf(options,options.path);
   // Moving something into reach would get around the read level: the source must be inside what may be read too.
-  if(options.readScope){const {roots,whole,denyRoots}=await scopeOf({scope:options.readScope});
-    if(!rootFor(roots,whole,target)||denyRoots.some(d=>within(d,target)))throw fail('outside_allowed_folders');}
+  if(options.readScope){const {roots,denyRoots}=await scopeOf({scope:options.readScope});
+    if(!roots.some(root=>within(root,target))||denyRoots.some(d=>within(d,target)))throw fail('outside_allowed_folders');}
   const {literal,inside}=await writable(options,options.moveTo);
   const parent=await parentFolder(literal,inside),destination=join(parent,basename(literal));inside(destination);
   if(within(target,destination))throw fail('move_into_itself');
