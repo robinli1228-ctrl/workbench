@@ -4,6 +4,7 @@ import {parseQuotaResetDate} from './quota-state.js';
 import './share-mode.js';
 import {rememberPlace} from './last-place.js';
 import {createUnreadMarks} from './unread-marks.js';
+import {assistantUI,isAssistant,ordinaryProjects} from './assistant.js';
 import {copyText,pendingAction,bindPendingAction,bindCopyFeedback} from './role-icons.js';
 import {createSharePanel} from './share-settings.js';
 import {createDocumentPreview} from './side-preview.js';
@@ -206,6 +207,7 @@ let pendingRoleOpen=null;
 const chatStateReady=()=>{const {selectedProjectId:projectId,selectedConversationId:conversationId,stateCache}=app;
   return stateCache?.projectId===projectId&&(stateCache?.conversationId||projectId)===(conversationId||projectId)&&Boolean(stateCache?.state);};
 function openRoleSettings(roleId,isSupervisor){
+  if(isAssistant(getCurrentProject()))return openSettings('assistant');
   const open=()=>isSupervisor?supervisorsUI.open():room.openRoleEditor(roleId);
   pendingRoleOpen=chatStateReady()?null:{generation:app.stateGeneration,projectId:app.selectedProjectId,at:Date.now(),open};
   if(!pendingRoleOpen)open();
@@ -224,6 +226,13 @@ const spacesUI = projectSpaceUI({api,getData:()=>app.data,getProject:getCurrentP
 const memoryUI = platformMemoryUI({api,getData:()=>app.data,create,formatTime,visible:()=>app.view==='settings'&&app.settingsTab==='memory'});
 const tokenUI = tokenUsageUI({api,getData:()=>app.data,create});
 const dataUI = createDataSettingsUI({api});
+const assistantPage = assistantUI({api,getData:()=>app.data,refreshState,create,openSettings,unread:{has:row=>unread.has(row)},
+  isOpen:()=>document.body.dataset.navigationMode==='groups'&&app.view!=='settings'&&isAssistant(getCurrentProject()),isShown:()=>app.view==='settings'&&app.settingsTab==='assistant',
+  open:async projectId=>{
+    // Chosen before the mode changes, or the chat shown last would count as read.
+    selectProject(projectId);if(nativeSessionUI.active())document.querySelector('button[data-mode="groups"]').click();
+    closeSettings();setError('');mobilePanel('chat');render();await refreshState({quiet:true});
+  }});
 const schedulesUI = createScheduledJobsUI({api,getData:()=>app.data,getProject:getCurrentProject,getConversationId:()=>app.selectedConversationId,refreshState,create,
   openTask:async(projectId,taskId,conversationId=projectId)=>{
     selectProject(projectId,conversationId);closeSettings();await refreshState({quiet:true});
@@ -336,8 +345,10 @@ window.visualViewport?.addEventListener('resize', viewportHeight); window.addEve
 const remoteAccessUI=createRemoteAccessSettingsUI({root:document.querySelector('#remote-access-settings'),api});
 const notificationUI=createNotificationSettings({api});
 const desktopAttention=createDesktopAttention({api,openChat:async item=>{
+  // Chosen before the mode changes, or the chat shown last would count as read.
+  selectProject(item.projectId,item.conversationId);
   if(nativeSessionUI.active())document.querySelector('button[data-mode="groups"]').click();
-  selectProject(item.projectId,item.conversationId); closeSettings(); mobilePanel('chat'); render(); await refreshState({quiet:true});
+  closeSettings(); mobilePanel('chat'); render(); await refreshState({quiet:true});
 },openSession:async item=>{
   // The sessions come first, or the group chat behind the settings or the drawer would count as read.
   const opened=nativeSessionUI.open(item); if(app.view==='settings')closeSettings();
@@ -368,6 +379,7 @@ function openSettings(value = 'general') {
   // A share link has no settings page (it is hidden), so entries that would open it do nothing there.
   if (document.documentElement.dataset.share) return;
   let tab = normalizeSettingsTab(value);
+  if (tab === 'project' && isAssistant(getCurrentProject())) tab = 'assistant';
   if (tab === 'project' && !projectsUI.prepareSettings()) tab = 'general';
   dom.projectFormPanel.hidden = true;
   app.view = 'settings';
@@ -382,6 +394,7 @@ function openSettings(value = 'general') {
   if (tab === 'general') { void remoteAccessUI.refresh(); try { fillOwnerName(); } catch {} }
   if (tab === 'project') try { refreshProjectShare(); } catch {}
   if (tab === 'timers') schedulesUI.show();
+  if (tab === 'assistant') assistantPage.show();
   if (tab === 'prompts') renderPlatformPrompts();
   mobilePanel('chat');
   renderWorkspace();
@@ -627,7 +640,7 @@ function taskDisplayStatus(task, latestRun) {
 
 function reconcileSelection() {
   if (!app.data.projects.some((project) => project.id === app.selectedProjectId)) {
-    app.selectedProjectId = app.data.projects[0]?.id || null;
+    app.selectedProjectId = ordinaryProjects(app.data.projects)[0]?.id || null;
     app.selectedConversationId=app.selectedProjectId;
   }
   const projectTasks = app.data.tasks.filter((task) => task.projectId === app.selectedProjectId);
@@ -752,6 +765,7 @@ function adoptState() {
       conversations:data.conversations||[],
       projectCopies:data.projectCopies||[],
       projects: Array.isArray(data.projects) ? data.projects : [],
+      assistant: data.assistant || null,
       roles: Array.isArray(data.roles) ? data.roles : [],
       supervisorRoles: Array.isArray(data.supervisorRoles) ? data.supervisorRoles : [],
       conversationRoleModels:Array.isArray(data.conversationRoleModels)?data.conversationRoleModels:[],
@@ -830,7 +844,7 @@ function render() {
   projectsUI.refreshConcurrent();
   projectsUI.refreshNotes();
   setupUI.refresh();
-  platformUI.refresh(); spacesUI.refresh(); memoryUI.refresh();
+  platformUI.refresh(); spacesUI.refresh(); memoryUI.refresh(); assistantPage.render();
   // The open usage page follows devices going on or offline and devices being added or removed.
   if (app.view === 'settings' && app.settingsTab === 'usage') tokenUI.refresh();
   if(!nativeSessionUI.active())void room.refresh(app.data, app.selectedProjectId,app.selectedConversationId).then(reportChatRead);
@@ -841,15 +855,16 @@ function render() {
 
 
 function renderProjects() {
+  assistantPage.renderEntry();
   if(projectOrder.active())return;
   dom.projectList.replaceChildren();
-  const icons = projectIconAssignments(app.data.projects);
+  const projects = ordinaryProjects(app.data.projects), icons = projectIconAssignments(projects);
   // Running wins over asking: a chat with one run working and another waiting for an answer shows the spinner.
   const marks=app.data.sidebarExecutions||[],executing=new Set(marks.filter(item=>!item.waiting).flatMap(item=>item.conversationIds||item.projectIds)),asking=new Set(marks.filter(item=>item.waiting).flatMap(item=>item.conversationIds||item.projectIds));
   if(reading('groups'))unread.opened(app.selectedConversationId||app.selectedProjectId);
-  const conversations=app.data.conversations?.length?app.data.conversations:app.data.projects.map(p=>({id:p.id,projectId:p.id,title:p.name,isDefault:true}));
+  const conversations=app.data.conversations?.length?app.data.conversations:projects.map(p=>({id:p.id,projectId:p.id,title:p.name,isDefault:true}));
   for (const chat of projectOrder.ordered(conversations)) {
-    const project=app.data.projects.find(p=>p.id===chat.projectId);if(!project)continue;
+    const project=projects.find(p=>p.id===chat.projectId);if(!project)continue;
     const active=chat.id===(app.selectedConversationId||app.selectedProjectId),running=executing.has(chat.id),waiting=!running&&asking.has(chat.id),done=!running&&!waiting&&unread.has(chat.id);
     const button = create('button', `project-item${active ? ' active' : ''}${running?' is-running':''}${waiting?' is-asking':''}${done?' is-unread':''}`);
     button.type = 'button';
@@ -1110,7 +1125,7 @@ function renderRoles() {
     const activity = roleActivity(effective, app.data.tasks || [], app.data.runs || [],{requests:app.data.requests||[],warm,worker:worker||null,check});
     const configured = activity.tone !== 'setup';
     const isSupervisor=role.id===project.supervisorRoleId;
-    const displayName=isSupervisor?t('Manager@@roleCard'):role.name;
+    const displayName=isSupervisor&&!role.platformAssistant?t('Manager@@roleCard'):role.name;
     const candidates=(app.data.runs||[]).filter(r=>r.roleId===role.id&&!r.switchOperationId).sort((a,b)=>Number(!['succeeded','failed','interrupted'].includes(b.status))-Number(!['succeeded','failed','interrupted'].includes(a.status))||Date.parse(b.createdAt)-Date.parse(a.createdAt));
     const takeover=(app.data.terminalSessions||[]).find(s=>s.projectId===role.projectId&&s.nodeId===role.nodeId);
     const context=configured?roleContextRing(effective,app.data):null;
@@ -1122,7 +1137,7 @@ function renderRoles() {
     if(!isSupervisor)card.dataset.orderId=role.id;
     card.tabIndex = 0;
     card.setAttribute('role', 'button');
-    card.setAttribute('aria-label', isSupervisor?t('Edit manager settings'):t('Edit role {name}', { name: role.name }));
+    card.setAttribute('aria-label', role.platformAssistant?t('Assistant settings'):isSupervisor?t('Edit manager settings'):t('Edit role {name}', { name: role.name }));
     card.setAttribute('aria-haspopup','dialog');
     const head = create('div', 'role-card-head');
     const title = create('div', 'role-card-title');
@@ -1642,7 +1657,8 @@ function renderSidebarNav() {
 function renderWorkspace() {
   renderSidebarNav();
   const project = getCurrentProject();
-  const hasProjects = app.data.projects.length > 0;
+  const hasProjects = Boolean(project) || ordinaryProjects(app.data.projects).length > 0;
+  document.body.toggleAttribute('data-assistant', isAssistant(project));
   const settingsOpen = app.view === 'settings';
   document.body.dataset.workspaceView = settingsOpen ? 'settings' : 'workspace';
   dom.settingsPage.hidden = !settingsOpen;

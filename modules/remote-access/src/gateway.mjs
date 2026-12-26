@@ -159,10 +159,12 @@ export function createGateway({ config, auth, readHomeToken }) {
       if (typeof homeToken !== 'string' || !homeToken.trim() || /[\r\n]/.test(homeToken)) return json(res, 503, { error: 'Home 访问凭证不可用' });
 
       const headers = copyHeaders(req.headers);
-      for (const key of Object.keys(headers)) if (key === 'cookie' || key === 'authorization' || key === 'forwarded' || key.startsWith('x-forwarded-') || key === 'x-real-ip') delete headers[key];
+      for (const key of Object.keys(headers)) if (key === 'cookie' || key === 'authorization' || key === 'forwarded' || key.startsWith('x-forwarded-') || key === 'x-real-ip' || key === 'x-workbench-guest') delete headers[key];
       headers.host = home.host;
       headers.authorization = `Bearer ${homeToken.trim()}`;
       if (req.headers.origin) headers.origin = home.origin;
+      // Home keeps share-link guests away from the assistant, which holds the highest rights on every device.
+      if (shared) headers['x-workbench-guest'] = '1';
       upstream = http.request({ protocol: home.protocol, hostname: home.hostname.replace(/^\[|\]$/g, ''), port: home.port || 80, method: req.method, path: upstreamPath, headers }, response => {
         clearTimeout(deadline);
         if (finished) { response.destroy(); return; }

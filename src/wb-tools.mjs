@@ -315,4 +315,4 @@ export async function writeHandoff(fields = {}, override = {}) {
 }
 
 /** Role help lists only the tools this turn can use; the platform assistant also gets its configuration tools. */
-export const helpText = () => [tr('wbTools.builtInCollaborationToolsWorkbench'),tr('conversationTasks.help'),process.env.WB_SOURCE_SYNC==='1'?tr('sourceSync.toolGuide'):'',process.env.WB_PLATFORM_ASSISTANT==='1'?tr('wbTools.setupHelp'):''].filter(Boolean).join('\n\n');
+export const helpText = () => process.env.WB_PLATFORM_ASSISTANT==='1'?tr('assistant.help'):[tr('wbTools.builtInCollaborationToolsWorkbench'),tr('conversationTasks.help'),process.env.WB_SOURCE_SYNC==='1'?tr('sourceSync.toolGuide'):''].filter(Boolean).join('\n\n');

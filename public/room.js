@@ -878,7 +878,7 @@ export function createRoomUI({ api, showChatPage, documentPreview, refreshState,
   const mentionInput = createMentionInput(input, () => mentionNames);
   function refreshMentionNames(id) {
     const names=[...(data.roles||[]),...(data.supervisorRoles||[])].filter(r=>r.projectId===id&&!r.archivedAt).map(r=>r.name);
-    if(data.projects?.find(p=>p.id===id)?.supervisorRoleId)names.push('Manager','manager','\u4e3b\u7ba1','Supervisor','supervisor','\u603b\u7ba1');
+    const project=data.projects?.find(p=>p.id===id);if(project?.supervisorRoleId&&!project.assistant)names.push('Manager','manager','\u4e3b\u7ba1','Supervisor','supervisor','\u603b\u7ba1');
     mentionNames = names;
   }
   const hasMention=text=>/(?:^|[\s,.!?;:(\uff0c\u3002\uff01\uff1f\u3001\uff1b\uff1a\uff08])@([\p{L}\p{N}_-]+)/u.test(text);
@@ -902,7 +902,8 @@ export function createRoomUI({ api, showChatPage, documentPreview, refreshState,
 
   function composer() {
     if (!projectId) return;
-    input.placeholder = data.projects?.find(p => p.id === projectId)?.supervisorRoleId ? 'Without @, a message goes to the role that replied last within 30 minutes, otherwise to the manager; @ several roles dispatches to each' : 'Type a message; @role to start work';
+    const project = data.projects?.find(p => p.id === projectId);
+    input.placeholder = project?.assistant ? 'Ask about any group chat, session or project' : project?.supervisorRoleId ? 'Without @, a message goes to the role that replied last within 30 minutes, otherwise to the manager; @ several roles dispatches to each' : 'Type a message; @role to start work';
     const d = draft(), busy = sendingProject === scopeId, state = sendState(d);
     input.disabled = busy || !!d.pending || !!d.queueEdit;
     send.disabled = !!sendingProject || Boolean(uploadCounts.get(scopeId)) || Boolean(d.textFiles?.length) || sendLocked(state) || verifying.has(scopeId);
@@ -1705,7 +1706,9 @@ export function createRoomUI({ api, showChatPage, documentPreview, refreshState,
     }
     const skeleton=!history&&[...pendingReads].some(key=>key.startsWith(`${scopeId}:`));
     if (!messages.length) entries.push({key:'empty',node:()=>skeleton?chatSkeleton():create('div', 'chat-empty', history
-      ? data.projects?.find(p=>p.id===projectId)?.supervisorRoleId
+      ? data.projects?.find(p=>p.id===projectId)?.assistant
+        ? 'Ask about any project, group chat, session or device. The assistant looks through the records and files, then answers with advice.'
+        : data.projects?.find(p=>p.id===projectId)?.supervisorRoleId
         ? 'This is the project chat. A message without @ goes to the role that replied last within 30 minutes, otherwise to the manager; a quoted reply goes to its sender; multiple @ mentions dispatch to each role; @everyone only sends a notification and does not start an Agent.'
         : 'This is the project chat. Without @ it is only logged; @someone dispatches to them; @everyone only sends a notification and does not start an Agent.'
       : 'Loading chat…')});
@@ -1938,7 +1941,7 @@ export function createRoomUI({ api, showChatPage, documentPreview, refreshState,
     // The project supervisor is routed by name on the server; offer it in the menu like any other role.
     const project = data.projects?.find(p => p.id === projectId);
     const supervisorRole = project?.supervisorRoleId ? (data.supervisorRoles || []).find(r => r.projectId === projectId && r.id === project.supervisorRoleId && !r.archivedAt) : null;
-    const supervisor = supervisorRole ? { ...supervisorRole, name: t('Manager@@roleCard') } : null;
+    const supervisor = supervisorRole ? { ...supervisorRole, name: supervisorRole.platformAssistant ? supervisorRole.name : t('Manager@@roleCard') } : null;
     const supervisorMatches = supervisor && (!q || supervisor.name.toLowerCase().includes(q) || 'manager'.startsWith(q) || 'supervisor'.startsWith(q) || '\u4e3b\u7ba1'.includes(q) || '\u603b\u7ba1'.includes(q));
     const roles = orderedItems(projectRoles(),readListOrder(`roles:${projectId}`)).filter(r => !q || r.name.toLowerCase().includes(q));
     const everyone = !q || 'everyone'.includes(q) || 'all'.startsWith(q);

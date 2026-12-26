@@ -53,7 +53,7 @@ import {MediaCache} from './media-cache.mjs';
 import { RoleSteering } from './role-steering.mjs';
 import { queuedWaits, stampWaitSlots } from './coordination-wait.mjs';
 import { queuedSenders } from './queue-senders.mjs';
-import { WorkspaceStateFeed, workspaceScope, WORKSPACE_SUMMARY } from './workspace-state.mjs';
+import { WorkspaceStateFeed, workspaceScope, pageProjects, WORKSPACE_SUMMARY } from './workspace-state.mjs';
 import { pageSummaries } from './workspace-summaries.mjs';
 import { messageProgress, messageProgressView, reconcileCallResults } from './message-progress.mjs';
 import { Deliveries, reviewDeliveryIssue } from './git-delivery.mjs';
@@ -68,7 +68,7 @@ import {folderAccessFor,nativeFolderAccess,FolderPreparations,runOpenablePath} f
 import { CredentialStore, Hosting } from './hosting.mjs';
 import { ProjectAdmin } from './project-admin.mjs';
 import { DeviceAdmin } from './device-admin.mjs';
-import { PlatformAssistant } from './platform-assistant.mjs';
+import { PlatformAssistant, isAssistantRun, namesAssistant, withoutAssistant, ASSISTANT_PROJECT_ID, ASSISTANT_ROLE_ID } from './platform-assistant.mjs';
 import { TokenUsage, createTokenUsageBackgroundCollector } from './token-usage.mjs';
 import { Attachments, AttachmentTransfers } from './attachments.mjs';
 import { ExecutionPlans, schedulingRules } from './execution-plans.mjs';
@@ -127,12 +127,14 @@ const shareText=(value,limit=200)=>typeof value==='string'&&value.trim()&&value.
 /** One group chat (project and sub-chat) or one session (device, CLI and session), with the title the guest page shows. */
 function shareScope(input) {
   if(input?.kind==='group'){
+    if(input.projectId===ASSISTANT_PROJECT_ID)throw new Error(tr('assistant.ownerOnly'));
     const projectId=shareText(input.projectId),conversationId=resolveConversationId(db,projectId,shareText(input.conversationId)||projectId);
     const title=new GroupConversations(db).list(projectId).find(c=>c.id===conversationId)?.title||'';
     return {kind:'group',projectId,conversationId,title:String(title).slice(0,120)};
   }
   if(input?.kind==='native'){
     const nodeId=shareText(input.nodeId),runtime=shareText(input.runtime,32),sessionId=shareText(input.sessionId),entryId=shareText(input.entryId);
+    if(namesAssistant(db,[sessionId,entryId]))throw new Error(tr('assistant.ownerOnly'));
     if(!nodeId||!runtime||!(sessionId||entryId))throw new Error(tr('home.shareOptionsInvalid'));
     return {kind:'native',nodeId,runtime,...(sessionId?{sessionId}:{}),...(entryId?{entryId}:{}),title:shareText(input.title,120)||''};
   }
@@ -161,6 +163,10 @@ function syncSupervisorInstructions() {
   const rules = setupRules();
   for (const role of db.list('roles')) {
     if (role.systemSupervisor && !role.platformAssistant && !role.copyOperationId && role.instructions !== rules) db.put('roles', { ...role, instructions: rules });
+  }
+  // The assistant's name is the platform's own word, in the page's language like the rest of it.
+  for (const [kind, id] of [['roles', ASSISTANT_ROLE_ID], ['projects', ASSISTANT_PROJECT_ID]]) {
+    const record = db.get(kind, id); if (record && record.name !== tr('assistant.name')) db.put(kind, { ...record, name: tr('assistant.name') });
   }
 }
 const fsFenced=nodeId=>fencedHealth(sockets.get(nodeId)?.fsHealth);
@@ -239,7 +245,7 @@ const queries = new Map();
 let deviceTransport=null;
 const cliRecovery=new CliRecoveryHome({db,query:workerQuery,online:id=>online(id),change:()=>{change();scheduleChatSoon();}});
 rooms.nativeRecoveryReason=(task,checked)=>cliRecovery.scheduleReason(task,checked);
-const workspaceFeed = new WorkspaceStateFeed();
+const workspaceFeed = new WorkspaceStateFeed(), guestFeed = new WorkspaceStateFeed();
 const roleSwitches=new RoleSwitches(db);
 const roleSwitchRuntime=new RoleSwitchRuntime({db,switches:roleSwitches,query:workerQuery,dispatch,change:()=>change(),
   stopRun:(runId,commandId)=>{const run=db.requestStop(runId,commandId);dispatch(run.nodeId);}});
@@ -307,7 +313,7 @@ const linkRecovery=new HomeLinkRecovery({admin:devicesAdmin,deviceFor:nodeId=>db
 void devicesAdmin.startTunnels();
 process.once('exit', () => devicesAdmin.stopTunnels());
 setup.projectsAdmin = projectsAdmin;
-const assistant = new PlatformAssistant({db,rooms,coordinator,query:workerQuery,online,change,devices:devicesAdmin,projects:projectsAdmin});
+const assistant = new PlatformAssistant({db,online,change,projects:projectsAdmin,refreshRuntimes:nodeId=>workerQuery({nodeId},'runtimes',null,25000),historyIndex,tasks:nativeTaskList,sessions:{find:findNativeSession,search:assistantSessions,read:readNativeSessionPage}});
 const tokenUsage = new TokenUsage(db,workerQuery,online,change);
 const usageRetry=createTokenUsageBackgroundCollector({collect:nodeId=>tokenUsage.collect(nodeId),online,getState:nodeId=>db.get('tokenUsageStates',nodeId)});
 const collectUsage = nodeId => { if(db.get('workers',nodeId)?.capabilities?.tokenUsage===1) void usageRetry.run(nodeId); };
@@ -527,14 +533,14 @@ function snapshot(scope=null) {
     progress={key:progressKey,requests:requests.map(request=>{const {fingerprint,targetSnapshot,...r}=request;return {...r,messageProgress:messageProgress(progressView,request,online,launches.get(request.currentRunId)||null,continuationLaunches)};})};
     if(page)workspaceProgress.set(page,progress);
   }
-  // Keep fixed supervisors separate from editable work roles and hide the platform assistant.
-  const supervisorIds=new Map(db.list('projects').filter(p=>!p.systemConfig&&p.supervisorRoleId).map(p=>[p.id,p.supervisorRoleId]));
-  return { [WORKSPACE_SUMMARY]:page?progress:null,version: tr('home.040ProjectWorkspace'), language: getLanguage(), capabilities: {nativeCatalogCache:1,roleSteering:2,groupSupplement:1,groupConversations:1,projectFolderShare:1,projectFolderBranch:1,projectTeamCopy:1,queueOrder:1,queuePause:1}, homePlatform: process.platform, queuedWaits: queuedWaits(db), queuedSenders: queuedSenders(db,tasks), projects: db.list('projects').filter(p => !p.systemConfig), projectCopies:db.list('projectCopyOperations').map(projectCopyView), conversations:db.list('projects').filter(p=>!p.systemConfig).flatMap(p=>new GroupConversations(db).list(p.id)),  roles: db.list('roles').filter(r => !r.systemSupervisor), rooms: db.list('rooms'), workspaces: db.list('workspaces'), tasks, runs:page?[...runs,...page.otherActiveRuns]:runs,
+  // Keep fixed supervisors separate from editable work roles.
+  const projects=pageProjects(db),supervisorIds=new Map(projects.filter(p=>p.supervisorRoleId).map(p=>[p.id,p.supervisorRoleId]));
+  return { [WORKSPACE_SUMMARY]:page?progress:null,version: tr('home.040ProjectWorkspace'), language: getLanguage(), capabilities: {nativeCatalogCache:1,roleSteering:2,groupSupplement:1,groupConversations:1,projectFolderShare:1,projectFolderBranch:1,projectTeamCopy:1,queueOrder:1,queuePause:1}, homePlatform: process.platform, queuedWaits: queuedWaits(db), queuedSenders: queuedSenders(db,tasks), projects, assistant:assistant.view(), projectCopies:db.list('projectCopyOperations').map(projectCopyView), conversations:projects.flatMap(p=>new GroupConversations(db).list(p.id)),  roles: db.list('roles').filter(r => !r.systemSupervisor), rooms: db.list('rooms'), workspaces: db.list('workspaces'), tasks, runs:page?[...runs,...page.otherActiveRuns]:runs,
     conversationRoleModels:page?db.listProject('conversationRoleModels',scope.projectId):db.list('conversationRoleModels'),
     // Page sessions with a fast choice, by the key the page uses; pushed with the state, so every open page shows a switch at once.
     nativeFast:Object.fromEntries(db.db.prepare("SELECT json_extract(data,'$.nodeId')||'/'||json_extract(data,'$.runtime')||'/'||json_extract(data,'$.sessionId') AS session,json_extract(data,'$.fast') AS fast FROM records WHERE kind='nativeSessionSettings' AND json_extract(data,'$.fast') IS NOT NULL").all().map(r=>[r.session,r.fast===1])),
     conversationRoleFast:page?db.listProject('conversationRoleFast',scope.projectId):db.list('conversationRoleFast'),
-    supervisorRoles:db.list('roles').filter(r=>supervisorIds.get(r.projectId)===r.id&&r.systemSupervisor&&!r.platformAssistant&&!r.archivedAt).map(({instructions,...r})=>({...r,responsibility:roleResponsibility(r)})),
+    supervisorRoles:db.list('roles').filter(r=>supervisorIds.get(r.projectId)===r.id&&r.systemSupervisor&&!r.archivedAt).map(({instructions,...r})=>({...r,responsibility:roleResponsibility(r)})),
     discussionThreads:db.list('discussionThreads'),discussionDeliveries:db.list('discussionDeliveries'),
     roleSwitches:db.list('roleSwitches').map(roleSwitchView),
     sessionQueues:Object.fromEntries(db.list('projects').filter(p=>db.listProject('collaborationSessions',p.id).length).map(p=>[p.id,new SessionQueue(db).status(p.id)])),
@@ -658,13 +664,17 @@ async function projectAgentsMd(projectId) {
   }
   return null;
 }
+/** A share-link guest (marked by the gateway) never reaches the assistant, which holds the highest rights on every device. */
+const isGuest = req => Boolean(req.headers['x-workbench-guest']);
 async function body(req, limit = 128000) {
   // Bytes are joined before decoding: a character split across two network chunks would otherwise turn into garbage.
   const chunks = []; let bytes = 0;
   for await (const chunk of req) { bytes += chunk.length; if (bytes > limit * 4) throw new Error(tr('home.requestTooLarge')); chunks.push(chunk); }
   const raw = Buffer.concat(chunks).toString('utf8');
   if (raw.length > limit) throw new Error(tr('home.requestTooLarge'));
-  return raw ? JSON.parse(raw) : {};
+  const value = raw ? JSON.parse(raw) : {};
+  if (isGuest(req) && namesAssistant(db, value)) throw new Error(tr('assistant.ownerOnly'));
+  return value;
 }
 /** The page files Home serves, by URL path; also the set the service-worker fingerprint covers. */
 function pageFileMap() {
@@ -719,6 +729,7 @@ function pageFileMap() {
   files['/boot-cache.js']='boot-cache.js';
   files['/render-budget.js']='render-budget.js';
   files['/auto-save.js']='auto-save.js';
+  files['/assistant.js']='assistant.js';
   files['/notification-settings.js']='notification-settings.js';
   files['/back-navigation.js']='back-navigation.js';
   files['/share-settings.js']='share-settings.js';
@@ -746,7 +757,7 @@ async function staticFingerprint(files) {
   fingerprintCache = { key, value: hash.digest('hex').slice(0, 12) };
   return fingerprintCache.value;
 }
-function json(res, data, status = 200) { res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(data)); }
+function json(res, data, status = 200) { if (res.guest) data = withoutAssistant(db, data); res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(data)); }
 /** Path checks and file reads are both done by the target Worker; Home does not probe the remote filesystem. */
 function workerQuery(run, action, path, timeout = 10000) {
   if(fsFenced(run.nodeId)&&isFileQuery(action))throw Object.assign(new Error(tr('worker.fsStalled')),{code:'worker_fs_stalled'});
@@ -845,6 +856,58 @@ function adoptedNativeSessions(nodeId,runtime){
 function ownedNativeSession(nodeId,runtime,sessionId){
   return nativeCatalogRecords(nodeId,runtime).find(r=>r.sessionId===sessionId)||managedNativeSessions(nodeId,runtime).find(r=>r.sessionId===sessionId)||adoptedNativeSessions(nodeId,runtime).find(r=>r.sessionId===sessionId)||null;
 }
+/** One session by its own ID (or its entry's), wherever Workbench knows it from; null when it is not registered. */
+function findNativeSession(id){
+  if(typeof id!=='string'||!id)return null;
+  const own=db.list('nativeCatalogEntries').find(e=>e.sessionId===id||e.id===id);if(own)return own;
+  const session=db.list('roleSessions').find(s=>s.nativeSessionId===id&&!s.historyClearedAt),claim=session?null:db.list('terminalSessions').find(s=>(s.sessionId||s.nativeSession?.id)===id);
+  const nodeId=session?.nodeId||claim?.nodeId,runtime=session?.runtime||claim?.runtime||claim?.nativeSession?.runtime;
+  const found=nodeId&&runtime?ownedNativeSession(nodeId,runtime,id):null;
+  return found?{...found,nodeId,runtime}:null;
+}
+/** One page of a session's transcript as the Sessions page reads it. */
+async function readNativeSessionPage(entry,cursor=null){
+  const {nodeId,runtime,sessionId}=entry,stored=()=>nativeTurns.switches.historyPage({nodeId,runtime,sessionId},{cursor:cursor?.startsWith('home-turns:')?cursor:null});
+  if(cursor?.startsWith('home-turns:'))return stored()||{messages:[]};
+  if(!online(entry.nodeId))throw new Error(tr('assistant.sessionUnreadable',{device:db.get('workers',entry.nodeId)?.name||entry.nodeId}));
+  const page=await workerQuery({nodeId},'native_session',{runtime,sessionId,scope:'all',record:entry,managedSessions:[],adoptedSessions:[],historyPage:true,toolPreview:db.get('workers',nodeId)?.capabilities?.nativeToolDetails===1,cursor},30000);
+  // A CLI whose transcript cannot be read leaves the turns Home kept itself.
+  return page?.previewAvailable===false?stored()||page:page;
+}
+/** wb history --sessions: sessions whose text has the words, or the latest ones the Sessions page created (their time comes
+ * from the last catalog read and the newest page turns, so listing them asks no device). */
+async function assistantSessions({query,device,cli,limit=20}){
+  if(!Number.isSafeInteger(limit)||limit<1||limit>100||query.length>200||cli!==undefined&&!['codex','claude','grok','agy'].includes(cli))throw new Error(tr('assistant.historyUsage'));
+  const workers=db.list('workers'),chosen=device?workers.filter(w=>w.id===device||w.name===device):workers,name=id=>db.get('workers',id)?.name||id;
+  if(!chosen.length)throw new Error(tr('wbCli.deviceUnknown',{device,devices:workers.map(w=>w.name||w.id).join(', ')||'-'}));
+  if(query){
+    const found=await searchNativeSessions({query,tool:cli||'all',devices:chosen.map(w=>w.id)}),skipped=found.devices.filter(d=>d.state!=='ok').map(d=>`${d.name||d.nodeId}: ${d.state}`);
+    return {count:found.sessions.length,sessions:found.sessions.slice(0,limit).map(({item,count,hits})=>({title:item.title,id:item.sessionId||item.id,device:name(item.nodeId),cli:item.runtime,folder:item.workspace||null,hits:count,
+      found:hits.filter(hit=>hit.snippet).map(hit=>({from:hit.role,at:hit.at,text:hit.snippet}))})),...(skipped.length?{notSearched:skipped}:{})};
+  }
+  const ids=new Set(chosen.map(w=>w.id)),turns=new Map(db.db.prepare("SELECT json_extract(data,'$.sessionId') AS id,json_extract(data,'$.updatedAt') AS at FROM records WHERE rowid IN (SELECT rowid FROM records WHERE kind='nativeTurns' ORDER BY rowid DESC LIMIT 300) ORDER BY rowid").all().map(row=>[row.id,row.at]));
+  const rows=db.list('nativeCatalogEntries').filter(e=>ids.has(e.nodeId)&&(!cli||e.runtime===cli)&&e.sessionId).map(e=>({title:e.title,id:e.sessionId,device:name(e.nodeId),cli:e.runtime,folder:e.workspace||null,lastActiveAt:[e.modifiedAt,e.createdAt,turns.get(e.sessionId)].filter(Boolean).sort().at(-1)||null}));
+  return {count:rows.length,sessions:rows.sort((a,b)=>String(b.lastActiveAt).localeCompare(String(a.lastActiveAt))).slice(0,limit)};
+}
+/** Each online device searches its registered sessions (the same set the page lists) in its own index; null devices: all. */
+async function searchNativeSessions({query,scope='all',tool='all',devices:wanted=null}){
+  const devices=await Promise.all(db.list('workers').filter(w=>!w.removedAt&&(!wanted||wanted.includes(w.id))).map(async worker=>{
+    const base={nodeId:worker.id,name:worker.name};
+    if(!online(worker.id))return {...base,state:'offline'};
+    if(worker.capabilities?.nativeSearch!==1)return {...base,state:'unsupported'};
+    // Every installed CLI keeps the device's index complete; results cover the CLIs the page lists for this filter
+    // (signed-in ones, or installed ones for the created-sessions filter).
+    const runtimes=['codex','claude','grok','agy'].filter(runtime=>(worker.runtimes||[]).some(r=>r.type===runtime&&r.installed!==false&&r.supported!==false));
+    const shown=runtimes.filter(runtime=>(tool==='all'||tool===runtime)&&(scope==='created'||(worker.runtimes||[]).some(r=>r.type===runtime&&r.available&&r.supported!==false)));
+    const lists=Object.fromEntries(runtimes.map(runtime=>[runtime,{managedSessions:managedNativeSessions(worker.id,runtime),adoptedSessions:adoptedNativeSessions(worker.id,runtime)}]));
+    try{
+      const result=await workerQuery({nodeId:worker.id},'native_search',{query,scope,runtimes,shown,lists},45000);
+      return {...base,state:'ok',searched:result.searched||0,progress:result.progress??1,more:Boolean(result.more),sessions:(result.sessions||[]).map(entry=>({...entry,item:{...entry.item,nodeId:worker.id}}))};
+    }catch(error){return {...base,state:'error',error:error.message};}
+  }));
+  const sessions=devices.flatMap(device=>device.sessions||[]).sort((a,b)=>String(b.hits[0]?.at||'').localeCompare(String(a.hits[0]?.at||'')));
+  return {query,devices:devices.map(({sessions:_sessions,...device})=>device),sessions};
+}
 function cacheNativeCatalog(items,nodeId,runtime){
   db.transaction(()=>{for(const item of items||[]){if(item.origin!=='dialog'||item.nodeId!==nodeId||item.runtime!==runtime||!item.entryId)continue;const current=db.get('nativeCatalogEntries',item.entryId);if(current?.nodeId!==nodeId||current.runtime!==runtime)continue;db.put('nativeCatalogEntries',{...current,sessionId:item.sessionId||null,title:item.title,workspace:item.workspace||current.workspace,status:item.status,hasHistory:item.hasHistory===true,previewAvailable:item.previewAvailable===true,exactLastScan:item.exactLastScan||current.exactLastScan||null,modifiedAt:item.modifiedAt||current.modifiedAt,historyRevision:item.historyRevision||null});}});
 }
@@ -891,6 +954,10 @@ const server = http.createServer(async (req, res) => {
         if (!workerOk) return json(res, { error: tr('home.agentToolsOnlyAllowedThrough') }, 401);
       } else if (apiToken && !userOk) return json(res, { error: tr('home.accessTokenRequired') }, 401);
       if (req.headers.origin && new URL(req.headers.origin).host !== req.headers.host) return json(res, { error: tr('home.crossSiteRequestRejected') }, 403);
+      if (isGuest(req)) {
+        if (/^\/api\/assistant(\/|$)/.test(pathname) || namesAssistant(db, [...pathname.split('/'), ...url.searchParams.values()])) return json(res, { error: tr('assistant.ownerOnly') }, 403);
+        res.guest = true;
+      }
       if(await remoteAccessSettings.handle(req,res,pathname))return;
       if(pathname==='/api/platform/version'&&req.method==='GET')return json(res,{instances:softwareInventory()});
       // The complete setup guide from docs/, for reading on the page or copying to an AI assistant; no state involved.
@@ -1013,12 +1080,12 @@ const server = http.createServer(async (req, res) => {
             scope.window={...chatPage,detailTaskId:url.searchParams.get('detailTaskId'),detailRunId:url.searchParams.get('detailRunId')};
           }
         }
-        const state=snapshot(scope);
+        const state=res.guest?withoutAssistant(db,snapshot(scope),2):snapshot(scope);
         if(chatPage){
           state.chatPage=chatPage;
           state.fullHistory=!scope.window;
         }
-        const view=workspace?workspaceFeed.read(state,url.searchParams.get('projectId'),url.searchParams.get('cursor'),url.searchParams.get('conversationId')):state;
+        const view=workspace?(res.guest?guestFeed:workspaceFeed).read(state,url.searchParams.get('projectId'),url.searchParams.get('cursor'),url.searchParams.get('conversationId')):state;
         return await sendBufferedResponse(req,res,Buffer.from(JSON.stringify(view)),{ 'Content-Type':'application/json; charset=utf-8', 'Cache-Control':'no-store' });
       }
       if((pathname.includes('native-')||/^\/api\/agent\/side-asks\/[^/]+\/[^/]+$/.test(pathname)||/^\/api\/projects\/[^/]+\/(?:messages|runs)\/[^/]+\/side$/.test(pathname))&&await nativeTurns.http(req,res,{pathname,url,json,body}))return;
@@ -1028,23 +1095,7 @@ const server = http.createServer(async (req, res) => {
         if(!query||query.length>200)throw new Error(tr('nativeSearch.invalidQuery'));
         const scope=['created','group','all'].includes(url.searchParams.get('scope'))?url.searchParams.get('scope'):'all',tool=url.searchParams.get('tool')||'all';
         // An explicit empty device list (a filter that matches no device) searches nothing.
-        const wanted=(url.searchParams.get('devices')||'').split(',').filter(Boolean),listed=url.searchParams.has('devices');
-        const devices=await Promise.all(db.list('workers').filter(w=>!w.removedAt&&(!listed||wanted.includes(w.id))).map(async worker=>{
-          const base={nodeId:worker.id,name:worker.name};
-          if(!online(worker.id))return {...base,state:'offline'};
-          if(worker.capabilities?.nativeSearch!==1)return {...base,state:'unsupported'};
-          // Every installed CLI keeps the device's index complete; results cover the CLIs the page lists for this filter
-          // (signed-in ones, or installed ones for the created-sessions filter).
-          const runtimes=['codex','claude','grok','agy'].filter(runtime=>(worker.runtimes||[]).some(r=>r.type===runtime&&r.installed!==false&&r.supported!==false));
-          const shown=runtimes.filter(runtime=>(tool==='all'||tool===runtime)&&(scope==='created'||(worker.runtimes||[]).some(r=>r.type===runtime&&r.available&&r.supported!==false)));
-          const lists=Object.fromEntries(runtimes.map(runtime=>[runtime,{managedSessions:managedNativeSessions(worker.id,runtime),adoptedSessions:adoptedNativeSessions(worker.id,runtime)}]));
-          try{
-            const result=await workerQuery({nodeId:worker.id},'native_search',{query,scope,runtimes,shown,lists},45000);
-            return {...base,state:'ok',searched:result.searched||0,progress:result.progress??1,more:Boolean(result.more),sessions:(result.sessions||[]).map(entry=>({...entry,item:{...entry.item,nodeId:worker.id}}))};
-          }catch(error){return {...base,state:'error',error:error.message};}
-        }));
-        const sessions=devices.flatMap(device=>device.sessions||[]).sort((a,b)=>String(b.hits[0]?.at||'').localeCompare(String(a.hits[0]?.at||'')));
-        return json(res,{query,devices:devices.map(({sessions:_sessions,...device})=>device),sessions});
+        return json(res,await searchNativeSessions({query,scope,tool,devices:url.searchParams.has('devices')?(url.searchParams.get('devices')||'').split(',').filter(Boolean):null}));
       }
       const nativeGit=pathname.match(/^\/api\/native-sessions\/([^/]+)\/git$/);
       if(nativeGit&&req.method==='GET'){
@@ -1324,15 +1375,11 @@ const server = http.createServer(async (req, res) => {
         await Promise.allSettled(nodeIds.map(nodeId=>tokenUsage.collect(nodeId,{from:b.from||null,to:b.to||null})));
         return json(res,tokenUsage.report({from:b.from,to:b.to,nodeIds}));
       }
-      if (pathname === '/api/platform/assistant' && req.method === 'GET') return json(res,assistant.state());
-      if (pathname === '/api/platform/assistant' && req.method === 'POST') {
-        const result=await assistant.send(await body(req));scheduleChat();return json(res,result);
-      }
-      const proposalAction=pathname.match(/^\/api\/platform\/proposals\/([^/]+)\/(approve|reject)$/);
-      if(proposalAction&&req.method==='POST'){
-        if(proposalAction[2]==='approve')return json(res,await assistant.approve(proposalAction[1]));
-        const p=db.get('platformProposals',proposalAction[1]);if(p?.status!=='pending')throw new Error(tr('home.proposalHasAlreadyBeenHandled'));
-        const result=db.put('platformProposals',{...p,status:'rejected'});change();return json(res,result);
+      // Settings → Assistant: every choice applies at once; the first creates it.
+      if (pathname === '/api/assistant' && req.method === 'GET') return json(res,assistant.view());
+      if (pathname === '/api/assistant' && req.method === 'PUT') {
+        const b=await body(req),result=Object.hasOwn(b,'rules')?assistant.saveRules(b.rules,b.base):await assistant.configure(b);
+        scheduleChat();return json(res,result);
       }
       if (pathname === '/api/hosting/accounts' && req.method === 'POST') {
         const result = await hosting.save(await body(req)); change(); return json(res, result);
@@ -1470,14 +1517,16 @@ const server = http.createServer(async (req, res) => {
           return json(res,await deviceOperation(b,{owner:db.get('projects',run.projectId),projectId:run.projectId,usage:tr('wbCli.deviceUsage'),keys:['runId'],route:pathname.split('-').pop()}));
         }
         if (pathname === '/api/agent/conversation/summary') return json(res,new SessionTools(readView).chatSummary(run,b));
-        if (pathname === '/api/agent/setup/catalog' && run.roleSnapshot?.platformAssistant) return json(res, assistant.catalog(run));
+        if (pathname === '/api/agent/setup/catalog' || pathname === '/api/agent/platform-history') {
+          if (!isAssistantRun(run)) throw new Error(tr('assistant.only'));
+          return json(res, pathname.endsWith('catalog') ? assistant.catalog(b.name) : await assistant.history(b));
+        }
         if (pathname === '/api/agent/timers') {
           if (db.get('workers',run.nodeId)?.capabilities?.timerTools!==1) throw new Error(tr('home.upgradeCurrentWorkerUseScheduled'));
           const result=timerAgent.execute(run,b.action,Object.fromEntries(Object.entries(b).filter(([key])=>!['runId','action'].includes(key))));
           if(b.action!=='list')change();
           return json(res,result);
         }
-        if (pathname === '/api/agent/setup/propose' && run.roleSnapshot?.platformAssistant) return json(res, assistant.propose(run,b));
         if (pathname === '/api/agent/note') {
           const r = noteWithMentions({db,calls,rooms},run,b.text,b.roles); scheduleChat(); change(); return json(res, r, 201);
         }

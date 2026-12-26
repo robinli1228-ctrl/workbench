@@ -2,6 +2,7 @@ import { t } from './i18n.js';
 import { timeText } from './time-text.js';
 import { setActionIcon, closeIcon, stateBlock } from './role-icons.js';
 import { simplifiedCliOutput } from './output-language.js';
+import { ordinaryProjects } from './assistant.js';
 
 /** Converts a stored UTC value to the browser-local wall clock needed by datetime-local; the ISO string cannot be sliced directly. */
 export function localDateTimeValue(value) {
@@ -133,11 +134,15 @@ export function createScheduledJobsUI({ api, getData, getProject, getConversatio
     const roles = (getData().roles || []).filter(role => role.projectId === project?.id && !role.archivedAt && role.enabled && role.configured !== false);
     roleId.replaceChildren(option('', 'Select role'));
     for (const role of roles) roleId.append(option(role.id, role.systemSupervisor ? 'Manager' : role.name));
-    if (project?.supervisorRoleId && !roles.some(role => role.id === project.supervisorRoleId)) roleId.append(option(project.supervisorRoleId, 'Manager'));
+    if (project?.supervisorRoleId && !roles.some(role => role.id === project.supervisorRoleId)) roleId.append(option(project.supervisorRoleId, project.assistant ? 'Assistant' : 'Manager'));
     roleId.value = selected || (jobType.value === 'monitor' ? project?.supervisorRoleId || '' : '');
   }
 
   function showFields() {
+    // A progress check watches a project's team; the assistant has none.
+    const teamless = getData().projects?.find(item => item.id === formProject.value)?.assistant === true;
+    for (const item of jobType.options) item.disabled = teamless && item.value === 'monitor';
+    if (teamless) jobType.value = 'dispatch';
     const monitor = jobType.value === 'monitor';
     if (monitor) type.value = 'interval';
     for (const item of type.options) item.disabled = monitor && item.value !== 'interval';
@@ -186,9 +191,9 @@ export function createScheduledJobsUI({ api, getData, getProject, getConversatio
     const occurrences = selectedProjectId && detailProjectId === selectedProjectId && detail?.occurrences
       ? detail.occurrences : data.scheduledOccurrences || [];
     const count = allJobs.length, enabledCount = allJobs.filter(job => job.enabled).length;
-    const monitorCount = allJobs.filter(job => job.jobType === 'monitor').length;
+    const projectCount = ordinaryProjects(data.projects).length, monitorCount = allJobs.filter(job => job.jobType === 'monitor').length;
     summary.replaceChildren(create('div', 'timer-overview-number', t(count===1?'{count} job':'{count} jobs', { count })),
-      create('span', '', t('{enabled} enabled · {checks} · {projects}', { enabled: enabledCount, checks: t(monitorCount===1?'{count} progress check':'{count} progress checks', { count: monitorCount }), projects: t((data.projects?.length || 0)===1?'{count} project':'{count} projects', { count: data.projects?.length || 0 }) })));
+      create('span', '', t('{enabled} enabled · {checks} · {projects}', { enabled: enabledCount, checks: t(monitorCount===1?'{count} progress check':'{count} progress checks', { count: monitorCount }), projects: t(projectCount===1?'{count} project':'{count} projects', { count: projectCount }) })));
     list.replaceChildren();
     if (!jobs.length) { list.append(stateBlock('history', selectedProjectId ? 'This project has no scheduled jobs yet.' : 'No scheduled jobs yet.')); return; }
     for (const job of jobs) {

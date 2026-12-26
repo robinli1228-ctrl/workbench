@@ -6,7 +6,7 @@ import { request as httpsRequest } from 'node:https';
 import { tr } from './i18n.mjs';
 
 // Paths a role's wb command may reach; Home re-checks each request against the run and its role.
-const allowed = new Set(['/api/agent/conversation-tasks', '/api/agent/setup/catalog', '/api/agent/setup/propose', '/api/agent/timers', '/api/agent/run-finish', '/api/agent/note', '/api/agent/calls', '/api/agent/wait', '/api/agent/deliveries', '/api/agent/deliveries/review', '/api/agent/history/search', '/api/agent/history/read', '/api/agent/sessions/current', '/api/agent/conversation/summary', '/api/agent/memory/search', '/api/agent/device-read', '/api/agent/device-write', '/api/agent/device-run', '/api/agent/native-memory/search','/api/agent/native-device-read', '/api/agent/native-device-write', '/api/agent/native-device-run', '/api/agent/native-history',
+const allowed = new Set(['/api/agent/conversation-tasks', '/api/agent/setup/catalog', '/api/agent/platform-history', '/api/agent/timers', '/api/agent/run-finish', '/api/agent/note', '/api/agent/calls', '/api/agent/wait', '/api/agent/deliveries', '/api/agent/deliveries/review', '/api/agent/history/search', '/api/agent/history/read', '/api/agent/sessions/current', '/api/agent/conversation/summary', '/api/agent/memory/search', '/api/agent/device-read', '/api/agent/device-write', '/api/agent/device-run', '/api/agent/native-memory/search','/api/agent/native-device-read', '/api/agent/native-device-write', '/api/agent/native-device-run', '/api/agent/native-history',
   '/api/agent/discussions', '/api/agent/source-sync']);
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 
@@ -84,7 +84,7 @@ async function agentRequestOnce(pathname,payload,final=false) {
 
 // Device writes and copies (up to 10 MB) go in parts over a possibly slow link and may take minutes; a command may run for
 // up to 10 minutes, plus its stop and output.
-const waitFor = pathname => /\/(?:native-)?device-run$/.test(pathname) ? 660000 : /\/(?:native-)?device-(?:read|write)$/.test(pathname) ? 300000 : 20000;
+const waitFor = pathname => /\/(?:native-)?device-run$/.test(pathname) ? 660000 : /\/(?:native-)?device-(?:read|write)$/.test(pathname) ? 300000 : pathname === '/api/agent/platform-history' ? 60000 : 20000;
 /**
  * A POST whose answer may take longer than fetch waits for response headers (300 s): a command run with wb device run.
  * Plain node:http has no such limit; only the given time bounds it.

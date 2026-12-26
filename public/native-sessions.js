@@ -1735,7 +1735,7 @@ const hasProcess=turn=>{const rows=processRows(turn);return rows.some(r=>r.kind=
   field('Session title',title,true);field('Device',d);field('Agent tool',r);
   // Projects bound on the chosen device; picking one keeps the session's files with the project in native-sessions/<title>.
   const slug=value=>{const name=String(value||'').trim().replace(/[\\/\0:*?"<>|]+/g,'-').replace(/\s+/g,' ').slice(0,80).replace(/^[-. ]+|[-. ]+$/g,'');return name&&name!=='.'&&name!=='..'?name:'session';};
-  const boundProjects=()=>{const data=getData(),bound=new Map((data.workspaces||[]).filter(w=>w.nodeId===d.value&&w.localRoot).map(w=>[w.projectId,w.localRoot]));return (data.projects||[]).filter(p=>bound.has(p.id)).map(p=>({id:p.id,name:p.name,root:bound.get(p.id)}));};
+  const boundProjects=()=>{const data=getData(),bound=new Map((data.workspaces||[]).filter(w=>w.nodeId===d.value&&w.localRoot).map(w=>[w.projectId,w.localRoot]));return (data.projects||[]).filter(p=>bound.has(p.id)&&!p.systemConfig).map(p=>({id:p.id,name:p.name,root:bound.get(p.id)}));};
   const updateProjects=()=>{const list=boundProjects();options(project,[['',t('No project (device folder)')],...list.map(p=>[p.id,p.name])]);if(!project.value&&defaults.projectId&&list.some(p=>p.id===defaults.projectId))project.value=defaults.projectId;else if(!project.value&&list.length===1)project.value=list[0].id;};
   const projectRootOf=()=>boundProjects().find(p=>p.id===project.value)?.root||null;
   const previewProjectFolder=()=>{const root=projectRootOf();if(!root)return;folder.value=`${root.replace(/\/+$/,'')}/native-sessions/${slug(title.value)}`;folder.dataset.auto='1';};

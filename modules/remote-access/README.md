@@ -27,7 +27,7 @@ node src/cli.mjs open-settings --config xxxxx
 
 - The relay server terminates TLS and is trusted. Login grants the original Home web permissions, not a read-only guest role.
 - Passwords are set locally. Browser sessions last a fixed fifteen days; password changes revoke all sessions, and logout revokes the current session and its streams.
-- The gateway strips client credentials and Home cookies, injects the Home token only in its process, and blocks Worker and local relay-management routes.
+- The gateway strips client credentials and Home cookies, injects the Home token only in its process, and blocks Worker and local relay-management routes. It marks a share-link guest's requests with `x-workbench-guest`, and Home keeps those away from the assistant.
 - Uploads, downloads and SSE stream with backpressure. Disconnection never automatically replays a write. Home retains history and attachments; the gateway has no second history store.
 - Configuration, test and start/stop share one lifecycle queue. Failed state persistence rolls back a start and cannot prevent stopping the owned tunnel.
 - Both normal settings surfaces send changed fields through the atomic `config-patch` API. Home requires the `configPatch: 1` capability to edit configuration; older services show an upgrade notice instead of accepting an unsafe full-snapshot fallback.

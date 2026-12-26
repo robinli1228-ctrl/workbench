@@ -33,6 +33,7 @@
           </div>
           <button class="icon-button inverse new-conversation-button" id="show-project-form" type="button" aria-label="New project"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4H5a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h1v3l4-3h8a2 2 0 0 0 2-2v-5"/><path d="M19 2v6m-3-3h6"/></svg></button>
         </div>
+        <button type="button" class="project-item" id="assistant-entry" hidden><span class="assistant-mark" aria-hidden="true"></span><span class="project-item-copy has-status"><strong></strong><span class="list-run-status" aria-hidden="true"></span></span></button>
         <nav class="project-list" id="project-list" aria-live="polite"><div class="list-skeleton" aria-hidden="true"><span></span><span></span><span></span></div></nav>
         <div class="sidebar-footer">
           <button class="icon-button" id="show-token-usage" type="button" aria-label="Token Usage" title="Token Usage">
@@ -133,6 +134,7 @@
             </div>
             <nav id="global-settings-tabs" class="settings-tabs" role="tablist" aria-label="Settings categories">
               <button type="button" role="tab" data-settings-tab="general">Basic Settings</button>
+              <button type="button" role="tab" data-settings-tab="assistant">Assistant</button>
               <button type="button" role="tab" data-settings-tab="devices">Devices and CLIs</button>
               <button type="button" role="tab" data-settings-tab="hosting">Code Hosting Accounts</button>
               <button type="button" role="tab" data-settings-tab="prompts">Prompts and Templates</button>
@@ -320,6 +322,24 @@
               </dialog>
             </section>
 
+            <section class="settings-panel" data-settings-panel="assistant" data-layout="list" id="settings-assistant-panel" hidden>
+              <section class="settings-list" aria-labelledby="assistant-card-title">
+                <header class="settings-list-head"><div><h3 id="assistant-card-title">Assistant</h3><p>Looks things up in every group chat, session and project for you and gives advice, in one conversation</p></div></header>
+                <form id="assistant-form">
+                  <div class="settings-row"><span class="settings-row-label">Status</span><span class="settings-row-value"><span id="assistant-status" class="settings-chip off"></span></span><button class="secondary" id="assistant-open" type="button" hidden>Open conversation</button></div>
+                  <div class="settings-row"><label class="settings-row-label" for="assistant-device">Device</label><span class="settings-row-value"></span><select id="assistant-device" name="nodeId" required></select></div>
+                  <div class="settings-row"><label class="settings-row-label" for="assistant-model">CLI and model</label><span class="settings-row-value"></span><select id="assistant-model" name="model" required></select></div>
+                  <div class="settings-row"><label class="settings-row-label" for="assistant-effort">Reasoning effort</label><span class="settings-row-value"></span><select id="assistant-effort" name="effort"></select></div>
+                  <div class="settings-row"><span class="settings-row-label">What it can use</span><span class="settings-row-value">All group chats, sessions, memory, project notes and files; full read, write and run rights on every device</span></div>
+                </form>
+                <p id="assistant-feedback" class="settings-list-note" role="status" hidden></p>
+              </section>
+              <section class="settings-list" id="assistant-rules-card" aria-labelledby="assistant-rules-title" hidden>
+                <header class="settings-list-head"><div><h3 id="assistant-rules-title">My rules</h3><p>It follows these every time; what you tell it in the conversation is added here once a day</p></div></header>
+                <form id="assistant-rules-form" class="form-grid settings-list-form"><label class="full-width"><textarea name="rules" rows="6" maxlength="4000" aria-labelledby="assistant-rules-title"></textarea></label></form>
+                <p id="assistant-rules-feedback" class="settings-list-note" role="status" hidden></p>
+              </section>
+            </section>
             <section class="settings-panel" data-settings-panel="memory" data-layout="list" id="settings-memory-panel" hidden>
               <section class="settings-list" aria-labelledby="memory-organizer-card-title">
                 <header class="settings-list-head"><div><h3 id="memory-organizer-card-title">Memory organizing (model)</h3><p>Turns all group chats into platform memory once a day; a small model is enough</p></div>

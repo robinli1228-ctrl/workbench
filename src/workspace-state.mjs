@@ -21,16 +21,20 @@ const binding=value=>value?{...value,role:role(value.role)}:value;
 // Home supplies identity only for private revision-checked summaries, never arbitrary caller-owned full snapshots.
 export const WORKSPACE_SUMMARY=Symbol('workspaceSummary');
 
+/** The projects a page knows: the assistant's own comes last, so a page without a choice opens an ordinary project. */
+export function pageProjects(db){const projects=db.list('projects');return [...projects.filter(p=>!p.systemConfig),...projects.filter(p=>p.assistant&&p.supervisorRoleId)];}
+const fallbackProject=projects=>projects.find(p=>!p.systemConfig)?.id||null;
+
 /** The project a workspace read resolves to, with the same fallback the projection applies, so a scoped read and its projection agree. */
 export function workspaceScope(db,requestedProjectId) {
-  const projects=db.list('projects').filter(p=>!p.systemConfig),selected=projects.find(p=>p.id===requestedProjectId);
-  return {projectId:selected?.id||projects[0]?.id||null};
+  const projects=pageProjects(db),selected=projects.find(p=>p.id===requestedProjectId);
+  return {projectId:selected?.id||fallbackProject(projects)};
 }
 
 /** Projects only the metadata the UI needs; task requirements, context, and result bodies always stay in the original records and the detail endpoints. */
 export function workspaceState(snapshot,requestedProjectId,requestedConversationId,cachedHistory=null) {
   const selected=snapshot.projects.find(p=>p.id===requestedProjectId);
-  const projectId=selected?.id||snapshot.projects[0]?.id||null;
+  const projectId=selected?.id||fallbackProject(snapshot.projects);
   // A deleted project invalidates its persisted chat selection as one unit.
   const conversationId=selected?(requestedConversationId||projectId):projectId;
   if(conversationId!==projectId&&!(snapshot.conversations||[]).some(c=>c.id===conversationId&&c.projectId===projectId))throw new Error('Group conversation not found.');
@@ -91,7 +95,7 @@ const encode=value=>JSON.stringify(value);
 export class WorkspaceStateFeed {
   constructor({maxScopes=16,history=4}={}) {this.epoch=randomUUID();this.scopes=new Map();this.maxScopes=maxScopes;this.history=history;}
   read(snapshot,projectId,cursor,conversationId) {
-    const selected=snapshot.projects.find(p=>p.id===projectId),resolved=selected?.id||snapshot.projects[0]?.id||null;
+    const selected=snapshot.projects.find(p=>p.id===projectId),resolved=selected?.id||fallbackProject(snapshot.projects);
     const key=JSON.stringify([resolved,selected?(conversationId||resolved):resolved]),scope=this.scopes.get(key);
     const source=snapshot[WORKSPACE_SUMMARY],reuse=source&&scope?.source===source;
     const projection=workspaceState(snapshot,projectId,conversationId,reuse?scope.state:null);

@@ -127,7 +127,7 @@ export function instructionDelivery({runtime,run,prior,instructions,roleName,pro
 }
 
 /** Fix the two parts of input actually handed to the Runtime this turn, so the log snapshot and the launch arguments are not assembled separately. */
-export function createRunInput({ taskPrompt, boundary, context = '', runtimeGuidance = '', setupHint = '', attachmentHint = '', roleInstructions, executionInstructions = '',sourceInputs=[],minimal=false,environmentHint='',configurationUpdate='',turn=null }) {
+export function createRunInput({ taskPrompt, boundary, context = '', runtimeGuidance = '', attachmentHint = '', roleInstructions, executionInstructions = '',sourceInputs=[],minimal=false,environmentHint='',configurationUpdate='',turn=null }) {
   const sourceReceipt=sourceInputs.length?tr(sourceInputs.some(i=>i.inheritedFrom)?'sourceSync.continuedReceipt':'sourceSync.executionReceipt',{versions:JSON.stringify(sourceInputs)}):'';
   if(minimal&&turn) {
     const {prompt,sections}=composeTurnInput({message:turn.message,attachments:turn.attachments,home:turn.home,
@@ -140,6 +140,6 @@ export function createRunInput({ taskPrompt, boundary, context = '', runtimeGuid
   if(minimal)return {instructions:roleInstructions,prompt:traditionalInput([taskPrompt,context,environmentHint,executionInstructions,runtimeGuidance,attachmentHint].filter(Boolean).join('\n\n')),...(configurationUpdate?{configurationUpdate}:{})};
   return {
     instructions: roleInstructions,
-    prompt: traditionalInput(tr('runInput.currentWorkspaceHasBeenDesignated', { taskPrompt, boundary, context:[context,environmentHint].filter(Boolean).join('\n\n'), executionInstructions, runtimeGuidance, setupHint, attachmentHint }))
+    prompt: traditionalInput(tr('runInput.currentWorkspaceHasBeenDesignated', { taskPrompt, boundary, context:[context,environmentHint].filter(Boolean).join('\n\n'), executionInstructions, runtimeGuidance, attachmentHint }))
   };
 }
