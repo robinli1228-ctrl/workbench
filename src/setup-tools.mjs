@@ -8,7 +8,8 @@ async function request(pathname, input = {}) {
   return agentRequest(pathname, { ...input, runId: process.env.WB_RUN_ID });
 }
 export const setupCatalog = name => request('/api/agent/setup/catalog', name ? { name } : {});
-/** wb call --item: carries the user's words to the chat, session or question the item belongs to. */
-export const relayWords = async ({ item, text, file }) => request('/api/agent/platform-relay', { item: item.replace(/^#/, ''), text: file === undefined ? text : await readFile(file, 'utf8') });
+export const setupSet = change => request('/api/agent/setup/set', { change });
+/** wb call for the assistant: words for a chat, session or numbered item, or a stop there. */
+export const relayWords = async ({ file, ...input }) => request('/api/agent/platform-relay', { ...input, ...(file === undefined ? {} : { text: await readFile(file, 'utf8') }) });
 /** wb history for the assistant: every project's chats and every registered session. */
 export const platformHistory = input => request('/api/agent/platform-history', input);

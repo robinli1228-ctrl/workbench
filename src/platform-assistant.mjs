@@ -262,7 +262,7 @@ export class PlatformAssistant {
         const at = m.createdAt || '', place = m.visibility === 'internal' ? null : chats.get(`${m.projectId}/${conversationIdOf(m)}`), test = place && tests.get(m.projectId);
         if (!place || !test.when(at) || !test.mentions(m.text) || !test.saidBy(m)) continue;
         if (items.length === limit) { more = true; break; }
-        items.push({ ...place, id: m.id, ...(m.runId ? { runId: m.runId } : {}), author: m.senderName || m.sender || null, ...(m.sender === 'human' && !m.guest && !m.scheduledJobId ? { user: true } : {}), createdAt: at, summary: one(m.text, 200) });
+        items.push({ ...place, id: m.id, ...(m.runId ? { runId: m.runId } : {}), author: m.senderName || m.sender || null, ...(m.sender === 'human' && !m.guest && !m.scheduledJobId && m.relay !== 'assistant' ? { user: true } : {}), createdAt: at, summary: one(m.text, 200) });
       }
       // Messages arrive in order of time but for a reconnecting device's; a day's margin covers those.
       if (since !== null && Date.parse(rows.at(-1).message.createdAt) < since - 86400000) break;

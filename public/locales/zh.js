@@ -2514,7 +2514,7 @@ export default {
   '{from} to {to}': '{from} 发给 {to}',
   'The model is not known yet; available after the first reply': '还不知道当前模型，首次回复后可用',
   'Assistant settings': '助手设置',
-  'Looks things up in every group chat, session and project for you and gives advice, in one conversation': '替你查所有群聊、会话和项目，给出建议，只在一个对话里跟你说',
+  'Looks things up in every group chat, session and project, gives advice, passes your words on and changes settings when you say so': '替你查所有群聊、会话和项目，给出建议；你发话时替你转达、改设置',
   'Open conversation': '打开对话',
   'CLI and model': 'CLI 和模型',
   'What it can use': '能查什么',
@@ -2553,6 +2553,7 @@ export default {
   'Only in the summary': '只放进汇总',
   'No summary': '不发汇总',
   'Passed on by the assistant': '由助手转达',
+  'Decided by the assistant itself': '助手自己的判断',
   'Items told by number': '按编号告诉用户的事项',
   '{count} minutes': '{count} 分钟',
 };
