@@ -18,6 +18,8 @@ import { conversationIdOf } from './group-conversations.mjs';
 export const PUSH_EVENTS = Object.freeze(['answer', 'reply', 'failure']);
 const PRESENCE_MS = 45000, PER_MINUTE = 20, RETRIES = [5000, 30000], TEXT_LIMIT = 180;
 const CODE_PREFIX = 'wbpush:';
+/** System projects are not the person's chats, except the assistant's: its replies and questions notify like any other. */
+const hiddenProject = (db, id) => { const project = db.get('projects', id); return Boolean(project?.systemConfig && !project.assistant); };
 
 /** Validates the install script's code: `wbpush:` + base64url JSON {url, topic, send, read}. */
 export function parsePushCode(code) {
@@ -122,7 +124,7 @@ export class PushNotifications {
     for (const card of pending) {
       if (seen.has(card.id)) continue;
       const run = this.db.get('runs', card.runId);
-      if (!run?.projectId || this.db.get('projects', run.projectId)?.systemConfig) continue;
+      if (!run?.projectId || hiddenProject(this.db, run.projectId)) continue;
       items.push({ kind: 'answer', projectId: run.projectId, conversationId: conversationIdOf(run), role: run.roleSnapshot?.name || '', text: cardText(card) });
     }
     state.approvals = pending.map(card => card.id);
@@ -136,7 +138,7 @@ export class PushNotifications {
   }
 
   #fromMessage(message) {
-    if (!message?.projectId || message.visibility === 'internal' || this.db.get('projects', message.projectId)?.systemConfig) return null;
+    if (!message?.projectId || message.visibility === 'internal' || hiddenProject(this.db, message.projectId)) return null;
     const projectId = message.projectId, conversationId = conversationIdOf(message);
     if (message.sender === 'agent' && String(message.id).startsWith('result-')) {
       const runId = String(message.id).slice('result-'.length), run = this.db.get('runs', runId);
@@ -182,7 +184,7 @@ export class PushNotifications {
     const cards = [];
     for (const card of this.db.pendingApprovals()) {
       const run = this.db.get('runs', card.runId);
-      if (!run?.projectId || this.db.get('projects', run.projectId)?.systemConfig) continue;
+      if (!run?.projectId || hiddenProject(this.db, run.projectId)) continue;
       // Nobody can answer while the device is away or the run is being stopped; the device's return brings the card back.
       if (run.status === 'reconciling' || run.status === 'stopping') continue;
       const conversationId = conversationIdOf(run);

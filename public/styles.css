@@ -5000,3 +5000,24 @@ body[data-workspace-view="settings"] #native-session-content { display: none; }
   .turn-calls-item + .turn-calls-item { padding-right: 54px; }
 }
 @media (prefers-reduced-motion: reduce) { .turn-calls-toggle svg { transition: none; } }
+
+/* The assistant's entry (2026-12-25): one line above both lists, a headset on a light tile, with the lists' own states. */
+.project-sidebar #assistant-entry { flex: none; grid-template-columns: 26px minmax(0, 1fr); gap: 10px; width: 100%; min-height: 44px; margin: 0 0 8px; padding: 8px 12px 8px 14px; border: 1px solid var(--card-hairline); border-radius: 12px;
+  color: var(--ink); background: var(--card-surface); box-shadow: var(--card-shadow); text-align: left; cursor: pointer; transition: border-color .15s ease, box-shadow .15s ease; }
+.project-sidebar #assistant-entry[hidden] { display: none; }
+.project-sidebar #assistant-entry:hover { border-color: var(--card-hairline-strong); box-shadow: var(--card-shadow-hover); }
+.project-sidebar #assistant-entry:focus-visible { outline: 2px solid rgb(79 91 206 / 55%); outline-offset: 2px; }
+.project-sidebar #assistant-entry strong { font-size: 14px; font-weight: 600; }
+.project-sidebar #assistant-entry.active strong { color: var(--accent); }
+#assistant-entry .project-item-copy.has-status { grid-template: auto / minmax(0, 1fr) 16px; gap: 0 8px; }
+#assistant-entry .project-item-copy.has-status > .list-run-status { grid-row: 1; }
+.assistant-mark { display: grid; place-items: center; width: 26px; height: 26px; border-radius: 8px; color: #4f5bce; background: #eef0fa; }
+.assistant-mark svg { width: 17px; height: 17px; stroke-width: 2.1; }
+#assistant-entry.active .assistant-mark { color: #fff; background: var(--accent); }
+@media (min-width: 1001px) {
+  body[data-project-sidebar="collapsed"] #assistant-entry { position: relative; display: flex; justify-content: center; width: 44px; min-height: 44px; margin-inline: auto; padding: 3px; border-color: transparent; background: transparent; box-shadow: none; }
+  body[data-project-sidebar="collapsed"] #assistant-entry .assistant-mark { flex: none; width: 36px; height: 36px; border-radius: 11px; }
+  body[data-project-sidebar="collapsed"] #assistant-entry .assistant-mark svg { width: 20px; height: 20px; }
+}
+/* Its conversation has one role and no repositories: nothing to add, sync, bind or address there. */
+body[data-assistant][data-navigation-mode="groups"] :is(#add-role-sidebar, #connection-note, .role-device-management, .chat-recipient-list) { display: none; }

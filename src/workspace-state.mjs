@@ -21,9 +21,12 @@ const binding=value=>value?{...value,role:role(value.role)}:value;
 // Home supplies identity only for private revision-checked summaries, never arbitrary caller-owned full snapshots.
 export const WORKSPACE_SUMMARY=Symbol('workspaceSummary');
 
+/** The projects a page knows: the assistant's own comes last, so a page without a choice opens an ordinary project. */
+export function pageProjects(db){const projects=db.list('projects');return [...projects.filter(p=>!p.systemConfig),...projects.filter(p=>p.assistant)];}
+
 /** The project a workspace read resolves to, with the same fallback the projection applies, so a scoped read and its projection agree. */
 export function workspaceScope(db,requestedProjectId) {
-  const projects=db.list('projects').filter(p=>!p.systemConfig),selected=projects.find(p=>p.id===requestedProjectId);
+  const projects=pageProjects(db),selected=projects.find(p=>p.id===requestedProjectId);
   return {projectId:selected?.id||projects[0]?.id||null};
 }
 

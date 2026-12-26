@@ -133,7 +133,7 @@ export function createScheduledJobsUI({ api, getData, getProject, getConversatio
     const roles = (getData().roles || []).filter(role => role.projectId === project?.id && !role.archivedAt && role.enabled && role.configured !== false);
     roleId.replaceChildren(option('', 'Select role'));
     for (const role of roles) roleId.append(option(role.id, role.systemSupervisor ? 'Manager' : role.name));
-    if (project?.supervisorRoleId && !roles.some(role => role.id === project.supervisorRoleId)) roleId.append(option(project.supervisorRoleId, 'Manager'));
+    if (project?.supervisorRoleId && !roles.some(role => role.id === project.supervisorRoleId)) roleId.append(option(project.supervisorRoleId, project.assistant ? 'Assistant' : 'Manager'));
     roleId.value = selected || (jobType.value === 'monitor' ? project?.supervisorRoleId || '' : '');
   }
 

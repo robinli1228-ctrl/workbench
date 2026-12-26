@@ -25,6 +25,8 @@ export function normalizeDeviceAccess(value){
 
 /** The levels that apply on one device for a project's roles or for a session. */
 export function deviceAccessFor(owner,nodeId){
+  // The user's assistant works above all projects, with the whole of every device.
+  if(owner?.assistant===true)return {read:'all',write:'all'};
   const stored=normalizeDeviceAccess(owner?.deviceAccess)[nodeId]||{};
   return {read:stored.read||DEFAULT_DEVICE_ACCESS.read,write:stored.write||DEFAULT_DEVICE_ACCESS.write};
 }

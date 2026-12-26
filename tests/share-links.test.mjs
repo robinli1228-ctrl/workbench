@@ -53,7 +53,7 @@ test('share records: fixed expiry of at most 15 days, revocable, and reset with 
 async function gatewayHarness() {
   const dir = await mkdtemp(join(tmpdir(), 'xxxxx-share-gw-'));
   const seen = [];
-  const home = http.createServer((req, res) => { seen.push({ method: req.method, url: req.url, authorization: req.headers.authorization }); res.writeHead(200, { 'content-type': 'application/json' }); res.end('{"ok":true}'); });
+  const home = http.createServer((req, res) => { seen.push({ method: req.method, url: req.url, authorization: req.headers.authorization, guest: req.headers['x-workbench-guest'] }); res.writeHead(200, { 'content-type': 'application/json' }); res.end('{"ok":true}'); });
   await new Promise(resolve => home.listen(0, '127.0.0.1', resolve));
   const auth = await createAuthStore({ stateDir: dir });
   await auth.setPassword('a long enough password');
@@ -91,6 +91,8 @@ test('a share link opens without the password, scoped page in the URL, and read-
     const rw = await h.auth.createShare({ scope, mode: 'rw', ttlMs: DAY });
     const rwCookie = String((await h.request(`/s/${rw.token}`)).headers['set-cookie']).split(';')[0];
     assert.equal((await h.request('/api/projects/p1/messages', { method: 'POST', cookie: rwCookie, body: '{}' })).status, 200);
+    // Home is told that a guest asks (it keeps them away from the assistant), whatever the browser sends itself.
+    assert.equal(h.seen.at(-1).guest, '1');
     // Only the owner manages links: a guest can neither list them nor make or end one, whatever the link allows.
     const before = h.seen.length;
     // Phone notifications are the owner's too: no settings, no phone token, and a guest's page does not count as watching.

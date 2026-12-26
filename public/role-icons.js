@@ -242,6 +242,8 @@ export function noticeIcon(kind,key=''){const [name,top,base]=NOTICE_KINDS[kind]
     +`<g transform="translate(3.6 3.6) scale(.7)" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" filter="url(#${id}s)">${mark}${accent}</g></svg>`};}
 
 export const UI_ICON = {
+  /* A headset: the assistant. */
+  headset: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" ${STROKE}><path d="M4 13v-1a8 8 0 0 1 16 0v1"/><rect x="2.8" y="13" width="4.4" height="6" rx="1.8"/><rect x="16.8" y="13" width="4.4" height="6" rx="1.8"/><path d="M19 19c0 1.6-2 2.4-5 2.4"/></svg>`,
   fast: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" ${STROKE}><path d="M13.2 2.8 5.4 13.1a.6.6 0 0 0 .5 1h4.9l-1.1 6.6c-.1.6.6.9 1 .5l7.9-10.4a.6.6 0 0 0-.5-1h-5l1.1-6.5c.1-.6-.6-1-1-.5Z"/></svg>`,
   fastOn: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" ${STROKE}><path fill="currentColor" d="M13.2 2.8 5.4 13.1a.6.6 0 0 0 .5 1h4.9l-1.1 6.6c-.1.6.6.9 1 .5l7.9-10.4a.6.6 0 0 0-.5-1h-5l1.1-6.5c.1-.6-.6-1-1-.5Z"/></svg>`,
   concurrent: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" ${STROKE}><path d="M16 3h5v5M8 3H3v5M12 22v-8.3a4 4 0 0 0-1.2-2.9L3 3M15 9l6-6"/></svg>`,

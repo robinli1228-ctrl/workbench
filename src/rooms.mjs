@@ -357,7 +357,7 @@ export class Rooms {
       // A guest on a share link signs with the name they typed; the owner's messages carry the user name from Basic Settings.
       const guest = !scheduledJobId && typeof guestName === 'string' && guestName.trim() ? guestName.trim().slice(0, 32) : null;
       const message = this.db.put('roomMessages', { id: clientMessageId, projectId, conversationId, sender: 'human', senderName: scheduledJobId ? tr('scheduledJobs.reminderSender') : guest || String(this.db.get('settings', 'main')?.ownerName || '').trim() || tr('rooms.me'), ...(guest ? { guest: true } : {}), ...(scheduledJobId ? { scheduledJobId } : {}), text, attachments, replyToId, taskIds, broadcast: broadcast || undefined, createdAt: now(), fingerprint });
-      if(!project.systemConfig)new ConversationContext(this.db).enqueue(projectId,conversationId);
+      if(!project.systemConfig||project.assistant)new ConversationContext(this.db).enqueue(projectId,conversationId);
       this.touch(projectId,conversationId);
       return message;
     });

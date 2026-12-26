@@ -4,7 +4,7 @@ import { readFile, stat, writeFile, mkdir, rename, rm } from 'node:fs/promises';
 import { DEVICE_COPY_BYTES, DEVICE_TEXT_BYTES } from './device-access.mjs';
 import { loadTurnContext } from './turn-context.mjs';
 import { agentRequest } from './agent-bridge.mjs';
-import { setupCatalog, setupPropose } from './setup-tools.mjs';
+import { setupCatalog, platformHistory } from './setup-tools.mjs';
 import { conversationTask, helpText, historySearchInput, memorySearchInput, chatPost, noteArgs, callRole, waitForRole, requestDelivery, parseDeliveryArgs } from './wb-tools.mjs';
 import { tr } from './i18n.mjs';
 import { traditionalInput, traditionalRecord } from './input-language.mjs';
@@ -26,6 +26,29 @@ function sessionOptions(args) {
     values[key]=['offset','limit'].includes(key)?Number(value):value;
   }
   return values;
+}
+
+/** wb history for the assistant: --tasks, --sessions, read ID, or a search over every project (one with --project). */
+export function assistantHistoryInput(args) {
+  const usage='assistant.historyUsage',rest=[...args];
+  const option=key=>{const at=rest.indexOf(key),end=rest.indexOf('--');if(at<0||end>=0&&at>end)return undefined;const value=rest.splice(at,2)[1];if(!value)throw new Error(tr(usage));return value;};
+  const flag=key=>{const at=rest.indexOf(key),end=rest.indexOf('--');if(at<0||end>=0&&at>end)return false;rest.splice(at,1);return true;};
+  const given=value=>Object.fromEntries(Object.entries(value).filter(([,item])=>item!==undefined));
+  if(rest[0]==='read'){
+    const cursor=option('--cursor'),at=option('--at');
+    // --project is not needed to read an ID, but a model used to it may still name one.
+    option('--project');option('--chat');
+    if(!rest[1]||rest.length>4||at!==undefined&&(!/^\d+$/.test(at)||rest.length>2)||cursor!==undefined&&rest.length>2||rest[2]!==undefined&&!/^\d+$/.test(rest[2]))throw new Error(tr(usage));
+    return given({action:'read',id:rest[1],cursor,at:at===undefined?undefined:Number(at),offset:rest[2]===undefined?undefined:Number(rest[2]),version:rest[3]});
+  }
+  if(flag('--sessions')){
+    const device=option('--device'),cli=option('--cli'),limit=option('--limit');if(rest[0]==='--')rest.shift();
+    if(limit!==undefined&&!/^\d+$/.test(limit)||rest.some(word=>word.startsWith('--')))throw new Error(tr(usage));
+    return given({action:'sessions',query:rest.join(' '),device,cli,limit:limit===undefined?undefined:Number(limit)});
+  }
+  const project=option('--project'),chat=option('--chat');
+  if(flag('--tasks')){const status=option('--status');if(rest.length)throw new Error(tr(usage));return given({action:'tasks',project,chat,status});}
+  return given({action:'search',project,chat,...historySearchInput(rest[0]==='search'?rest.slice(1):rest)});
 }
 
 const COMMANDS=['task','sync','discuss','capabilities','session','setup','history','memory','device','timer','run','note','wait','deliver','call'];
@@ -134,12 +157,16 @@ export async function main(argv = process.argv.slice(2)) {
     }
     if (cmd === 'capabilities') return out({protocol:2,sourceSyncTools:sourceSync?1:0,sessionTools:1,timerTools:1,transfer:1,
       tools:[...(sourceSync?['sync status','sync read','sync request','sync propose']:[]),'task list','task show','task create','task update','discuss peers','call','wait','note','timer',
-        'history','history search','history read','history summary','memory search','device ls','device read','device write','device run','deliver','session current',...(process.env.WB_PLATFORM_ASSISTANT==='1'?['setup catalog','setup propose']:[])]});
+        'history','history search','history read','history summary','memory search','device ls','device read','device write','device run','deliver','session current',...(process.env.WB_PLATFORM_ASSISTANT==='1'?['setup catalog']:[])]});
     if (cmd === 'session' && sub === 'current') return out(await agentRequest('/api/agent/sessions/current',{runId:process.env.WB_RUN_ID}));
-    // Configuration cards belong to the platform assistant; project roles read the team with wb discuss peers.
-    if (cmd === 'setup' && process.env.WB_PLATFORM_ASSISTANT === '1' && sub === 'catalog') return out(await setupCatalog());
-    if (cmd === 'setup' && process.env.WB_PLATFORM_ASSISTANT === '1' && sub === 'propose') return out(await setupPropose(JSON.parse(rest.join(' '))));
-    if (cmd === 'setup') throw new Error(tr('wbCli.setupAssistantOnly'));
+    // The whole platform belongs to the user's assistant; project roles read the team with wb discuss peers.
+    const assistant = process.env.WB_PLATFORM_ASSISTANT === '1';
+    if (cmd === 'setup' && !assistant) throw new Error(tr('wbCli.setupAssistantOnly'));
+    if (cmd === 'setup') { if (sub !== 'catalog') throw new Error(helpText()); return out(traditionalRecord(await setupCatalog(rest.join(' ').trim()))); }
+    if (cmd === 'history' && assistant && sub !== 'summary') {
+      const input = assistantHistoryInput(tail), result = await platformHistory(input);
+      return out(input.action === 'read' && input.at === undefined && !result.messages ? historyPage(result) : traditionalRecord(result));
+    }
     if (cmd === 'history' && sub === 'search') return out(traditionalRecord(await agentRequest('/api/agent/history/search',{runId:process.env.WB_RUN_ID,...historySearchInput(rest)})));
     if (cmd === 'history' && sub === 'read') {
       // wb history read RUN --at STEP: what a turn did around one step (a step a --steps search returned).

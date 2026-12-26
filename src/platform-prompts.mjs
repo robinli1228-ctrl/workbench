@@ -4,6 +4,8 @@ import {discussionInstructions} from './discussion-policy.mjs';
 import { tr, isMessage, runWithLanguage } from './i18n.mjs';
 import { createHash } from 'node:crypto';
 
+/** The assistant's fixed duties, read fresh for every turn so an upgrade or a language change applies at once. */
+export const assistantInstructions = () => tr('assistant.instructions');
 export const defaultPlatformPrompt = () => tr('minimal.platformTemplate');
 
 // The supervisor has its own editable coordination template; it is not a shared rule for other roles.
