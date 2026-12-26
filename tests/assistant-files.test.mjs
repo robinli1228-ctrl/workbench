@@ -13,6 +13,7 @@ import { sniffMedia } from '../src/media-files.mjs';
 import { WechatUploads, cipherSize, shownAs } from '../src/wechat-media.mjs';
 import { WechatChannel } from '../src/wechat-channel.mjs';
 import { AssistantFiles } from '../src/assistant-files.mjs';
+import { ASSISTANT_PROJECT_ID, FILE_NOTICE, fileLines } from '../src/assistant-matters.mjs';
 import { createDeviceOperations } from '../src/device-operations-home.mjs';
 
 const KEY = '00112233445566778899aabbccddeeff', PLACE = 'https://novac2c.cdn.weixin.qq.com/c2c/upload?encrypted_query_param=p&filekey=f';
@@ -106,7 +107,7 @@ test('an upload that no longer moves is given up; a dropped one ends', async t =
 // --- Home ----------------------------------------------------------------------------------------------------------------
 const ME = 'user@im.wechat', BASE = 'https://ilinkai.weixin.qq.com';
 async function channelWith(answers) {
-  const calls = [], account = { token: 'bot-secret', userId: ME, baseUrl: BASE, cursor: '', contextToken: 'ctx-1', received: [], sent: [] }, files = new Map([['wechat', account]]);
+  const calls = [], account = { token: 'bot-secret', userId: ME, baseUrl: BASE, cursor: '', contextToken: 'ctx-1', boundAt: 'T1', received: [], sent: [] }, files = new Map([['wechat', account]]);
   const channel = new WechatChannel({ store: { get: async id => files.get(id), set: async (id, value) => { files.set(id, structuredClone(value)); }, remove: async id => { files.delete(id); } }, log: { error() {} },
     fetch: async (url, init) => {
       const path = new URL(url).pathname.replace('/ilink/bot/', ''), body = JSON.parse(init.body); if (path === 'getupdates') return new Promise((_, reject) => init.signal.addEventListener('abort', () => reject(init.signal.reason), { once: true }));
@@ -118,7 +119,7 @@ async function channelWith(answers) {
 test('the message names the stored file the way each kind wants it, and counts only with a message ID', async () => {
   let id = 900; const h = await channelWith({ getuploadurl: { upload_param: 'a+b/c=' }, sendmessage: () => ({ ret: 0, message_id: String(++id) }) }), md5 = 'd'.repeat(32), places = [];
   const upload = async place => { places.push(place); return 'stored'; };
-  for (const as of ['image', 'video', 'file']) assert.deepEqual(await h.channel.sendFile({ name: 'a b.pdf', size: 100, md5, as }, { ref: `r-${as}`, upload }), { delivered: true, reason: null });
+  for (const as of ['image', 'video', 'file']) assert.deepEqual(await h.channel.sendFile({ name: 'a b.pdf', size: 100, md5, as }, { ref: `r-${as}`, boundAt: 'T1', upload }), { delivered: true, reason: null });
   const asked = h.asked('getuploadurl'); assert.deepEqual(asked.map(body => body.media_type), [1, 2, 3]);
   assert.deepEqual([asked[0].to_user_id, asked[0].rawsize, asked[0].filesize, asked[0].rawfilemd5, asked[0].no_need_thumb, /^[0-9a-f]{32}$/.test(asked[0].filekey), asked[0].aeskey === places[0].key], [ME, 100, 112, md5, true, true, true]);
   assert.equal(places[0].url, `https://novac2c.cdn.weixin.qq.com/c2c/upload?encrypted_query_param=a%2Bb%2Fc%3D&filekey=${asked[0].filekey}`); assert.deepEqual(Object.keys(places[0]).sort(), ['key', 'url'], 'the device never gets the token');
@@ -129,11 +130,12 @@ test('the message names the stored file the way each kind wants it, and counts o
 });
 
 test('a refusal, a foreign address, a failed upload and an account unbound meanwhile are not deliveries', async () => {
-  const send = async (answers, upload = async () => 'stored') => { const h = await channelWith(answers), result = await h.channel.sendFile({ name: 'a', size: 1, md5: 'x', as: 'file' }, { upload: place => upload(place, h) }); h.channel.stop(); return [result.reason, h.asked('sendmessage').length]; };
+  const send = async (answers, upload = async () => 'stored', boundAt = 'T1') => { const h = await channelWith(answers); try { const result = await h.channel.sendFile({ name: 'a', size: 1, md5: 'x', as: 'file' }, { boundAt, upload: place => upload(place, h) }); assert.equal(result.delivered, false); assert.equal(h.channel.view().lastSend, null, 'a file is not sent again by itself'); return [result.reason, h.asked('sendmessage').length, ...(result.doubt ? ['doubt'] : [])]; } finally { h.channel.stop(); } };
   const place = { upload_full_url: PLACE }, ok = { ret: 0, message_id: '1' };
   assert.deepEqual(await send({ getuploadurl: { ret: -5, errmsg: 'file size exceeds' } }), ['ret=-5 file size exceeds', 0]);
   assert.deepEqual(await send({ getuploadurl: { upload_full_url: 'https://xxxxx.example/u' }, sendmessage: ok }), ['no upload address', 0]);
-  assert.deepEqual(await send({ getuploadurl: place, sendmessage: ok }, async () => { throw new Error('HTTP 413'); }), ['HTTP 413', 0]);
+  await assert.rejects(send({ getuploadurl: place, sendmessage: ok }, async () => { throw new Error('HTTP 413'); }), /HTTP 413/); assert.deepEqual(await send({ getuploadurl: place, sendmessage: ok }, undefined, 'T0'), ['unbound', 0], 'asked for while another account was bound');
+  assert.deepEqual(await send({ getuploadurl: place, sendmessage: () => { throw new Error('socket'); } }), ['socket', 1, 'doubt'], 'without an answer it may have arrived');
   assert.deepEqual(await send({ getuploadurl: place, sendmessage: ok }, async (_, h) => { await h.channel.unbind(); return 'stored'; }), ['unbound', 0]);
   assert.deepEqual(await send({ getuploadurl: place, sendmessage: { ret: -2 } }), ['ret=-2', 1]); assert.deepEqual(await send({ getuploadurl: place, sendmessage: { ret: 0 } }), ['no message_id', 1]);
 });
@@ -142,10 +144,10 @@ test('a refusal, a foreign address, a failed upload and an account unbound meanw
 async function home(t, { answers, options = {}, link = null, result = null, bound = true } = {}) {
   const { dir, scope } = await folder(t), wx = await store(t, answers, options), uploads = new WechatUploads({ open: openDeviceFile, fetch: wx.fetch, retryMs: 1, holdMs: 20 }), db = new Store(':memory:'), said = [], notices = [], sent = [], steps = [];
   t.after(() => db.close?.());
-  const channel = { view: () => ({ bound }), sendFile: async (file, { ref, upload }) => { try { const param = await upload({ url: PLACE, key: KEY }); sent.push({ ...file, ref, param }); return result || { delivered: true, reason: null }; } catch (error) { return { delivered: false, reason: error.message }; } } };
-  const rooms = { assistantNotice: ({ id, text }) => { notices.push({ id, text }); db.put('roomMessages', { id, text, projectId: 'p', conversationId: 'p', sender: 'agent', createdAt: new Date().toISOString() }); } };
+  const channel = { view: () => ({ bound, boundAt: 'T1' }), sendFile: async (file, { ref, boundAt, upload }) => { const param = await upload({ url: PLACE, key: KEY }); sent.push({ ...file, ref, param, boundAt }); return result || { delivered: true, reason: null }; } };
+  const rooms = { assistantNotice: ({ id, text, about }) => { assert.equal(about, FILE_NOTICE); notices.push({ id, text }); db.put('roomMessages', { id, text, projectId: 'p', conversationId: 'p', sender: 'agent', createdAt: new Date().toISOString() }); } };
   const query = (target, action, input) => { steps.push(input.step); assert.equal(action, 'device_send'); link?.(input, steps); return uploads.handle(input); };
-  const files = new AssistantFiles({ db, rooms, channel, query, say: text => said.push(text), answerMs: 3000, retryMs: 1, awayMs: 200, ...options.home });
+  const files = new AssistantFiles({ db, rooms, channel, query, say: (text, about) => { assert.equal(about, FILE_NOTICE); said.push(text); }, answerMs: 3000, retryMs: 1, awayMs: 200, ...options.home });
   await writeFile(join(dir, 'a.jpg'), JPEG);
   return { dir, db, files, uploads, wx, said, notices, sent, steps, send: (more = {}, turn = 'run-1') => files.send({ id: turn }, { nodeId: 'pc', device: 'Windows', scope, path: join(dir, 'a.jpg'), ...more }) };
 }
@@ -153,7 +155,7 @@ async function home(t, { answers, options = {}, link = null, result = null, boun
 test('a file sent within the call stands in the conversation once, and is not sent twice in one turn', async t => {
   const h = await home(t), [first, twin] = await Promise.all([h.send(), h.send()]);
   assert.deepEqual(first, { device: 'Windows', path: join(h.dir, 'a.jpg'), name: 'a.jpg', size: JPEG.length, as: 'image', sent: true }); assert.deepEqual(twin, first);
-  assert.equal(h.sent.length, 1); assert.equal(h.sent[0].param, 'stored-1'); assert.equal(h.sent[0].ref, h.notices[0].id); assert.match(h.notices[0].text, /a\.jpg.*KB[^]*Windows/);
+  assert.equal(h.sent.length, 1); assert.equal(h.sent[0].param, 'stored-1'); assert.equal(h.sent[0].boundAt, 'T1'); assert.equal(h.sent[0].ref, h.notices[0].id); assert.match(h.notices[0].text, /a\.jpg.*KB[^]*Windows/);
   assert.equal((await h.send()).already, true); assert.equal(h.sent.length, 1);
   assert.deepEqual([(await h.send({ as: 'file' })).as, h.sent.length], ['file', 2], 'the original as well'); await h.send({}, 'run-2'); assert.equal(h.sent.length, 3, 'asked again in another turn');
   await writeFile(join(h.dir, 'a.jpg'), Buffer.concat([JPEG, JPEG])); assert.equal((await h.send()).already, undefined, 'a new version under the same name');
@@ -162,8 +164,9 @@ test('a file sent within the call stands in the conversation once, and is not se
 
 test('a long upload goes on after the call: it arrives without a word, and only a failure is told', async t => {
   let free; const hold = new Promise(resolve => { free = resolve; }), h = await home(t, { options: { hold, home: { answerMs: 60 } } }), early = await h.send();
-  assert.deepEqual([early.sending, early.sent, early.size, early.progress], [true, undefined, JPEG.length, '100%']); assert.equal(h.db.get('assistantReports', 'files').items[0].name, 'a.jpg');
-  free(); await until(() => h.notices.length); await until(() => !h.db.get('assistantReports', 'files')); assert.deepEqual(h.said, []);
+  assert.deepEqual([early.sending, early.sent, early.size, early.progress], [true, undefined, JPEG.length, '100%']); assert.equal(h.db.get('assistantReports', 'files').items[0].path, join(h.dir, 'a.jpg'));
+  const other = h.send({}, 'run-2'); await pause(20); assert.equal(h.steps.filter(step => step === 'prepare').length, 1, 'another turn asking for it meanwhile waits for the same upload');
+  free(); assert.equal((await other).sent, true); await until(() => h.notices.length === 1); await until(() => !h.db.get('assistantReports', 'files')); assert.deepEqual(h.said, []);
   let fail; const held = new Promise(resolve => { fail = resolve; }), bad = await home(t, { answers: [[403, { 'x-error-message': 'expired' }]], options: { hold: held, home: { answerMs: 60 } } });
   assert.equal((await bad.send()).sending, true); fail(); await until(() => bad.said.length); assert.match(bad.said[0], /a\.jpg.*Windows.*HTTP 403 expired/s); assert.equal(bad.notices.length, 0);
 });
@@ -171,6 +174,7 @@ test('a long upload goes on after the call: it arrives without a word, and only 
 test('what fails within the call is its answer and no message', async t => {
   const h = await home(t, { result: { delivered: false, reason: 'ret=-2' } }); await assert.rejects(h.send(), /ret=-2/); await assert.rejects(h.send({ path: join(h.dir, 'gone.jpg') }), /not_found/);
   assert.deepEqual([h.said, h.notices], [[], []]); await assert.rejects((await home(t, { bound: false })).send());
+  const unsure = await home(t, { result: { delivered: false, reason: 'timeout', doubt: true } }); await assert.rejects(unsure.send(), error => /a\.jpg.*Windows.*timeout.*(?:may have arrived)/s.test(error.message));
 });
 
 test('a link that drops is waited for, a lost request repeated, a restarted Worker or a long absence ends it', async t => {
@@ -182,7 +186,12 @@ test('a link that drops is waited for, a lost request repeated, a restarted Work
 
 test('what a restart of Home cut off is told once', async t => {
   const h = await home(t); h.files.start(); assert.deepEqual(h.said, []);
-  h.db.put('assistantReports', { id: 'files', items: [{ id: '1', name: 'a.mp4' }, { id: '2', name: 'b.mp4' }] }); h.files.start(); h.files.start(); assert.equal(h.said.length, 1); assert.match(h.said[0], /a\.mp4, b\.mp4/);
+  h.db.put('assistantReports', { id: 'files', items: [{ id: '1', device: 'Mac', path: '/v/a.mp4' }, { id: '2', device: 'PC', path: 'D:\\b.mp4' }] }); h.files.start(); h.files.start(); assert.equal(h.said.length, 1); assert.match(h.said[0], /Mac: \/v\/a\.mp4\nPC: D:\\b\.mp4/);
+  // The assistant's next turn is told what it could not know: only what came after its last one.
+  const at = n => new Date(Date.UTC(2026, 11, 26, 8, n)).toISOString(), notice = (n, text) => ({ about: FILE_NOTICE, text, createdAt: at(n) });
+  const lines = fileLines([notice(1, 'known'), { text: 'chat', createdAt: at(6) }, notice(7, 'x.mp4 did not\nget through')], { finishedAt: at(5) }); assert.match(lines, /x\.mp4 did not \| get through/); assert.doesNotMatch(lines, /known|chat/); assert.equal(fileLines([notice(1, 'known')], { finishedAt: at(5) }), null);
+  h.db.put('roomMessages', { id: 'm1', projectId: ASSISTANT_PROJECT_ID, conversationId: ASSISTANT_PROJECT_ID, sender: 'agent', text: 'question', createdAt: at(1) }); h.db.put('roomMessages', { id: 'm2', projectId: ASSISTANT_PROJECT_ID, conversationId: ASSISTANT_PROJECT_ID, sender: 'agent', about: FILE_NOTICE, text: 'file', createdAt: at(2) });
+  const last = options => h.db.latestConversationMessageId(ASSISTANT_PROJECT_ID, ASSISTANT_PROJECT_ID, { visibleOnly: true, ...options }); assert.deepEqual([last(), last({ except: FILE_NOTICE })], ['m2', 'm1']);
 });
 
 test('wb device read takes "send" from the assistant only, and needs a Worker that can', async () => {

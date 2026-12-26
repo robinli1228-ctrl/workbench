@@ -328,7 +328,7 @@ assistantReports = new AssistantReports({db,rooms,channel:wechat,online,change:(
   sendToSession:({nodeId,runtime,sessionId},{clientTurnId,text,relay='user'})=>nativeTurns.post(nodeId,{clientTurnId,runtime,sessionId,text,relay}),stopItem:matter=>assistantActions.stopItem(matter),rules:()=>assistant.view().rules||'',
   // What the user sends in WeChat becomes an attachment of the assistant's conversation, like an upload on the page.
   saveMedia:items=>Promise.all(items.map(async item=>{const {name,bytes}=await wechat.media(item);return (await attachments.upload(ASSISTANT_PROJECT_ID,Object.assign(Readable.from([bytes]),{headers:{'x-file-name':encodeURIComponent(name)}}))).id;}))});
-const assistantFiles = new AssistantFiles({db,rooms,channel:wechat,query:workerQuery,say:text=>assistantReports.say(text),change:()=>change()});
+const assistantFiles = new AssistantFiles({db,rooms,channel:wechat,query:workerQuery,say:(text,about)=>assistantReports.say(text,about),change:()=>change()});
 /** A request of the page to this Home, for what the user has the assistant do: the same checks, queue and refresh. */
 async function pageRequest(method,path,input){
   const response=await fetch(`http://${['0.0.0.0','::',''].includes(host)?'127.0.0.1':host.includes(':')?`[${host}]`:host}:${port}${path}`,{method,headers:{...(input===undefined?{}:{'content-type':'application/json'}),...(apiToken?{authorization:`Bearer ${apiToken}`}:{})},body:input===undefined?undefined:JSON.stringify(input),signal:AbortSignal.timeout(60000)});
