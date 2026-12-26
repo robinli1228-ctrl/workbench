@@ -334,6 +334,27 @@
                 </form>
                 <p id="assistant-feedback" class="settings-list-note" role="status" hidden></p>
               </section>
+              <section class="settings-list" id="assistant-wechat-card" aria-labelledby="assistant-wechat-title" hidden>
+                <header class="settings-list-head"><div><h3 id="assistant-wechat-title">WeChat</h3><p>Talk to the assistant in WeChat, and it tells you there what you should know; what WeChat does not take goes out as a phone notification</p></div></header>
+                <div class="settings-row"><span class="settings-row-label">Status</span><span class="settings-row-value"><span id="assistant-wechat-status" class="settings-chip off"></span></span><button class="secondary" id="assistant-wechat-bind" type="button">Scan to connect</button><button class="secondary" id="assistant-wechat-unbind" type="button" hidden>Disconnect</button></div>
+                <div class="settings-row assistant-wechat-login" id="assistant-wechat-login" hidden>
+                  <span class="settings-row-label"><span id="assistant-wechat-step"></span><small>A WeChat account holds one connection of this kind: connecting here ends one made by another program</small></span>
+                  <span class="settings-row-value"><img id="assistant-wechat-qr" alt="Code to scan with WeChat" hidden><input id="assistant-wechat-code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="12" aria-label="Digits shown in WeChat" placeholder="Digits shown in WeChat" hidden></span>
+                  <button class="secondary" id="assistant-wechat-cancel" type="button">Cancel</button>
+                </div>
+                <div class="settings-row" id="assistant-wechat-last" hidden><span class="settings-row-label">Last delivery</span><span class="settings-row-value" id="assistant-wechat-sent"></span></div>
+                <p id="assistant-wechat-feedback" class="settings-list-note" role="status" hidden></p>
+              </section>
+              <section class="settings-list" id="assistant-tell-card" aria-labelledby="assistant-tell-title" hidden>
+                <header class="settings-list-head"><div><h3 id="assistant-tell-title">When it tells me</h3><p>In WeChat; a chat you have open is left out</p></div></header>
+                <form id="assistant-tell-form">
+                  <div class="settings-row"><span class="settings-row-label">Something needs my answer or approval</span><span class="settings-row-value"></span><label class="settings-switch"><input type="checkbox" name="answers" aria-label="Something needs my answer or approval"><span aria-hidden="true"></span></label></div>
+                  <div class="settings-row"><span class="settings-row-label">Something failed and nobody carries on</span><span class="settings-row-value"></span><label class="settings-switch"><input type="checkbox" name="failures" aria-label="Something failed and nobody carries on"><span aria-hidden="true"></span></label></div>
+                  <div class="settings-row"><label class="settings-row-label" for="assistant-tell-minutes">Work is finished and took more than</label><span class="settings-row-value"></span><select id="assistant-tell-minutes" name="minutes"></select></div>
+                  <div class="settings-row"><label class="settings-row-label" for="assistant-tell-summary">The rest in one summary<small>Nothing to say, nothing sent</small></label><span class="settings-row-value"></span><select id="assistant-tell-summary" name="summary"></select></div>
+                </form>
+                <p id="assistant-tell-feedback" class="settings-list-note" role="status" hidden></p>
+              </section>
               <section class="settings-list" id="assistant-rules-card" aria-labelledby="assistant-rules-title" hidden>
                 <header class="settings-list-head"><div><h3 id="assistant-rules-title">My rules</h3><p>It follows these every time; what you tell it in the conversation is added here once a day</p></div></header>
                 <form id="assistant-rules-form" class="form-grid settings-list-form"><label class="full-width"><textarea name="rules" rows="6" maxlength="4000" aria-labelledby="assistant-rules-title"></textarea></label></form>

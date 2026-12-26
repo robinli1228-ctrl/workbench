@@ -8,6 +8,7 @@ import {DeviceTransportHome} from './device-transport-home.mjs';
 import {mergeReportedRuntimes,expireRuntimeQuota} from './runtime-quota.mjs';
 import {noteRoleCompaction,dueRoleCompactions,recordRoleCompaction} from './role-compaction.mjs';
 import {createRemoteAccessSettings} from './remote-access-settings.mjs';
+import { Readable } from 'node:stream';
 import http from 'node:http';
 import { sendBufferedResponse } from './http-response.mjs';
 import { readFile, mkdir, writeFile, chmod, stat as statFile } from 'node:fs/promises';
@@ -68,6 +69,8 @@ import {folderAccessFor,nativeFolderAccess,FolderPreparations,runOpenablePath} f
 import { CredentialStore, Hosting } from './hosting.mjs';
 import { ProjectAdmin } from './project-admin.mjs';
 import { DeviceAdmin } from './device-admin.mjs';
+import { WechatChannel } from './wechat-channel.mjs';
+import { AssistantReports } from './assistant-reports.mjs';
 import { PlatformAssistant, isAssistantRun, namesAssistant, withoutAssistant, ASSISTANT_PROJECT_ID, ASSISTANT_ROLE_ID } from './platform-assistant.mjs';
 import { TokenUsage, createTokenUsageBackgroundCollector } from './token-usage.mjs';
 import { Attachments, AttachmentTransfers } from './attachments.mjs';
@@ -197,7 +200,9 @@ for(const task of db.list('tasks').filter(task=>task.origin==='chat'&&task.statu
 const scheduledJobs = new ScheduledJobs(db,rooms,{query:(target,action,input,timeout)=>workerQuery(target,action,input,timeout),online:id=>online(id),change:()=>change()});
 const proactiveFollowup=new ProactiveFollowup(db,rooms);
 const timerAgent = new TimerAgentActions(db,scheduledJobs);
-const pushNotifications = new PushNotifications({db,sessionTitle:(nodeId,runtime,sessionId)=>ownedNativeSession(nodeId,runtime,sessionId)?.title});
+/** What the assistant tells the user by itself (assistant-reports.mjs); set once its parts exist. */
+let assistantReports = null;
+const pushNotifications = new PushNotifications({db,covers:item=>Boolean(assistantReports?.covers(item)),sessionTitle:(nodeId,runtime,sessionId)=>ownedNativeSession(nodeId,runtime,sessionId)?.title});
 const executionPlans = new ExecutionPlans(db,calls,workerQuery,{
   request:(run,items)=>deliveries.request(run,{requestId:'planned-handoff',commit:items[0].commit,items,summary:tr('home.supervisorStageDeliveryContinueWith')}),
   receive:async(nodeId,repositories,records,projectId)=>{
@@ -221,7 +226,7 @@ for (const run of db.activeRuns().filter(r => !terminal.has(r.status))) db.put('
 const sockets = new Map();
 const reconnectingNodes = new Set();
 /** Sessions-page takeover hook (src/native-turns-home.mjs). */
-const nativeTurns=createHomeNativeTurns({db,fsFenced,dataDir:data,send:(nodeId,payload)=>{if(!reconnectingNodes.has(nodeId))send(sockets.get(nodeId),{...payload,language:getLanguage()});},online:id=>sockets.get(id)?.readyState===1&&!reconnectingNodes.has(id),change:()=>change(),output:session=>nativeOutput(session),silentFor:id=>Date.now()-(sockets.get(id)?.lastInboundAt??-Infinity),busy:(projectId,nodeId)=>sourceSync.busy(projectId,nodeId),sessionRecord:ownedNativeSession,onTurn:turn=>pushNotifications.sessionTurn(turn),
+const nativeTurns=createHomeNativeTurns({db,fsFenced,dataDir:data,send:(nodeId,payload)=>{if(!reconnectingNodes.has(nodeId))send(sockets.get(nodeId),{...payload,language:getLanguage()});},online:id=>sockets.get(id)?.readyState===1&&!reconnectingNodes.has(id),change:()=>change(),output:session=>nativeOutput(session),silentFor:id=>Date.now()-(sockets.get(id)?.lastInboundAt??-Infinity),busy:(projectId,nodeId)=>sourceSync.busy(projectId,nodeId),sessionRecord:ownedNativeSession,onTurn:turn=>{pushNotifications.sessionTurn(turn);assistantReports?.sessionTurn(turn);},
   // A hosting account becomes the Basic-auth header for the session's own repository only: the account picked for the session,
   // or else the one whose space owns the folder's HTTPS remote. SSH remotes keep the device's key, a repository in nobody's
   // space gets no token, and a session set to the device's own credentials stays that way.
@@ -314,6 +319,15 @@ void devicesAdmin.startTunnels();
 process.once('exit', () => devicesAdmin.stopTunnels());
 setup.projectsAdmin = projectsAdmin;
 const assistant = new PlatformAssistant({db,online,change,projects:projectsAdmin,refreshRuntimes:nodeId=>workerQuery({nodeId},'runtimes',null,25000),historyIndex,tasks:nativeTaskList,sessions:{find:findNativeSession,search:assistantSessions,read:readNativeSessionPage}});
+const wechat = new WechatChannel({store:credentials,version:softwareVersion.version,onMessage:message=>assistantReports.receive(message),onChange:()=>change()});
+assistantReports = new AssistantReports({db,rooms,channel:wechat,online,change:()=>change(),schedule:()=>scheduleChat(),watched:place=>pushNotifications.watched(place),notify:item=>pushNotifications.notify(item),
+  sessionTitle:(nodeId,runtime,sessionId)=>ownedNativeSession(nodeId,runtime,sessionId)?.title,sessionQuestions:()=>pushNotifications.sessionQuestions(),
+  answers:{run:answerRunQuestion,approval:respondApproval,session:(nodeId,id,input)=>nativeTurns.turns.answer(nodeId,id,input)},
+  sendToSession:({nodeId,runtime,sessionId},{clientTurnId,text})=>nativeTurns.post(nodeId,{clientTurnId,runtime,sessionId,text,relay:'user'}),
+  // What the user sends in WeChat becomes an attachment of the assistant's conversation, like an upload on the page.
+  saveMedia:items=>Promise.all(items.map(async item=>{const {name,bytes}=await wechat.media(item);return (await attachments.upload(ASSISTANT_PROJECT_ID,Object.assign(Readable.from([bytes]),{headers:{'x-file-name':encodeURIComponent(name)}}))).id;}))});
+/** What the page may know of the assistant; the code to scan is read apart, only while it is shown. */
+const assistantView = () => { const {login:_login,...channel}=wechat.view();return {...assistant.view(),tell:assistantReports.tell(),wechat:channel}; };
 const tokenUsage = new TokenUsage(db,workerQuery,online,change);
 const usageRetry=createTokenUsageBackgroundCollector({collect:nodeId=>tokenUsage.collect(nodeId),online,getState:nodeId=>db.get('tokenUsageStates',nodeId)});
 const collectUsage = nodeId => { if(db.get('workers',nodeId)?.capabilities?.tokenUsage===1) void usageRetry.run(nodeId); };
@@ -535,7 +549,7 @@ function snapshot(scope=null) {
   }
   // Keep fixed supervisors separate from editable work roles.
   const projects=pageProjects(db),supervisorIds=new Map(projects.filter(p=>p.supervisorRoleId).map(p=>[p.id,p.supervisorRoleId]));
-  return { [WORKSPACE_SUMMARY]:page?progress:null,version: tr('home.040ProjectWorkspace'), language: getLanguage(), capabilities: {nativeCatalogCache:1,roleSteering:2,groupSupplement:1,groupConversations:1,projectFolderShare:1,projectFolderBranch:1,projectTeamCopy:1,queueOrder:1,queuePause:1}, homePlatform: process.platform, queuedWaits: queuedWaits(db), queuedSenders: queuedSenders(db,tasks), projects, assistant:assistant.view(), projectCopies:db.list('projectCopyOperations').map(projectCopyView), conversations:projects.flatMap(p=>new GroupConversations(db).list(p.id)),  roles: db.list('roles').filter(r => !r.systemSupervisor), rooms: db.list('rooms'), workspaces: db.list('workspaces'), tasks, runs:page?[...runs,...page.otherActiveRuns]:runs,
+  return { [WORKSPACE_SUMMARY]:page?progress:null,version: tr('home.040ProjectWorkspace'), language: getLanguage(), capabilities: {nativeCatalogCache:1,roleSteering:2,groupSupplement:1,groupConversations:1,projectFolderShare:1,projectFolderBranch:1,projectTeamCopy:1,queueOrder:1,queuePause:1}, homePlatform: process.platform, queuedWaits: queuedWaits(db), queuedSenders: queuedSenders(db,tasks), projects, assistant:assistantView(), projectCopies:db.list('projectCopyOperations').map(projectCopyView), conversations:projects.flatMap(p=>new GroupConversations(db).list(p.id)),  roles: db.list('roles').filter(r => !r.systemSupervisor), rooms: db.list('rooms'), workspaces: db.list('workspaces'), tasks, runs:page?[...runs,...page.otherActiveRuns]:runs,
     conversationRoleModels:page?db.listProject('conversationRoleModels',scope.projectId):db.list('conversationRoleModels'),
     // Page sessions with a fast choice, by the key the page uses; pushed with the state, so every open page shows a switch at once.
     nativeFast:Object.fromEntries(db.db.prepare("SELECT json_extract(data,'$.nodeId')||'/'||json_extract(data,'$.runtime')||'/'||json_extract(data,'$.sessionId') AS session,json_extract(data,'$.fast') AS fast FROM records WHERE kind='nativeSessionSettings' AND json_extract(data,'$.fast') IS NOT NULL").all().map(r=>[r.session,r.fast===1])),
@@ -1376,10 +1390,18 @@ const server = http.createServer(async (req, res) => {
         return json(res,tokenUsage.report({from:b.from,to:b.to,nodeIds}));
       }
       // Settings → Assistant: every choice applies at once; the first creates it.
-      if (pathname === '/api/assistant' && req.method === 'GET') return json(res,assistant.view());
+      if (pathname === '/api/assistant' && req.method === 'GET') return json(res,assistantView());
       if (pathname === '/api/assistant' && req.method === 'PUT') {
-        const b=await body(req),result=Object.hasOwn(b,'rules')?assistant.saveRules(b.rules,b.base):await assistant.configure(b);
-        scheduleChat();return json(res,result);
+        const b=await body(req);
+        if(Object.hasOwn(b,'tell'))assistantReports.saveTell(b.tell);else if(Object.hasOwn(b,'rules'))assistant.saveRules(b.rules,b.base);else await assistant.configure(b);
+        scheduleChat();return json(res,assistantView());
+      }
+      // Binding WeChat: the code to scan is shown only here and never part of the page state.
+      if (pathname === '/api/assistant/wechat' && req.method === 'GET') return json(res,wechat.view());
+      if (pathname === '/api/assistant/wechat' && req.method === 'POST') {
+        const b=await body(req,2000),actions={bind:()=>wechat.beginLogin(),cancel:()=>wechat.cancelLogin(),code:()=>wechat.enterCode(b.code),unbind:()=>wechat.unbind()};
+        if(!assistant.role()||!Object.hasOwn(actions,b.action))throw new Error(tr('assistant.notConfigured'));
+        return json(res,await actions[b.action]());
       }
       if (pathname === '/api/hosting/accounts' && req.method === 'POST') {
         const result = await hosting.save(await body(req)); change(); return json(res, result);
@@ -1517,6 +1539,10 @@ const server = http.createServer(async (req, res) => {
           return json(res,await deviceOperation(b,{owner:db.get('projects',run.projectId),projectId:run.projectId,usage:tr('wbCli.deviceUsage'),keys:['runId'],route:pathname.split('-').pop()}));
         }
         if (pathname === '/api/agent/conversation/summary') return json(res,new SessionTools(readView).chatSummary(run,b));
+        if (pathname === '/api/agent/platform-relay') {
+          if (!isAssistantRun(run)) throw new Error(tr('assistant.only'));
+          return json(res, await assistantReports.relay(run, { item: b.item, text: b.text }));
+        }
         if (pathname === '/api/agent/setup/catalog' || pathname === '/api/agent/platform-history') {
           if (!isAssistantRun(run)) throw new Error(tr('assistant.only'));
           return json(res, pathname.endsWith('catalog') ? assistant.catalog(b.name) : await assistant.history(b));
@@ -1823,8 +1849,10 @@ const server = http.createServer(async (req, res) => {
         if (req.method === 'GET' && url.searchParams.has('id')) return json(res, rooms.messageReceipt(m[1], url.searchParams.get('id'), url.searchParams.get('conversationId') ?? undefined));
         if (req.method === 'GET') return await sendBufferedResponse(req,res,Buffer.from(JSON.stringify(rooms.messages(m[1],url.searchParams.get('before'),url.searchParams.get('conversationId')??undefined,url.searchParams.get('afterReceipt')))),{ 'Content-Type':'application/json; charset=utf-8', 'Cache-Control':'no-store' });
         if (req.method === 'POST') {
-          const input = await body(req);
-          const r = db.transaction(() => rooms.post(m[1], input));
+          const {via:_via,relay:_relay,guest:_guest,...input} = await body(req);
+          // In the assistant's conversation an answer by letter goes straight to the question it belongs to.
+          const taken = m[1]===ASSISTANT_PROJECT_ID&&!input.attachmentIds?.length&&/^[a-zA-Z0-9_-]{1,100}$/.test(input.clientMessageId||'') ? assistantReports.takeChoice({id:input.clientMessageId,text:input.text,replyToId:input.replyToId||null}) : null;
+          const r = taken || db.transaction(() => rooms.post(m[1], {...input,guest:isGuest(req)}));
           scheduleChat(); change(); return json(res, r, 201);
         }
       }
@@ -2267,7 +2295,12 @@ const maintenanceDaily = setInterval(() => void runHomeMaintenance(), 24 * 36000
 const sessionQueueTimer=setInterval(()=>{try{queuePump.tick();void queuePump.reconcileVerifications().then(changed=>{if(changed)change();}).catch(e=>console.error(e.message));}catch(e){console.error(e.message);}},2000);sessionQueueTimer.unref();
 const terminalMonitor=setInterval(()=>{void reconcileTerminals();},15000);terminalMonitor.unref();
 const sourceSyncTimer=setInterval(()=>{void sourceSync.tick().catch(e=>console.error(e.message));},1000);sourceSyncTimer.unref();
-const pushScanner=setInterval(()=>{try{pushNotifications.scan();}catch(e){console.error(tr('push.sendFailedLog'),e.message);}},3000);pushScanner.unref();
+const pushScanner=setInterval(()=>{
+  // The assistant reads first: the events it takes over are then no phone notifications.
+  try{assistantReports.tick();}catch(e){console.error(tr('wechat.log',{reason:e.message}));}
+  try{pushNotifications.scan();}catch(e){console.error(tr('push.sendFailedLog'),e.message);}
+},3000);pushScanner.unref();
+void wechat.start().catch(e=>console.error(tr('wechat.log',{reason:e.message})));
 // A quiet turn's silence alert gets one look at its processes on the device (again after ten more quiet minutes), and the
 // supervisor's stall check waits for that look so it carries the facts (run-processes.mjs).
 const probingRuns=new Set();
@@ -2289,4 +2322,4 @@ async function probeQuietRuns(now=Date.now()){
 const progressMonitor=setInterval(()=>{void (async()=>{const flagged=inspectRunProgress(db,online),probed=await probeQuietRuns(),checked=dispatchStallChecks(db,rooms);if(flagged||probed||checked)change();})().catch(error=>console.error('Run monitor:',error.message));},60000);progressMonitor.unref();
 const usageCollector = setInterval(() => { for(const nodeId of sockets.keys())collectUsage(nodeId); }, 6*60*60*1000);
 server.listen(port, host, () => console.log(tr('home.agentWorkbenchHttpData', { host, port, data })));
-for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => { chatScheduling.close();linkRecovery.close();clearInterval(heartbeat); clearInterval(chatScheduler); clearInterval(terminalMonitor); clearInterval(usageCollector); usageRetry.stop(); for (const ws of wss.clients) ws.terminate(); for (const r of viewers) r.end(); server.close(() => { db.close(); process.exit(0); }); });
+for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => { wechat.stop();chatScheduling.close();linkRecovery.close();clearInterval(heartbeat); clearInterval(chatScheduler); clearInterval(terminalMonitor); clearInterval(usageCollector); usageRetry.stop(); for (const ws of wss.clients) ws.terminate(); for (const r of viewers) r.end(); server.close(() => { db.close(); process.exit(0); }); });

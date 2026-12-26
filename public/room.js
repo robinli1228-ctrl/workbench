@@ -1446,6 +1446,8 @@ export function createRoomUI({ api, showChatPage, documentPreview, refreshState,
     // Saved role names and people's names are identities, not UI dictionary keys.
     if(agent||humanName)sender.setAttribute('translate','no');
     if(agent)sender.title=m.senderName||'';
+    // The user's words, passed on by the assistant.
+    if(m.relay){const icon=create('span','chat-relay');icon.innerHTML=UI_ICON.headset;icon.title=t('Passed on by the assistant');icon.setAttribute('role','img');icon.setAttribute('aria-label',icon.title);sender.append(icon);}
     // Name and send time share the line above the card; the card itself starts with the reply quote, if any.
     header.append(sender);
     if (agent) {

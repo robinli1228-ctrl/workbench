@@ -146,6 +146,7 @@ export function renderRunInputParts(packet) {
     packet.schedulingRoster?.length&&['roster',tr('runContext.rolesTurnMustCoverFixed',{p1:packet.schedulingRoster.map(r=>`${JSON.stringify(r.name)} [${r.id}]`).join(', ')})],
     packet.references?.length&&['references',packet.references.map(reference).join('\n')],
     packet.deliveries?.length&&['deliveries',packet.deliveries.map(item=>`- ${item.id} ${item.commit||''} ${item.summary||''}`.trim()).join('\n')],
+    packet.matters&&['matters',packet.matters],
     packet.completion&&['completion',String(packet.completion)]
   ].filter(Boolean).map(([key,text])=>({key,text}));
   // The Worker writes the origin label in the sent script, keeping the role name exactly as configured.
@@ -161,7 +162,7 @@ export function renderRunPrompt(packet,{minimal=false}={}) {
     packet.discussionResolution?tr('runContext.questionOnOriginalTaskHas',{p1:JSON.stringify(packet.discussionResolution)}):'',
     packet.schedulingRoster?.length?tr('runContext.rolesTurnMustCoverFixed',{p1:packet.schedulingRoster.map(r=>`${JSON.stringify(r.name)} [${r.id}]`).join(', ')}):'',
     ...(packet.references||[]).map(item=>`${JSON.stringify(item.author)} [${item.id}]:\n${item.text}${item.truncated?`\n${item.readCommand}`:''}`),
-    ...(packet.deliveries||[]).map(item=>`${item.id} ${item.commit||''} ${item.summary||''}`),
+    ...(packet.deliveries||[]).map(item=>`${item.id} ${item.commit||''} ${item.summary||''}`),packet.matters||'',
     packet.completion?tr('runContext.explicitCompletionRequirement',{completion:packet.completion}):''].filter(Boolean).join('\n\n');
   const lines=[tr('runContext.originalInstructionForTurnVerbatim', { instruction: packet.instruction })];
   if(taskContext)lines.push(taskContext);
@@ -190,6 +191,7 @@ export function renderRunPrompt(packet,{minimal=false}={}) {
   if(context.uncovered.length)lines.push(tr('runContext.messagesNotYetCoveredBy', { p1: context.uncovered.map(showMessage).join('\n') }));
   if(packet.deliveries.length)lines.push(tr('runContext.deliveriesRelatedTurn', { p1: packet.deliveries.map(item=>`${item.id} ${item.commit||''} ${item.summary}`).join('\n') }));
   if(packet.references.length)lines.push(tr('runContext.sourceTextQuotedByUser', { p1: packet.references.map(showMessage).join('\n') }));
+  if(packet.matters)lines.push(packet.matters);
   if(packet.completion)lines.push(tr('runContext.explicitCompletionRequirement', { completion: packet.completion }));
   if(packet.receipts)lines.push(renderReceipts(packet.receipts));
   lines.push(tr('runContext.currentPlatformSessionTurnS', { p1: packet.roleSessionId||tr('runContext.notCreated'), runId: packet.runId }));

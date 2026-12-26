@@ -14,6 +14,7 @@ import { conversationIdOf } from './group-conversations.mjs';
  * has its own sequence ID, so the phone shows the newest reply instead of a pile, and a later reply never hides a waiting
  * answer. Nothing is sent before a code is pasted, and pasting one starts from the current point: history is never sent.
  * Replies are limited to 20 a minute; answers and failures always go out.
+ * While the assistant reports through WeChat, it covers these events (`covers`); what WeChat does not take comes back through `notify`.
  */
 export const PUSH_EVENTS = Object.freeze(['answer', 'reply', 'failure']);
 const PRESENCE_MS = 45000, PER_MINUTE = 20, RETRIES = [5000, 30000], TEXT_LIMIT = 180;
@@ -43,8 +44,8 @@ export function plainLine(text, limit = TEXT_LIMIT) {
 }
 
 export class PushNotifications {
-  constructor({ db, sessionTitle = () => null, fetch = globalThis.fetch, now = () => new Date(), schedule = (fn, ms) => setTimeout(fn, ms), log = console } = {}) {
-    Object.assign(this, { db, sessionTitle, fetch, now, schedule, log });
+  constructor({ db, sessionTitle = () => null, covers = () => false, fetch = globalThis.fetch, now = () => new Date(), schedule = (fn, ms) => setTimeout(fn, ms), log = console } = {}) {
+    Object.assign(this, { db, sessionTitle, covers, fetch, now, schedule, log });
     this.presences = new Map(); this.sent = []; this.reported = false;
   }
 
@@ -84,19 +85,28 @@ export class PushNotifications {
     return { url: config.url, topic: config.topic, token: config.read };
   }
 
-  /** A page says which chat it shows and whether it is visible; a hidden or closed page simply stops reporting. */
-  presence(clientId, { projectId = null, conversationId = null, visible = false } = {}) {
+  /** A page says which chat or CLI session it shows and whether it is visible; a hidden or closed page simply stops reporting. */
+  presence(clientId, { projectId = null, conversationId = null, session = null, visible = false } = {}) {
     if (typeof clientId !== 'string' || !/^[A-Za-z0-9_-]{8,64}$/.test(clientId)) throw new Error(tr('push.invalidPresence'));
     const at = this.now().getTime();
     for (const [id, item] of this.presences) if (at - item.at > PRESENCE_MS) this.presences.delete(id);
-    if (!visible || typeof projectId !== 'string' || !projectId) this.presences.delete(clientId);
-    else if (this.presences.size < 200 || this.presences.has(clientId)) this.presences.set(clientId, { projectId, conversationId: typeof conversationId === 'string' && conversationId ? conversationId : projectId, at });
+    const place = typeof projectId === 'string' && projectId ? { projectId, conversationId: typeof conversationId === 'string' && conversationId ? conversationId : projectId }
+      : session && [session.nodeId, session.runtime, session.sessionId].every(value => typeof value === 'string' && value && value.length <= 200) ? { nodeId: session.nodeId, runtime: session.runtime, sessionId: session.sessionId } : null;
+    if (!visible || !place) this.presences.delete(clientId);
+    else if (this.presences.size < 200 || this.presences.has(clientId)) this.presences.set(clientId, { ...place, at });
     return { ok: true };
   }
 
-  #watched(projectId, conversationId) {
-    const at = this.now().getTime();
-    return [...this.presences.values()].some(item => at - item.at <= PRESENCE_MS && item.projectId === projectId && item.conversationId === conversationId);
+  /** Whether a visible page shows this chat ({projectId, conversationId}) or session ({nodeId, runtime, sessionId}) right now. */
+  watched(place) {
+    const at = this.now().getTime(), keys = place.sessionId ? ['nodeId', 'runtime', 'sessionId'] : ['projectId', 'conversationId'];
+    return [...this.presences.values()].some(item => at - item.at <= PRESENCE_MS && keys.every(key => item[key] === place[key]));
+  }
+  /** One notification from the assistant, under the same switches. */
+  notify(item) {
+    const config = this.#config();
+    if (!config?.url || config.events?.[item.kind] === false) return false;
+    void this.#deliver(config, item); return true;
   }
 
   #chatName(projectId, conversationId) {
@@ -125,13 +135,13 @@ export class PushNotifications {
       if (seen.has(card.id)) continue;
       const run = this.db.get('runs', card.runId);
       if (!run?.projectId || hiddenProject(this.db, run.projectId)) continue;
-      items.push({ kind: 'answer', projectId: run.projectId, conversationId: conversationIdOf(run), role: run.roleSnapshot?.name || '', text: cardText(card) });
+      items.push({ kind: 'answer', projectId: run.projectId, conversationId: conversationIdOf(run), role: run.roleSnapshot?.name || '', text: cardText(card), run });
     }
     state.approvals = pending.map(card => card.id);
     if (receipts.length || cardsChanged) this.db.put('pushNotifications', { ...state, id: 'state' });
     let queued = 0;
     for (const item of items) {
-      if (config.events?.[item.kind] === false || this.#watched(item.projectId, item.conversationId)) continue;
+      if (config.events?.[item.kind] === false || this.watched(item) || !item.lost && this.covers(item)) continue;
       void this.#deliver(config, item); queued++;
     }
     return queued;
@@ -146,9 +156,9 @@ export class PushNotifications {
       if (run?.status === 'interrupted') return null;
       const needsInput = message.kind === 'user_question' || this.db.get('runReports', runId)?.verdict === 'needs_input';
       const kind = needsInput ? 'answer' : run?.status === 'failed' ? 'failure' : 'reply';
-      return { kind, projectId, conversationId, role: message.senderName || run?.roleSnapshot?.name || '', text: message.text };
+      return { kind, projectId, conversationId, role: message.senderName || run?.roleSnapshot?.name || '', text: message.text, run };
     }
-    if (message.sender === 'system' && message.kind === 'connection_lost') return { kind: 'failure', projectId, conversationId, role: '', text: message.text };
+    if (message.sender === 'system' && message.kind === 'connection_lost') return { kind: 'failure', projectId, conversationId, role: '', text: message.text, lost: true };
     return null;
   }
 
@@ -194,6 +204,8 @@ export class PushNotifications {
     return [...cards, ...this.#sessionQuestions(), ...state.items.slice().reverse()];
   }
 
+  /** The page turns whose CLI asked something nobody answered yet, with the whole question. */
+  sessionQuestions() { return this.#sessionQuestions().map(({ id }) => this.db.get('nativeTurns', id.slice(0, id.indexOf(':')))).filter(turn => turn?.question && !turn.question.answered); }
   /** Questions a CLI asked on the Sessions page and nobody answered yet, read from the turns that wait for them. */
   #sessionQuestions() {
     return this.db.db.prepare(`SELECT id, json_extract(data,'$.nodeId') AS nodeId, json_extract(data,'$.runtime') AS runtime, json_extract(data,'$.sessionId') AS sessionId,

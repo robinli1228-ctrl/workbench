@@ -11,6 +11,7 @@ import { projectTerminalLock, terminalOwnsProject } from './terminal-resume.mjs'
 import { RoleSessions,taskConversationId } from './role-sessions.mjs';
 import {ConversationTasks} from './conversation-tasks.mjs';
 import { buildRunContext, turnOrigin, turnReferences } from './run-context.mjs';
+import { matterLines } from './assistant-matters.mjs';
 import { steeringWaitReason,settleGroupSupplement,settleMergedTasks } from './role-steering.mjs';
 import {RoleDiscussions} from './role-discussions.mjs';
 import { tr } from './i18n.mjs';
@@ -623,6 +624,7 @@ export class Store {
           messages,deliveries:task.deliveryId?[this.get('deliveries',task.deliveryId)].filter(Boolean):[],
           references:turnReferences({task,source,quote})});
         run.contextPacket.origin=turnOrigin(this,task,request);
+        if(task.roleSnapshot?.platformAssistant&&source?.sender==='human')run.contextPacket.matters=matterLines(this);
         run.contextVersion=run.contextPacket.context.version;
         run.promptRevision=task.roleSnapshot?.revision||null;
       }
