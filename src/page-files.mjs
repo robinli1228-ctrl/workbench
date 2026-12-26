@@ -52,11 +52,28 @@ const ELSEWHERE = /^(?:https?|data|blob|mailto|tel|javascript|about|sms|weixin):
 const entities = value => value.replace(/&(?:amp|quot|apos|#(\d{1,7})|#x([0-9a-f]{1,6}));/gi, (all, dec, hex) => {
   const code = dec ? Number(dec) : hex ? parseInt(hex, 16) : 0; return code ? code <= 0x10ffff ? String.fromCodePoint(code) : all : { '&amp;': '&', '&quot;': '"', '&apos;': "'" }[all.toLowerCase()] ?? all;
 });
-/** What stands inside the <script> tags of a page. */
-function scriptsOf(html) {
-  const open = /<script\b[^>]{0,2000}>/gi, close = /<\/script/gi, parts = [];
-  while (open.exec(html)) { close.lastIndex = open.lastIndex; const end = close.exec(html)?.index ?? html.length; parts.push(html.slice(open.lastIndex, end)); open.lastIndex = end; }
-  return parts.join('\n');
+/** Only tags, styles and scripts can load local files. Ordinary text and comments are not requests to publish them. */
+function pageSources(html) {
+  const tags = /<!--|<([a-z][\w:-]*)\b[^<>]*>/gi, parts = [], scripts = [];
+  const closes = new Map(['script', 'style', 'title', 'textarea'].map(name => [name, new RegExp('</' + name + '\\s*>', 'gi')]));
+  // A standalone CSS fragment can precede the first tag in a saved snippet.
+  if (/^\s*(?:url\(|@import\b)/i.test(html)) parts.push(html.split('<', 1)[0]);
+  for (let tag; (tag = tags.exec(html));) {
+    if (!tag[1]) {
+      const end = html.indexOf('-->', tags.lastIndex);
+      if (end < 0) break;
+      tags.lastIndex = end + 3; continue;
+    }
+    parts.push(tag[0]);
+    const name = tag[1].toLowerCase(), close = closes.get(name);
+    if (!close) continue;
+    close.lastIndex = tags.lastIndex;
+    const end = close.exec(html), body = html.slice(tags.lastIndex, end?.index ?? html.length);
+    if (name === 'script') scripts.push(body);
+    if (name === 'script' || name === 'style') parts.push(body);
+    tags.lastIndex = end ? close.lastIndex : html.length;
+  }
+  return { text: parts.join('\n'), script: scripts.join('\n') };
 }
 /** Texts packed into the page itself: a Playwright report keeps the names of its screenshots in a zip inside its HTML. */
 function packed(html) {
@@ -80,7 +97,8 @@ export const LOADS = 0, LINKS = 1, SHOWS = 2;
  */
 export function references(source, kind = 'html') {
   // Strings in scripts and data write a quote, a slash or a Chinese name with a backslash.
-  const text = source.includes('\\') ? source.replace(/\\u([0-9a-f]{4})/gi, (_, code) => String.fromCharCode(parseInt(code, 16))).replace(/\\(["'`/])/g, '$1') : source;
+  const decoded = source.includes('\\') ? source.replace(/\\u([0-9a-f]{4})/gi, (_, code) => String.fromCharCode(parseInt(code, 16))).replace(/\\(["'`/])/g, '$1') : source;
+  const { text, script } = kind === 'html' ? pageSources(decoded) : { text: decoded, script: decoded };
   const found = new Map(), add = (value, rank, as = null, bare = false) => {
     if (!value || value.length > 1000) return; const path = entities(value.trim()), name = path.replace(/[?#].*$/s, ''), known = found.get(path);
     if (!name || name.endsWith('/') || !bare && !/\.[a-z0-9]{1,8}$/i.test(name) || ELSEWHERE.test(path) || PUT_TOGETHER.test(path)) return;
@@ -97,8 +115,8 @@ export function references(source, kind = 'html') {
   }
   for (const [, , value] of text.matchAll(/\bsrcset\s*=\s*(["'])(.*?)\1/gis)) for (const part of value.replace(/\s+/g, ' ').split(/ [\d.]+[wx] ?(?:,|$)|, /)) add(part, LOADS);
   for (const [, , value] of text.matchAll(/\bcontent\s*=\s*(["'])\s*\d+\s*[;,]\s*url\s*=\s*(.*?)\1/gi)) add(value.replace(/^["']|["']$/g, ''), LOADS);
-  const script = kind === 'html' ? scriptsOf(text) : text; for (const call of CALLS) for (const [, , value] of script.matchAll(call)) add(value, LOADS);
-  for (const part of kind === 'html' ? [text, ...packed(source)] : [text]) for (const [, , value] of part.matchAll(PICTURE)) add(value, SHOWS);
+  for (const call of CALLS) for (const [, , value] of script.matchAll(call)) add(value, LOADS);
+  for (const part of kind === 'html' ? [script, ...packed(script)] : [script]) for (const [, , value] of part.matchAll(PICTURE)) add(value, SHOWS);
   return [...found.values()];
 }
 /** The place of a named file below the page's folder, or null: outside it, hidden, or an address only that device understands. */
