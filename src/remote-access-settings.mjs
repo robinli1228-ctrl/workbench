@@ -124,5 +124,10 @@ export function createRemoteAccessSettings({ configFile, homeOrigin, now = Date.
     if (action === 'revoke') return call(config, 'shares/revoke', { id: input.id });
     throw failure('Unknown share operation.', 400);
   }
-  return { handle, shares };
+  /** What the relay reports: its capabilities and whether it is reachable from outside. */
+  async function status() {
+    const config = await loadConfig(configFile).catch(() => { throw failure('Set up remote access first; links open through it.', 409); });
+    return call(config, 'status').catch(() => { throw failure('The remote access service on the Home computer is not running or does not answer; links open through it.'); });
+  }
+  return { handle, shares, status };
 }

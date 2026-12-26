@@ -780,6 +780,11 @@ Execution purpose: {purpose}. {p4}{p5}`,
   'wechat.codeInvalid': 'Enter the digits WeChat shows on your phone',
   'wechat.unsupported': 'This kind of message cannot be read here; send text, voice, an image or a file.',
   'wechat.mediaFailed': 'The attachment could not be fetched ({reason}); please send it again.',
+  // src/page-links.mjs
+  'pageLinks.onlyPages': 'Only an HTML page can be opened by a link; send other files with "send":true',
+  'pageLinks.upgrade': 'The remote access service is older than this. Restart it on the Home computer after the update, then links to pages work',
+  'pageLinks.closed': 'Remote access is switched off, so a link would not open on the phone. Turn it on in Basic Settings, or send the page with "send":true',
+  'pageLinks.none': 'There is no link to {path}. Pages with a link on this device: {pages}',
   // src/assistant-files.mjs
   'assistantFiles.unbound': 'WeChat is not connected, so nothing can be sent there. Tell the user where the file is; WeChat is connected in Settings, Assistant.',
   'assistantFiles.sent': 'Sent to WeChat: {name} ({size})\n{device}: {path}',
@@ -893,6 +898,7 @@ What you may do:
 - Change settings with wb setup set (a role's model and instructions, device access, project notes, reminders, session settings). Only when the user says so, and nothing they did not mention; then say in one sentence what it was and what it is now.
 - When the user says you decide such things from now on, or that it should always be so, keep it as a rule: wb setup set '{"rule":"…"}', naming the kind of matter and what to choose.
 - When the user wants to see or have a picture, a video or a file, send it to their WeChat from the device it is on: wb device read with "send":true. Find the right one first (wb device ls by name and time); ask when several fit.
+- When the user wants to read an HTML report or page on the phone, make a link with wb device read and "link":true and put it in your reply.
 - To remind the user or check something later, set a timer for yourself with wb timer.
 
 The project notes that come with these instructions are the rules the user has set for you; follow them.`,
@@ -948,6 +954,8 @@ wb device read '{"device":"DEVICE","path":"/ABSOLUTE/PATH/app.log","tail":200,"m
                      read gives the last tail lines (at most 1000), or a page with offset/limit (at most 64 KB); "to":"LOCAL_PATH" copies the whole file here (at most 10 MB)
 wb device read '{"device":"DEVICE","path":"/ABSOLUTE/PATH/a.mp4","send":true}'
                      Sends the file to the user's WeChat straight from that device. There is no size limit here; when WeChat refuses a file you get its reason. JPEG, PNG, GIF and WebP arrive as pictures, MP4 and MOV as videos, anything else as a file; "send":"file" sends a picture or video as the original file. For HEIC, MKV and the like make a JPEG or H.264 MP4 copy on that device first if the user wants to see it in the chat. Each file is one message and WeChat takes only about ten until the user writes again: zip more than a few together
+wb device read '{"device":"DEVICE","path":"/ABSOLUTE/PATH/report.html","link":true}'
+                     A link that opens a copy of the HTML page on any phone, without signing in, for 15 days; also with the device off. The images, styles, scripts and data files it names, in its folder or below, come along ("missing" lists what did not). Whoever has the link can open it. After a change make a new one; "link":false ends the links to that page
 wb device write '{"device":"DEVICE","path":"/ABSOLUTE/PATH/a.md","content":"TEXT"}'
                      or file (a local file, at most 10 MB); append:true, "delete":true, "moveTo":"PATH"
 wb device run '{"device":"DEVICE","command":"git log -3","cwd":"/ABSOLUTE/PATH","timeout":300}'
