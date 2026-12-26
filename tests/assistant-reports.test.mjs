@@ -8,6 +8,7 @@ import { NativeTurnsHome } from '../src/native-turns.mjs';
 import { PlatformAssistant } from '../src/platform-assistant.mjs';
 import { ASSISTANT_PROJECT_ID, ASSISTANT_ROLE_ID, matterLines, originOf } from '../src/assistant-matters.mjs';
 import { AssistantReports, mark, parseChoices, wechatText } from '../src/assistant-reports.mjs';
+import { RoleSteering } from '../src/role-steering.mjs';
 import { PushNotifications } from '../src/push-notifications.mjs';
 import { assistantCallInput } from '../src/wb-cli.mjs';
 
@@ -20,7 +21,7 @@ async function env({ bound = true } = {}) {
   const checked = () => db.put('workers', { ...db.get('workers', 'debian'), runtimes: [{ ...runtime, checkedAt: new Date().toISOString() }] });
   new NativeTurnsHome({ db });
   const runtime = { type: 'claude', checkedAt: new Date().toISOString(), installed: true, available: true, supported: true, authReady: true, efforts: ['low'], models: [{ id: 'big' }] };
-  db.put('workers', { id: 'debian', name: 'Debian', workspaceRoot: '/work', runtimes: [runtime], capabilities: { projectSetup: 1, projectSpace: 1, runtimeDiscovery: true, platformAssistant: 1, minimalInstructions: 1, managedResume: 1, permissionScopes: { claude: ['device'] } } });
+  db.put('workers', { id: 'debian', name: 'Debian', workspaceRoot: '/work', capacity: 9, runtimes: [runtime], capabilities: { projectSetup: 1, projectSpace: 1, runtimeDiscovery: true, platformAssistant: 1, minimalInstructions: 1, managedResume: 1, permissionScopes: { claude: ['device'] } } });
   db.put('settings', { id: 'main', ownerName: 'Robin' });
   for (const [id, name] of [['p1', 'TMS'], ['p2', 'Video']]) {
     db.put('projects', { id, name, supervisorRoleId: `boss-${id}`, folderName: id, createdAt: new Date(START).toISOString() });
@@ -355,6 +356,73 @@ test('unbound, nothing waits to be told later; guests and a letter sent twice ar
   assert.deepEqual([e.ask('p1', 'x', { guest: true }).guest, e.ask('p1', 'y').guest], [true, undefined]);
   e.reports.sessionTurn({ id: 't', nodeId: 'debian', runtime: 'claude', sessionId: 's', prompt: 'p', text: 't', status: 'failed', guest: true, createdAt: e.iso() }); assert.equal(e.matters('open').filter(m => m.place.sessionId).length, 0);
   assert.equal(e.rooms.post(ASSISTANT_PROJECT_ID, { clientMessageId: 'at', text: '@Planner should stop' }).taskIds.length, 1, 'a name after @ is a role elsewhere');
+});
+
+test('a number means what was told last: in the list for the assistant, for its words and for a letter', async () => {
+  const e = await env(), logo = e.ask('p1', 'recolour the logo'); await e.pass(900); e.reply(logo, 'done'); await e.pass(30); await e.pass(10); e.assistantReplies('told'); await e.pass(3);
+  assert.match(matterLines(e.db), /^1\. TMS: recolour the logo/m);
+  // Twenty answered questions later the numbers have started over.
+  for (let i = 0; i < 20; i++) { e.card(`c${i}`, 'p2', [{ ...keep, id: `k${i}` }]); await e.pass(1); await e.pass(9); await e.say(`${e.matters('waiting')[0].number}A`); }
+  assert.match(matterLines(e.db), /^1\. Video: How long/m); assert.doesNotMatch(matterLines(e.db), /TMS/);
+  await e.say('1 forever after all'); assert.equal((await e.reports.relay({ id: 'r', sourceMessageId: e.db.listProject('roomMessages', ASSISTANT_PROJECT_ID).at(-1).id }, { item: 1, text: 'forever after all' })).to, 'Video'); e.assistantReplies('passed on'); await e.pass(3);
+  // The other way round: a letter for newer work is not an answer to an old question of that number.
+  const cover = e.ask('p1', 'pick a cover'); await e.pass(900); e.reply(cover, 'A sunset or B city?'); await e.pass(30); await e.pass(10); e.assistantReplies('A sunset or B city?'); await e.pass(3);
+  const { number } = e.matters().find(m => m.title === 'pick a cover'), sent = e.sent.length; assert.ok(e.matters('answered').some(m => m.number === number));
+  await e.say(`${number}A`); assert.equal(e.sent.length, sent, 'nobody says it was answered already'); assert.equal(e.db.chatTasks(['ready']).filter(t => t.projectId === ASSISTANT_PROJECT_ID).length, 1);
+});
+
+test('no number stands twice in one message, however much there is to tell', async () => {
+  for (const away of [false, true]) {
+    const e = await env(); e.card('q1', 'p1', [keep]); await e.pass(1); await e.pass(9);
+    for (let i = 0; i < 20; i++) e.reports.sessionTurn({ id: `t${i}`, nodeId: 'debian', runtime: 'claude', sessionId: `s${i}`, prompt: `small ${i}`, text: 'ok', status: 'succeeded', createdAt: e.iso(), endedAt: e.iso() });
+    if (away) e.offline = 'debian';
+    await e.pass(1); e.clock = new Date(2026, 11, 25, 21, 0, 5).getTime(); await e.pass(1); await e.pass(1);
+    const told = e.matters(away ? 'reported' : 'reporting').map(m => m.number); assert.deepEqual([told.length, new Set([...told, e.matters('waiting')[0].number]).size], [20, 21]);
+  }
+});
+
+test('every role that failed is named, and stays named until the user was told', async () => {
+  const setup = async () => {
+    const e = await env(); for (const id of ['ops', 'dev', 'qa']) e.db.put('roles', { ...e.db.get('roles', 'boss-p1'), id, name: id, systemSupervisor: false });
+    const m = e.ask('p1', '@dev build @ops update @qa test'), end = (role, text, status = 'failed') => e.reply({ ...m, taskIds: [m.taskIds.find(id => e.db.get('tasks', id).roleId === role)] }, text, { status });
+    return { e, end, asked: () => e.db.get('roomMessages', e.db.chatTasks(['ready']).find(t => t.projectId === ASSISTANT_PROJECT_ID).sourceMessageId).text };
+  };
+  const { e, end, asked } = await setup(); await e.pass(700); end('ops', 'disk is full'); end('dev', 'no compiler'); end('qa', 'tests written', 'succeeded'); await e.pass(30); await e.pass(10);
+  for (const part of [/ops: .*disk is full/, /dev: .*no compiler/, /qa: tests written/]) assert.match(asked(), part);
+  // One failure is being written about while the next role ends: a report that fails loses neither.
+  for (const written of [false, true]) {
+    const { e, end, asked } = await setup(); await e.pass(700); end('ops', 'disk is full'); for (const role of ['dev', 'qa']) { const task = e.db.list('tasks').find(t => t.roleId === role); e.db.put('tasks', { ...task, createdAt: new Date(START - 3600000).toISOString() }); }
+    await e.pass(30); await e.pass(10); if (!e.matters('reporting').length) { await e.pass(600); await e.pass(10); } const { number } = e.matters('reporting')[0];
+    end('dev', 'built', 'succeeded'); end('qa', 'tested', 'succeeded'); await e.pass(3); e.assistantReplies('ops failed: disk is full', written ? {} : { status: 'failed' }); await e.pass(3);
+    if (written) { assert.match(matterLines(e.db), new RegExp(`^${number}\\. TMS`, 'm'), 'its number holds at once'); await e.say(`${number} clean it up`); assert.equal((await e.reports.relay({ id: 'r', sourceMessageId: e.db.listProject('roomMessages', ASSISTANT_PROJECT_ID).at(-1).id }, { item: number, text: 'clean it up' })).to, 'TMS'); e.assistantReplies('passed on'); }
+    await e.pass(30); await e.pass(10); assert.match(asked(), /tested/); (written ? assert.doesNotMatch : assert.match)(asked(), /disk is full/);
+  }
+});
+
+test('a report turn that was refused or is lost with its device is told in the fixed form, once', async () => {
+  const e = await env(), begin = async title => { const work = e.ask('p1', title); await e.pass(900); e.reply(work, `${title} done`); await e.pass(30); await e.pass(10); return e.db.chatTasks(['ready']).find(t => t.projectId === ASSISTANT_PROJECT_ID); };
+  e.db.put('tasks', { ...await begin('build'), status: 'blocked', error: 'could not start' }); await e.pass(3); assert.match(e.sent.at(-1).text, /TMS.*build done/);
+  const task = await begin('cut'), run = e.db.put('runs', { id: 'rr', taskId: task.id, projectId: ASSISTANT_PROJECT_ID, conversationId: ASSISTANT_PROJECT_ID, roleId: ASSISTANT_ROLE_ID, roleSnapshot: { name: 'Assistant' }, nodeId: 'debian', sourceMessageId: task.sourceMessageId, status: 'reconciling', createdAt: e.iso(), updatedAt: e.iso() });
+  e.db.put('tasks', { ...task, status: 'in_progress', currentRunId: 'rr' }); await e.pass(300); assert.equal(e.sent.length, 1, 'a device may come back'); await e.pass(400); assert.equal(e.sent.length, 2); assert.match(e.sent[1].text, /cut done/);
+  const done = e.db.put('runs', { ...run, status: 'succeeded', result: 'cut is done', finishedAt: e.iso() }); e.db.put('tasks', { ...e.db.get('tasks', task.id), status: 'done' }); e.rooms.complete(done); await e.pass(3); assert.equal(e.sent.length, 2, 'not a second time');
+});
+
+test('what the user adds is never put into a turn the platform started', async () => {
+  const e = await env(), work = e.ask('p1', 'long'); await e.pass(900); e.reply(work, 'done, publish?'); await e.pass(30); await e.pass(10);
+  const task = e.db.chatTasks(['ready']).find(t => t.projectId === ASSISTANT_PROJECT_ID), role = e.db.get('roles', ASSISTANT_ROLE_ID), worker = e.db.get('workers', 'debian'); e.db.put('workers', { ...worker, capabilities: { ...worker.capabilities, groupSupplement: 1 } });
+  const run = e.db.put('runs', { id: 'rr', taskId: task.id, projectId: ASSISTANT_PROJECT_ID, conversationId: ASSISTANT_PROJECT_ID, roleId: role.id, roleSnapshot: role, nodeId: 'debian', roleSessionId: 's', sourceMessageId: task.sourceMessageId, status: 'running', createdAt: e.iso() }); e.db.put('tasks', { ...task, status: 'in_progress', currentRunId: 'rr' });
+  const add = text => new RoleSteering(e.db, {}).supplement(ASSISTANT_PROJECT_ID, e.ask(ASSISTANT_PROJECT_ID, text).taskIds[0], {});
+  assert.deepEqual(add('publish it'), { queuedFirst: true });
+  e.db.put('runs', { ...run, sourceMessageId: e.ask(ASSISTANT_PROJECT_ID, 'how is it going?').id }); assert.equal(add('and the video?').supplementing, true, 'a turn of the user takes it');
+});
+
+test('an answer by number to what the phone showed counts; a page question stays on the page after a quota pause', async () => {
+  const e = await env(); e.card('perm', 'p1'); e.deliver = false; await e.pass(1); await e.pass(9); assert.equal(e.notified.length, 1);
+  e.deliver = true; await e.say('1A'); assert.deepEqual(e.answered, [['perm', 'accept']]);
+  const run = e.reply(e.ask(ASSISTANT_PROJECT_ID, 'asked on the page'), 'quota', { status: 'failed' }); await e.pass(3); const sent = e.sent.length;
+  e.db.put('scheduledOccurrences', { id: 'o', projectId: ASSISTANT_PROJECT_ID, conversationId: ASSISTANT_PROJECT_ID, jobId: 'gone', messageId: 'timer-gone-1', autoContinue: { runId: run.id } });
+  e.reply(e.rooms.post(ASSISTANT_PROJECT_ID, { clientMessageId: 'timer-gone-1', text: 'go on', scheduledJobId: 'gone' }), 'the answer'); await e.pass(3); assert.equal(e.sent.length, sent);
+  e.reports.saveTell({ minutes: 0, summary: '' }); assert.equal(e.reports.covers({ kind: 'reply', projectId: 'p1', run: e.reply(e.ask('p1', 'x'), 'done') }), false, 'told by nobody else, a reply is left to the phone');
 });
 
 test('phone notifications leave to the assistant what it tells, and only while WeChat is bound', async () => {

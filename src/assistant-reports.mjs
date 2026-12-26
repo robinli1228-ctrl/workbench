@@ -4,7 +4,7 @@ import { conversationIdOf } from './group-conversations.mjs';
 import { cliUnavailable } from './cli-availability.mjs';
 import { plainLine } from './push-notifications.mjs';
 import { ATTACHMENT_COUNT } from './attachments.mjs';
-import { ASSISTANT_PROJECT_ID, ASSISTANT_ROLE_ID, MATTERS, originOf } from './assistant-matters.mjs';
+import { ASSISTANT_PROJECT_ID, ASSISTANT_ROLE_ID, MATTERS, continuedRun, originOf } from './assistant-matters.mjs';
 
 /**
  * What the assistant tells the user without being asked, and how an answer finds its way back.
@@ -99,9 +99,9 @@ export class AssistantReports {
     const old = this.now().getTime() - KEEP_MS, done = [...this.#matters().values()].filter(m => m.status === 'held' || !OPEN.includes(m.status)).sort((a, b) => String(b.at).localeCompare(String(a.at)));
     done.forEach((m, index) => { if (index >= KEEP || Date.parse(m.at) < old) { this.#matters().delete(m.id); this.db.remove(MATTERS, m.id); } });
   }
-  /** Numbers run from 1 to 20 and start over, past those whose question is still open. */
+  /** Numbers run from 1 to 20 and start over, past those whose question is still open or whose report is being written. */
   #number(state) {
-    const used = new Set([...this.#matters().values()].filter(m => m.status === 'waiting').map(m => m.number));
+    const used = new Set([...this.#matters().values()].filter(m => ['waiting', 'reporting'].includes(m.status)).map(m => m.number));
     let next = state.number;
     for (let i = 0; i < 20; i++) { next = next % 20 + 1; if (!used.has(next)) break; }
     if (used.has(next)) for (next = 21; used.has(next);) next++;
@@ -150,7 +150,7 @@ export class AssistantReports {
     if (m.sender === 'human' && !m.scheduledJobId && !m.guest && !m.relay) return this.#wrote(place, m.createdAt);
     if (m.sender !== 'agent' || m.id !== `result-${m.runId}`) return;
     const run = this.db.get('runs', m.runId), origin = this.#origin('runs', run); if (!origin) return;
-    const id = `work:${origin.id}`, old = this.#matters().get(id), again = old && !['open', 'due', 'held'].includes(old.status);
+    const id = `work:${origin.id}`, old = this.#matters().get(id), again = old && !['open', 'due', 'held', 'reporting'].includes(old.status);
     const last = { messageId: m.id, runId: run.id, status: run.status, role: m.senderName || '', at: m.createdAt };
     // One of several roles the user wrote to failed: what the others bring does not cover it, only its own next success.
     const { [run.roleId]: _over, ...failures } = !again && old?.failures || {};
@@ -199,11 +199,13 @@ export class AssistantReports {
     for (const m of open) {
       // Something queued behind a device that is away does not hold back for long what is there already.
       const waits = busy.get(m.id); if (waits === true || waits !== undefined && now - Math.max(waits, Date.parse(m.last.at)) < REPORT_WAIT_MS) continue;
-      const failure = Object.values(m.failures || {}).at(-1), last = failure || m.last, failed = last.status === 'failed', minutes = minutesBetween(m.startedAt, m.last.at);
+      const failures = Object.values(m.failures || {}), last = failures.at(-1) || m.last, failed = last.status === 'failed', minutes = minutesBetween(m.startedAt, m.last.at);
       // A turn that carries on by itself when the quota is back is not over.
       if (failed && last.runId && this.db.list('scheduledJobs').some(job => job.autoContinue?.runId === last.runId && job.enabled !== false)) continue;
       const status = last.status === 'interrupted' ? 'stopped' : this.watched(m.place) ? 'seen' : failed ? tell.failures ? 'due' : 'skipped' : m.relayed || tell.minutes && minutes >= tell.minutes ? 'due' : 'held';
-      this.#put({ ...m, status, minutes, last, also: last.runId === m.last.runId ? null : m.last, at: this.now().toISOString() });
+      // Every role that failed is named, and what ended last besides.
+      const also = [...failures.slice(0, -1), m.last].filter(item => item.runId !== last.runId || !item.runId && item !== last);
+      this.#put({ ...m, status, minutes, last, also, newest: m.last, at: this.now().toISOString() });
     }
   }
 
@@ -240,15 +242,13 @@ export class AssistantReports {
   // --- Finished work ---------------------------------------------------------------------------------------------------
   #report(state) {
     const now = this.now(), all = [...this.#matters().values()], tell = this.tell();
-    // A report the assistant never wrote (its turn was withdrawn, or could not start for long) is told in the fixed form.
+    // A report the assistant never wrote (its turn was withdrawn or refused, could not start for long, or went on where nobody
+    // can see it) is told in the fixed form.
     for (const taskId of new Set(all.filter(m => m.status === 'reporting').map(m => m.taskId || ''))) {
-      const task = this.db.get('tasks', taskId), late = task?.status === 'ready' && !task.currentRunId && now.getTime() - Date.parse(task.createdAt) > REPORT_WAIT_MS;
-      if (task && !late && task.status !== 'cancelled') continue;
-      if (late) {
-        const request = this.db.get('coordinationRequests', task.requestId || `task:${task.id}`);
-        this.db.put('tasks', { ...task, status: 'cancelled', waitingReason: null });
-        if (request && !request.currentRunId) this.db.put('coordinationRequests', { ...request, status: 'cancelled', updatedAt: now.toISOString() });
-      }
+      const task = this.db.get('tasks', taskId), run = this.db.get('runs', task?.currentRunId || ''), since = at => now.getTime() - Date.parse(at);
+      const late = task?.status === 'ready' && !run && since(task.createdAt) > REPORT_WAIT_MS, lost = run?.status === 'reconciling' && since(run.updatedAt || run.createdAt) > REPORT_WAIT_MS;
+      if (['ready', 'in_progress'].includes(task?.status) && !late && !lost || run?.finishedAt && since(run.finishedAt) < SETTLE_MS) continue;
+      this.#callOff(taskId);
       this.#plain(state, all.filter(m => m.status === 'reporting' && (m.taskId || '') === taskId));
     }
     const due = all.filter(m => m.status === 'due'), held = all.filter(m => m.status === 'held');
@@ -267,30 +267,47 @@ export class AssistantReports {
     // The user's own question goes first; a device or CLI that cannot work now does not hold the news back.
     if (!this.online(role.nodeId) || cliUnavailable(worker, role.runtime, role.model) || busy && waited > REPORT_WAIT_MS) return this.#plain(state, items);
     if (busy) { if (summary) state.summaryDay = ''; return; }
-    const numbered = items.map(m => this.#put({ ...m, number: this.#number(state), status: 'reporting' }));
+    const numbered = items.map(m => this.#put({ ...m, number: this.#number(state), status: 'reporting', telling: [m.last, ...m.also || []].map(item => item.runId) }));
     const each = Math.min(ITEM_TEXT, Math.floor(REPORT_TEXT / numbered.length));
     const text = tr('assistantReports.event', { items: numbered.map(m => tr('assistantReports.item', { mark: mark(m.number), where: m.where, asked: m.title, minutes: Math.max(1, m.minutes), outcome: tr(m.last.status === 'failed' ? 'assistantReports.failed' : 'assistantReports.done'),
-      id: m.last.messageId || m.place.sessionId, text: ends(this.#conclusion(m), each) || '-' })).join('\n\n') });
+      id: m.last.messageId || m.place.sessionId, text: this.#results(m).map((text, _, all) => ends(text, Math.floor(each / all.length))).join('\n\n') || '-' })).join('\n\n') });
     const message = this.rooms.postSystemTask(ASSISTANT_PROJECT_ID, { id: `report-${randomUUID()}`, roleId: ASSISTANT_ROLE_ID, text, source: { kind: 'assistant_report', matters: numbered.map(m => m.id) } });
     for (const m of numbered) this.#put({ ...m, taskId: message.taskIds[0] });
     this.schedule();
   }
-  #conclusion(m) { return m.last.text ?? [m.last, m.also].filter(Boolean).map(({ messageId, role }) => `${m.also && role ? `${role}: ` : ''}${this.db.get('roomMessages', messageId)?.text || ''}`).join('\n\n'); }
+  /** What an item ended with: one text, or one for each role that has to be named. */
+  #results(m) { const all = [m.last, ...m.also || []]; return all.map(({ text, messageId, role }) => `${all.length > 1 && role ? `${role}: ` : ''}${text ?? this.db.get('roomMessages', messageId)?.text ?? ''}`); }
+  /** A turn of the assistant nobody needs any more, unless it has begun. */
+  #callOff(taskId) {
+    const task = this.db.get('tasks', taskId); if (task?.status !== 'ready' || task.currentRunId) return;
+    const request = this.db.get('coordinationRequests', task.requestId || `task:${task.id}`);
+    this.db.put('tasks', { ...task, status: 'cancelled', waitingReason: null });
+    if (request && !request.currentRunId) this.db.put('coordinationRequests', { ...request, status: 'cancelled', updatedAt: this.now().toISOString() });
+  }
   /** The fixed form, for when the assistant itself cannot write. */
   #plain(state, items) {
     const id = `notice-${randomUUID()}`, at = this.now().toISOString();
-    const told = items.map(m => this.#put({ ...m, number: m.number && m.status === 'reporting' ? m.number : this.#number(state), status: 'reported', noticeId: id, toldAt: at }));
-    this.#say(state, id, told.map(m => tr(m.last.status === 'failed' ? 'assistantReports.plainFailed' : 'assistantReports.plainDone', { mark: mark(m.number), where: m.where, minutes: Math.max(1, m.minutes), text: plainLine(this.#conclusion(m), 160) || m.title })).join('\n'), items.every(m => m.last.status === 'failed') ? 'failure' : 'reply');
+    // Each has its number before the first counts as told, so that none stands twice in one message.
+    const numbered = items.map(m => m.number && m.status === 'reporting' ? m : this.#put({ ...m, number: this.#number(state), status: 'reporting' }));
+    const told = numbered.map(m => this.#put({ ...m, status: 'reported', taskId: null, noticeId: id, toldAt: at }));
+    this.#say(state, id, told.map(m => tr(m.last.status === 'failed' ? 'assistantReports.plainFailed' : 'assistantReports.plainDone', { mark: mark(m.number), where: m.where, minutes: Math.max(1, m.minutes), text: this.#results(m).map(text => plainLine(text, 160)).filter(Boolean).join(' / ') || m.title })).join('\n'), items.every(m => m.last.status === 'failed') ? 'failure' : 'reply');
   }
   /** The assistant's own reply: a report, or an answer to something said in WeChat, goes there too. */
   #ownReply(state, m) {
     if (m.sender !== 'agent' || m.id !== `result-${m.runId}`) return;
     const run = this.db.get('runs', m.runId), source = this.db.get('roomMessages', run?.sourceMessageId || '');
     if (source?.source?.kind === 'assistant_report') {
-      const items = [...this.#matters().values()].filter(item => item.status === 'reporting' && item.taskId === run.taskId);
-      if (run.status !== 'succeeded' || !String(run.result || '').trim()) return items.length ? this.#plain(state, items) : undefined;
-      for (const item of items) this.#put({ ...item, status: 'reported', noticeId: m.id, toldAt: m.createdAt });
-      state.outbox.push({ id: m.id, kind: 'reply' });
+      const items = [...this.#matters().values()].filter(item => item.taskId === run.taskId), waiting = items.filter(item => item.status === 'reporting');
+      if (run.status !== 'succeeded' || !String(run.result || '').trim()) return waiting.length ? this.#plain(state, waiting) : undefined;
+      for (const item of items) {
+        const told = { ...item, taskId: null, noticeId: m.id, toldAt: m.createdAt };
+        if (item.status === 'reporting') { this.#put({ ...told, status: 'reported' }); continue; }
+        // More of it ended meanwhile: its number holds from now on, and what is new comes with the next report.
+        const failures = Object.fromEntries(Object.entries(item.failures || {}).filter(([, failure]) => !item.telling?.includes(failure.runId)));
+        this.#put({ ...told, ...(['open', 'due', 'held'].includes(item.status) ? { status: 'open', last: item.status === 'open' ? item.last : item.newest || item.last, failures } : {}) });
+      }
+      // Told in the fixed form already when the turn took too long.
+      if (items.length) state.outbox.push({ id: m.id, kind: 'reply' });
     } else if (this.#toWechat(run)) state.outbox.push({ id: m.id, kind: 'reply' });
   }
   /** Asked in WeChat, or by a timer the user set in this conversation: not what was asked on the page. */
@@ -298,7 +315,11 @@ export class AssistantReports {
     const pending = [run], seen = new Set();
     while (pending.length) {
       const item = pending.shift(); if (!item || seen.has(item.id)) continue; seen.add(item.id);
-      if (item.sender === 'human') return item.via === 'wechat' || Boolean(item.scheduledJobId);
+      if (item.sender === 'human') {
+        // Continued by itself after its quota came back: it goes where the turn it continues would have gone.
+        const before = item.scheduledJobId && continuedRun(this.db, item); if (before) { pending.push(this.db.get('runs', before)); continue; }
+        return item.via === 'wechat' || Boolean(item.scheduledJobId);
+      }
       if (item.source?.kind === 'assistant_report') return true;
       pending.push(this.db.get('roomMessages', item.sourceMessageId || ''), this.db.get('tasks', item.taskId || ''), this.db.get('coordinationRequests', item.requestId || ''), this.db.get('coordinationRequests', item.continuationOf || ''));
     }
@@ -310,8 +331,9 @@ export class AssistantReports {
     const tell = this.tell();
     if (projectId === ASSISTANT_PROJECT_ID) return Boolean(run && this.#toWechat(run)) || kind === 'answer' && tell.answers;
     // What goes back to no instruction of the user (a timer, a guest) is in no list here.
-    if (kind !== 'answer' && run && !this.#origin('runs', run)) return false;
-    return kind === 'answer' ? tell.answers : kind === 'failure' ? tell.failures : true;
+    const origin = run && this.#origin('runs', run); if (kind !== 'answer' && run && !origin) return false;
+    // With neither single messages nor a summary, a reply is told only where the user had it asked through the assistant.
+    return kind === 'answer' ? tell.answers : kind === 'failure' ? tell.failures : Boolean(tell.minutes || tell.summary || origin?.relay);
   }
 
   // --- To WeChat -------------------------------------------------------------------------------------------------------
@@ -360,7 +382,7 @@ export class AssistantReports {
     const id = `wx-${createHash('sha256').update(m.id).digest('hex').slice(0, 40)}`;
     if (this.db.get('roomMessages', id) || this.#pictures()?.ids.includes(id)) return;
     // What had not reached the phone when this was written is not what it answers.
-    const unseen = new Set(this.#state().outbox.map(item => item.id));
+    const unseen = new Map(this.#state().outbox.map(item => [item.id, Boolean(item.failed)]));
     await this.sending; await this.#catchUp();
     const quoted = m.ref && this.db.get('roomMessages', m.ref) ? m.ref : await this.#quotedByText(m.quote?.text); let attachments = [], text = m.text;
     if (m.media?.length) { try { attachments = await this.saveMedia(m.media); } catch (error) { this.#saySoon(tr('wechat.mediaFailed', { reason: error.message }), true); if (!text) return; } }
@@ -410,16 +432,17 @@ export class AssistantReports {
   }
   /**
    * Takes an answer given by letter, from WeChat or the page; null leaves the message to the assistant. `at` is when it was
-   * written and `unseen` what had not arrived by then; `quote` holds quoted words that name no message known here.
+   * written and `unseen` what had not arrived by then (true: the phone showed it instead); `quote` holds quoted words that name no message known here.
    */
   takeChoice({ id, text, replyToId = null, via = null, at = null, unseen = null, quote = null }) {
     const prior = this.db.get('roomMessages', id); if (prior) return !prior.fingerprint && prior.projectId === ASSISTANT_PROJECT_ID && prior.text === text ? prior : null;
     const choices = parseChoices(text); if (!choices) return null;
-    const seen = m => !unseen?.has(m.noticeId) && !(at && Date.parse(at) < Date.parse(m.toldAt));
-    const all = [...this.#matters().values()], questions = all.filter(m => m.kind === 'question' && m.number && ['waiting', 'answered'].includes(m.status)).sort((a, b) => String(b.toldAt).localeCompare(String(a.toldAt)));
+    const seen = (m, numbered = false) => !(unseen?.has(m.noticeId) && !(numbered && unseen.get(m.noticeId))) && !(at && Date.parse(at) < Date.parse(m.toldAt));
+    const told = [...this.#matters().values()].filter(m => m.number && m.toldAt).sort((a, b) => String(b.toldAt).localeCompare(String(a.toldAt))), questions = told.filter(m => m.kind === 'question' && ['waiting', 'answered'].includes(m.status));
     const pairs = [], said = [];
     for (const { number, letters } of choices) {
-      let targets = number ? questions.filter(m => m.number === number && seen(m)).slice(0, 1) : replyToId ? questions.filter(m => m.noticeId === replyToId) : [];
+      // A number given again means what was told last; letters for finished work are for the assistant to understand.
+      let targets = number ? told.filter(m => m.number === number && seen(m, true)).slice(0, 1).filter(m => questions.includes(m)) : replyToId ? questions.filter(m => m.noticeId === replyToId) : [];
       if (!number && !replyToId) {
         // A bare letter answers the only open question, and only while that is the last thing the assistant said.
         if (quote) return null;

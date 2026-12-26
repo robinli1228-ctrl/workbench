@@ -155,7 +155,10 @@ export class WechatChannel {
     const account = { token: reply.bot_token, botId: reply.ilink_bot_id || null, userId: reply.ilink_user_id, baseUrl, cursor: '', contextToken: null, boundAt: new Date(this.now()).toISOString(), lastInboundAt: null, lastSend: null, received: [], sent: [] };
     const bound = await this.#write(async () => {
       if (login.stop.signal.aborted) return false;
-      await this.store.set(FILE, account); this.saved = account; return true;
+      await this.store.set(FILE, account);
+      // Called off while it was being written: the file holds again what counts.
+      if (login.stop.signal.aborted) { await (this.saved ? this.store.set(FILE, this.saved) : this.store.remove(FILE)); return false; }
+      this.saved = account; return true;
     }).catch(error => { if (old && this.saved === old) this.#listen(); throw error; });
     if (!bound || this.saved !== account) { if (old && this.saved === old && !this.login) this.#listen(); return; }
     this.login = null; this.state = 'off'; this.#listen(); this.onChange();
@@ -175,7 +178,7 @@ export class WechatChannel {
     await this.#post(account.baseUrl, 'msg/notifystart', {}, { token: account.token, signal }).catch(() => {});
     const failed = () => { failures++; if (failures >= 3) this.#set('offline'); return this.wait(failures >= 3 ? REST_MS : RETRY_MS, signal); };
     while (!signal.aborted) {
-      let reply;
+      let reply; const asked = this.now();
       try { reply = await this.#post(account.baseUrl, 'getupdates', { get_updates_buf: account.cursor || '' }, { token: account.token, timeout: timeout + 5000, signal }); }
       catch (error) {
         if (signal.aborted) return;
@@ -204,6 +207,8 @@ export class WechatChannel {
       const all = handled && !signal.aborted;
       await this.#save(account, { ...(all && reply.get_updates_buf ? { cursor: reply.get_updates_buf } : {}), contextToken: account.contextToken, lastInboundAt: account.lastInboundAt, received: account.received });
       if (!handled) await this.wait(RETRY_MS, signal);
+      // An empty answer that did not take the long poll's time is not asked for again at once.
+      else if (!reply.msgs?.length && this.now() - asked < STATUS_MS) await this.wait(STATUS_MS, signal);
     }
   }
   async #incoming(account, message) {

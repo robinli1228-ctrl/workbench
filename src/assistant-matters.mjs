@@ -6,6 +6,9 @@ export const ASSISTANT_ROLE_ID = `supervisor-${ASSISTANT_PROJECT_ID}`;
 /** The items the assistant tells the user about (assistant-reports.mjs writes them). */
 export const MATTERS = 'assistantMatters';
 
+/** A turn of the assistant that the platform started (a report), not something the user said. */
+export const isEventTurn = (db, run) => run.projectId === ASSISTANT_PROJECT_ID && db.get('roomMessages', run.sourceMessageId || '')?.sender === 'system';
+
 /** The run a message continues after its quota came back; the timer itself is gone once it fired. */
 export function continuedRun(db, message) {
   const job = db.get('scheduledJobs', message.scheduledJobId);
@@ -36,8 +39,8 @@ export function matterLines(db) {
   const matters = db.list(MATTERS).filter(m => m.number && m.toldAt).sort((a, b) => String(b.toldAt).localeCompare(String(a.toldAt)));
   const waiting = matters.filter(m => m.status === 'waiting').sort((a, b) => a.number - b.number), used = new Set(waiting.map(m => m.number));
   // A number that was given again means the newer item.
-  const told = matters.filter(m => m.kind === 'work' && !used.has(m.number) && used.add(m.number)).slice(0, 10);
+  const told = matters.filter(m => m.status !== 'waiting' && !used.has(m.number) && used.add(m.number)).slice(0, 12);
   if (!waiting.length && !told.length) return null;
-  const line = m => `${m.number}. ${m.where}: ${m.status === 'waiting' ? m.ask : m.title}`;
+  const line = m => `${m.number}. ${m.where}: ${m.kind === 'question' ? m.ask : m.title}${m.kind === 'question' && m.answer ? ` \u2192 ${m.answer}` : ''}`;
   return tr('assistantReports.open', { waiting: waiting.map(line).join('\n') || '-', told: told.map(line).join('\n') || '-' });
 }

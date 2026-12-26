@@ -102,7 +102,7 @@ test('delivered means a message ID; the reply token goes along and nothing is se
 test('an ended login rests an hour, failures slow down, and unbinding forgets everything', async () => {
   const h = harness({ getupdates: [{ ret: -14 }, new Error('down'), new Error('down'), new Error('down'), { ret: 0, msgs: [] }] }, { saved: saved() });
   await h.channel.start(); await until(() => h.channel.view().state === 'online');
-  assert.deepEqual(h.waits, [3600000, 2000, 2000, 30000]);
+  assert.deepEqual(h.waits, [3600000, 2000, 2000, 30000, 1000], 'an empty answer that came at once is not asked for again at once');
   await h.channel.unbind();
   assert.deepEqual([h.files.size, h.channel.view().bound, h.channel.view().state], [0, false, 'off']);
 });
@@ -133,6 +133,13 @@ test('binding again or unbinding while a message is being taken keeps the old ac
   const gone = harness({ getupdates: [batch()] }, { saved: saved(), taken: () => gone.channel.unbind() });
   await gone.channel.start(); await until(() => gone.files.size === 0); await new Promise(resolve => setTimeout(resolve, 20));
   assert.deepEqual([gone.messages.length, gone.files.size, gone.channel.view().bound], [1, 0, false]);
+});
+
+test('unbinding while a new binding is being written leaves nothing bound', async () => {
+  let release; const login = { 'get_bot_qrcode': [{ qrcode: 'k', qrcode_img_content: 'x' }], 'get_qrcode_status': [{ status: 'confirmed', bot_token: 'new-secret', ilink_user_id: ME }] };
+  const h = harness(login, { set: async (id, value, files) => { await new Promise(resolve => { release = resolve; }); files.set(id, value); } });
+  await h.channel.beginLogin(); await until(() => release); const unbound = h.channel.unbind(); release(); await unbound; await new Promise(resolve => setTimeout(resolve, 20));
+  assert.deepEqual([h.channel.view().bound, h.files.size], [false, 0]); h.channel.stop();
 });
 
 test('while the code is shown the state is asked once a second; scanning an account that is bound wakes a resting connection', async () => {
