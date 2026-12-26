@@ -207,7 +207,7 @@ test('a link that drops is waited for, a lost request repeated, a restarted Work
 
 test('what a restart of Home cut off is told once', async t => {
   const h = await home(t); h.files.start(); assert.deepEqual(h.said, []);
-  h.db.put('assistantReports', { id: 'files', items: [{ id: '1', device: 'Mac', path: '/v/a.mp4' }, { id: '2', device: 'PC', path: 'D:\\b.mp4' }] }); h.files.start(); h.files.start(); assert.equal(h.said.length, 1); assert.match(h.said[0], /Mac: \/v\/a\.mp4\nPC: D:\\b\.mp4/);
+  h.db.put('assistantReports', { id: 'files', items: [{ id: '1', boundAt: 'T1', device: 'Mac', path: '/v/a.mp4' }, { id: '2', boundAt: 'T1', device: 'PC', path: 'D:\\b.mp4' }] }); h.files.start(); h.files.start(); assert.equal(h.said.length, 1); assert.match(h.said[0], /Mac: \/v\/a\.mp4\nPC: D:\\b\.mp4/);
   // The assistant's next turn is told what it could not know: only what came after its last one.
   const at = n => new Date(Date.UTC(2026, 11, 26, 8, n)).toISOString(), notice = (n, text) => ({ about: FILE_NOTICE, text, createdAt: at(n) });
   const lines = fileLines([notice(1, 'known'), { text: 'chat', createdAt: at(6) }, notice(7, 'x.mp4 did not\nget through')], { finishedAt: at(5) }); assert.match(lines, /x\.mp4 did not \| get through/); assert.doesNotMatch(lines, /known|chat/); assert.equal(fileLines([notice(1, 'known')], { finishedAt: at(5) }), null);

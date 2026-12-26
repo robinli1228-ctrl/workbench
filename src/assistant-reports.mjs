@@ -363,7 +363,10 @@ export class AssistantReports {
   }
 
   // --- To WeChat -------------------------------------------------------------------------------------------------------
-  #say(state, id, text, kind, { internal = false, about = null } = {}) { this.rooms.assistantNotice({ id, text, internal, about }); state.outbox.push({ id, kind }); }
+  #say(state, id, text, kind, { internal = false, about = null } = {}) {
+    this.rooms.assistantNotice({ id, text, internal, about });
+    state.outbox.push({ id, kind, ...(about === FILE_NOTICE ? { boundAt: this.channel.view().boundAt } : {}) });
+  }
   /** Tells the user something outside a turn, in WeChat while it is bound. */
   say(text, about = null) { this.#saySoon(text, this.active(), about); }
   /** Says something outside a tick (an answer that did not work). */
@@ -378,6 +381,7 @@ export class AssistantReports {
   async #drain() {
     for (let entry; (entry = this.#state().outbox.find(item => !item.failed));) {
       const text = await this.#text(entry.id);
+      if (entry.boundAt && entry.boundAt !== this.channel.view().boundAt) { this.#entry(entry.id, null); continue; }
       const result = text ? await this.channel.send(text, { ref: entry.id }) : { delivered: true };
       this.#entry(entry.id, result.delivered ? null : { ...entry, failed: true, at: this.now().toISOString() });
       if (!result.delivered) this.notify({ kind: entry.kind, projectId: ASSISTANT_PROJECT_ID, conversationId: ASSISTANT_PROJECT_ID, role: '', text });
@@ -390,12 +394,15 @@ export class AssistantReports {
   }
   /** WeChat takes messages again once the user wrote: what it refused before goes out as one, each question by itself so that a quote names it. */
   async #catchUp() {
-    const missed = this.#state().outbox.filter(item => item.failed); if (!missed.length) return;
+    const binding = this.channel.view().boundAt;
+    const missed = this.#state().outbox.filter(item => item.failed && (!item.boundAt || item.boundAt === binding));
+    if (!missed.length) return;
     // A question answered meanwhile is not asked again; one the rules settled is news in its report.
     const asked = item => [...this.#matters().values()].filter(m => m.noticeId === item.id && m.kind === 'question' && m.by !== 'rules'), news = missed.filter(item => !asked(item).length);
     for (const item of missed) if (!news.includes(item) && !asked(item).some(m => m.status === 'waiting')) this.#entry(item.id, null);
     for (const group of [news, ...missed.filter(item => asked(item).some(m => m.status === 'waiting')).map(item => [item])]) {
       const texts = (await Promise.all(group.map(item => this.#text(item.id)))).filter(Boolean);
+      if (this.channel.view().boundAt !== binding) return;
       if (texts.length && !(await this.channel.send(texts.join('\n\n'), { ref: group.length === 1 ? group[0].id : null })).delivered) return;
       for (const item of group) this.#entry(item.id, null);
     }

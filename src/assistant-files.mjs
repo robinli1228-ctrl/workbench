@@ -22,7 +22,18 @@ export class AssistantFiles {
   /** What an earlier process of Home was still sending did not arrive: the devices stop such an upload by themselves. */
   start() {
     const items = this.#pending(); if (!items.length) return;
-    this.#keep([]); this.say(tr('assistantFiles.interrupted', { files: items.map(item => `${item.device}: ${item.path}`).join('\n') }), FILE_NOTICE);
+    this.#keep([]);
+    this.#report(items, tr('assistantFiles.interrupted', { files: items.map(item => `${item.device}: ${item.path}`).join('\n') }));
+  }
+  /** An interrupted transfer can mention a private path. Keep it local if its binding is unknown or has changed. */
+  #report(jobs, text) {
+    if (jobs.every(job => job.boundAt && this.#current(job))) return this.say(text, FILE_NOTICE);
+    this.rooms.assistantNotice({ id: 'notice-' + randomUUID(), text, about: FILE_NOTICE });
+    this.change();
+  }
+  #current(job) {
+    const { bound, boundAt } = this.channel.view();
+    return bound && boundAt === job.boundAt;
   }
   #pending() { return this.db.get(STATE, PENDING)?.items || []; }
   #keep(items) { if (items.length) this.db.put(STATE, { id: PENDING, items }); else this.db.remove(STATE, PENDING); }
@@ -36,16 +47,21 @@ export class AssistantFiles {
       job = { run, boundAt, nodeId, device, scope, path, as, id: randomUUID(), name: basename(String(path).replace(/\\/g, '/')), size: null, sent: 0, late: false };
       this.jobs.set(key, job);
       job.done = slot(() => this.#work(job)).finally(() => { this.jobs.delete(key); if (job.late) this.#keep(this.#pending().filter(item => item.id !== job.id)); });
-      job.done.catch(error => { if (job.late) this.say(error.doubt ? error.message : tr('assistantFiles.failed', { name: job.name, device, reason: error.message }), FILE_NOTICE); });
+      job.done.catch(error => {
+        if (!job.late) return;
+        const text = error.doubt ? error.message : tr('assistantFiles.failed', { name: job.name, device, reason: error.message });
+        this.#report([job], text);
+      });
     }
     let timer; const waited = new Promise(resolve => { timer = setTimeout(resolve, this.answerMs, null); });
     const result = await Promise.race([job.done, waited]).finally(() => clearTimeout(timer));
     if (result) return result;
-    if (!job.late) { job.late = true; this.#keep([...this.#pending(), { id: job.id, device, path }]); }
+    if (!job.late) { job.late = true; this.#keep([...this.#pending(), { id: job.id, device, path, boundAt: job.boundAt }]); }
     return { device, path, name: job.name, ...(job.size === null ? {} : { size: job.size }), sending: true, progress: `${job.size ? Math.floor(job.sent / job.size * 100) : 0}%`, note: tr('assistantFiles.background') };
   }
 
   async #work(job) {
+    if (!this.#current(job)) throw new Error(tr('assistantFiles.unbound'));
     const ask = (step, input = {}) => this.query({ nodeId: job.nodeId }, 'device_send', { id: job.id, step, ...input }, 20000);
     try {
       const file = await this.#follow(job, ask, await ask('prepare', { scope: job.scope, path: job.path }), 'ready');
@@ -63,6 +79,7 @@ export class AssistantFiles {
   /** Asks until the device's job is in the state `goal`. A link that drops meanwhile is waited for: the device goes on. */
   async #follow(job, ask, status, goal, place = null) {
     for (let heard = Date.now(); ;) {
+      if (!this.#current(job)) throw new Error(tr('assistantFiles.unbound'));
       if (status.state === goal) return status;
       if (status.state === 'failed') throw new Error(place ? tr('assistantFiles.upload', { device: job.device, reason: status.error }) : status.error);
       if (status.state === 'unknown') throw new Error(tr('assistantFiles.stopped', { device: job.device }));

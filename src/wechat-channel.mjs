@@ -265,6 +265,8 @@ export class WechatChannel {
       url = place.upload_full_url || (place.upload_param ? `${WECHAT_CDN}/upload?encrypted_query_param=${encodeURIComponent(place.upload_param)}&filekey=${filekey}` : '');
       if (!wechatHost(url)) throw new Error(refusal(place) || 'no upload address');
     } catch (error) { return { delivered: false, reason: error.name === 'TimeoutError' ? 'timeout' : error.message }; }
+    // Requesting the destination can take longer than unbinding or switching the account.
+    if (!here()) return { delivered: false, reason: 'unbound' };
     const param = await upload({ url, key }), encrypted = cipherSize(size); if (!here()) return { delivered: false, reason: 'unbound' };
     // The interface wants the key's hex digits in Base64, not its bytes.
     const media = { encrypt_query_param: param, aes_key: Buffer.from(key).toString('base64'), encrypt_type: 1 };
