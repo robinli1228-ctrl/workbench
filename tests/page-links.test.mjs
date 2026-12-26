@@ -6,9 +6,11 @@ import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
 import { connect } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { deflateRawSync } from 'node:zlib';
 import { createAuthStore } from '../modules/remote-access/src/auth.mjs';
 import { createGateway } from '../modules/remote-access/src/gateway.mjs';
-import { PageLinks, decode, references } from '../src/page-links.mjs';
+import { PageLinks } from '../src/page-links.mjs';
+import { decode, references } from '../src/page-files.mjs';
 import { createDeviceOperations } from '../src/device-operations-home.mjs';
 import { Store } from '../src/store.mjs';
 
@@ -16,7 +18,7 @@ const HOST = 'xxxxx.example.com', PAGE = `<!doctype html><link rel="stylesheet" 
 <a href="https://xxxxx.example/x.html">out</a><a href="/root.html">root</a><img src="../above.png"><img src="gone.png"><img src="data:image/png;base64,AAAA"><script>fetch("data.json?v=1");const other='later.csv';</script><script type="module" src="js/m.mjs"></script>`;
 const FILES = { 'report.html': PAGE, 'css/a.css': 'body{background:url(bg.jpg)}', 'css/bg.jpg': 'JPG', 'img/图 1.png': 'PNG1', 'b.png': 'B', 'img/c.png': 'C', 'plain.gif': 'G', 'detail.html': '<p>detail', 'data.json': '{"a":1}', 'js/m.mjs': 'import "./n.mjs";fetch("late.json")', 'js/n.mjs': 'export{}', 'late.json': '[]', 'private.txt': 'not named' };
 /** A served page without the store that Home puts at the start of its head. */
-const bare = text => text.replace(/<script>\(\(\)=>\{const make=.*?<\/script>/s, '');
+const bare = text => text.replace(/<script>\(\(\)=>\{const own=.*?<\/script>/s, '');
 
 /** Home's copy store behind the real gateway; `device` holds the files by full path. */
 async function setup(t, { files = FILES, folder = '/reports/', tunnel = true, pages = 1, real = {}, copyMs } = {}) {
@@ -39,14 +41,20 @@ async function setup(t, { files = FILES, folder = '/reports/', tunnel = true, pa
 }
 
 test('what a page names: tags, sets, styles and strings, but no addresses elsewhere', () => {
-  const named = Object.fromEntries(references(PAGE).map(item => [item.path, item.sure]));
-  assert.deepEqual(named, { 'css/a.css': true, 'img/图 1.png': true, 'plain.gif': true, 'detail.html#top': true, 'detail.html': false, '/root.html': true, '../above.png': true, 'gone.png': true, 'js/m.mjs': true, 'b.png': true, 'img/c.png': true, 'data.json': false, 'later.csv': false });
+  const named = Object.fromEntries(references(PAGE).map(item => [item.path, item.rank]));
+  assert.deepEqual(named, { 'css/a.css': 0, 'img/图 1.png': 0, 'plain.gif': 0, 'detail.html#top': 1, '/root.html': 1, '../above.png': 0, 'gone.png': 0, 'js/m.mjs': 0, 'b.png': 0, 'img/c.png': 0, 'data.json?v=1': 0 });
+  const names = (text, kind) => references(text, kind).map(item => item.path);
+  // A file that is only mentioned stays where it is; a picture in a script's data may be shown.
+  assert.deepEqual(names('<p>reads "config/settings.json" and "src/a.js"</p><script>const F=[{file:"src/m0.js",shot:"shots/1.png"}];log(\'say "x.csv"\')</script>'), ['shots/1.png']);
+  assert.deepEqual(names('<script>d3.csv("a.csv");x.open("GET", "b.json");import("./c.js");$.ajax({url:"d.json"});new Worker("e.js");img.src=item.path;x="<img src=\'"+n+".png\'>"</script><script type="module">import f from "./f.js";export{g}from"./g.js"</script>'), ['a.csv', 'b.json', './c.js', 'd.json', 'e.js', './f.js', './g.js']);
+  assert.deepEqual(names('<meta http-equiv="refresh" content="0; url=html/index.html"><BODY BACKGROUND=bg.gif><a href="run.log">'), ['bg.gif', 'run.log', 'html/index.html']);
+  assert.deepEqual(names('@import "b.css";a{background:url(c.png)} /* src="d.js" */', 'css'), ['c.png', 'b.css']);
   const started = Date.now(); references(`<img src="data:image/png;base64,${'A'.repeat(4e6)}">${'"'.repeat(2e4)}`); assert.ok(Date.now() - started < 3000, 'a large page with its images inside');
 });
 
 test('the copy holds the page and what it names below its folder; nothing else can be read', async t => {
   const h = await setup(t), link = await h.create(), at = new URL(link.url);
-  assert.deepEqual([link.device, link.path, link.files], ['Mac', '/reports/report.html', 12]); assert.deepEqual([...link.missing].sort(), ['../above.png', '/root.html', 'gone.png']); assert.ok(!h.asked.some(path => path.includes('above') || path.includes('root.html')));
+  assert.deepEqual([link.device, link.path, link.files, link.with.length], ['Mac', '/reports/report.html', 12, 11]); assert.deepEqual([...link.missing].sort(), ['../above.png', '/root.html', 'gone.png']); assert.ok(!h.asked.some(path => path.includes('above') || path.includes('root.html')));
   const open = await h.get(at.pathname, { 'sec-fetch-mode': 'navigate', 'sec-fetch-site': 'cross-site' }); assert.deepEqual([open.status, open.headers.location, open.headers['set-cookie']], [302, `${at.pathname}/report.html`, undefined]);
   const page = await h.get(open.headers.location, { accept: 'text/html' }); assert.equal(bare(page.text), PAGE); assert.ok(page.text.startsWith('<!doctype html><script>')); assert.equal(page.headers['cache-control'], 'private, no-cache'); assert.equal(page.headers['content-type'], 'text/html; charset=utf-8');
   assert.match(page.headers['content-security-policy'], /^sandbox allow-scripts/); assert.ok(!page.headers['content-security-policy'].includes('same-origin')); assert.equal(page.headers['referrer-policy'], 'no-referrer');
@@ -85,16 +93,31 @@ test('a page keeps its encoding, its base folder and the names its scripts write
   const h = await setup(t, { files: { 'r.html': gbk, 'files/图.png': 'P', 'files/a.js': 'const a="\\u56fe2.png",b="img\\/b.png",c="<img src=\\"img/c.png\\">";', 'files/图2.png': '2', 'files/img/b.png': 'B', 'files/img/c.png': 'C', 'files/t.csv': 'x' } }), link = await h.create('r.html');
   assert.deepEqual([link.files, link.missing], [6, undefined]); const page = await h.get(`${new URL(link.url).pathname}/r.html`);
   assert.equal(page.headers['content-type'], 'text/html; charset=utf-8'); assert.ok(page.text.includes('<h1>报告</h1><img src="图.png">')); assert.ok(page.text.startsWith('<!DOCTYPE html>\n<html lang="zh"><head data-a="1"><script>'));
-  assert.equal(decode(Buffer.from('\ufeff<p>报告', 'utf16le')), '<p>报告'); assert.equal(decode(Buffer.from([0xb1, 0xa8])), '报'); assert.equal(decode(Buffer.from('<meta charset=nonsense>é', 'latin1')).slice(0, 23), '<meta charset=nonsense>');
+  assert.equal(decode(Buffer.from('\ufeff<p>报告', 'utf16le')).text, '<p>报告'); assert.equal(decode(Buffer.from([0xb1, 0xa8])).text, '报'); assert.equal(decode(Buffer.from('<meta charset=nonsense>é', 'latin1')).text.slice(0, 23), '<meta charset=nonsense>');
+  // One cut character does not make a script Chinese, nor does a charset that it only talks about make it UTF-8.
+  const cut = Buffer.concat([Buffer.from('log="开始运行'), Buffer.from('文').subarray(0, 2), Buffer.from('"')]); assert.deepEqual(decode(cut, 'js', 'utf-8'), { text: 'log="开始运行\ufffd"', encoding: 'utf-8' }); assert.equal(decode(cut).encoding, 'utf-8');
+  assert.equal(decode(Buffer.concat([Buffer.from('type="x; charset=utf-8";a="'), Buffer.from([0xb1, 0xa8])]), 'js', 'gb2312').text, 'type="x; charset=utf-8";a="报');
   const named = text => references(text).map(item => item.path);
-  assert.deepEqual(named('<img srcset="a.png 1x,b.png 2x, c.png 3x"><div style="background:url(&quot;d e.png&quot;)"><a href="x?file=.env">'), ['a.png', 'b.png', 'c.png', 'd e.png']);
+  assert.deepEqual(named('<img srcset="a.png 1x,b.png 2x, c.png 3x"><div style="background:url(&quot;d e.png&quot;)"><a href="x?file=.env">').sort(), ['a.png', 'b.png', 'c.png', 'd e.png']);
   assert.deepEqual(named("url(a.png) url( 'b c.png' ) <img src=\"R&#38;D.png\">").sort(), ['R&D.png', 'a.png', 'b c.png']);
   const outer = await setup(t, { files: { 'r.html': '<base href="https://xxxxx.example/"><img src="a.png">', 'a.png': 'A' } }); assert.equal((await outer.create('r.html')).files, 1); assert.equal(outer.asked.length, 1);
 });
 
+test('a page saved by a browser, a report with its pictures in a zip, texts and PDFs', async t => {
+  const png = Buffer.from('89504e470d0a1a0a0000', 'hex'), h = await setup(t, { files: { 'r.html': '<link rel=stylesheet href="r_files/css2"><script src="r_files/jq.js.download"></script><img src="r_files/640"><img src="img//a.png"><img src=".//img/a.png"><a href="run.log">l</a><a href="b.pdf">p</a><a href="c.zip">z</a>', 'r_files/css2': 'p{}', 'r_files/jq.js.download': 'fetch("d.json")', 'd.json': '{}', 'r_files/640': png, 'img/a.png': png, 'run.log': '日志', 'b.pdf': '%PDF-1.7 \u0000', 'c.zip': 'PK\u0000' } }), link = await h.create('r.html'), at = new URL(link.url).pathname;
+  assert.deepEqual([link.files, link.missing], [9, undefined]);
+  for (const [name, type] of [['r_files/css2', 'text/css; charset=utf-8'], ['r_files/jq.js.download', 'text/javascript; charset=utf-8'], ['r_files/640', 'image/png'], ['img//a.png', 'image/png'], ['/img/a.png', 'image/png'], ['run.log', 'text/plain; charset=utf-8'], ['b.pdf', 'application/pdf'], ['c.zip', 'application/octet-stream']]) {
+    const got = await h.get(`${at}/${name}`); assert.deepEqual([got.status, got.headers['content-type'], Boolean(got.headers['content-security-policy'])], [200, type, name !== 'b.pdf'], name);
+  }
+  const body = deflateRawSync('{"path":"data/shot.png"}'), entry = Buffer.from('report.json'), head = (sign, more, fields) => { const bytes = Buffer.alloc(more); bytes.write(sign, 'latin1'); for (const [offset, value, size = 2] of fields) bytes.writeUIntLE(value, offset, size); return bytes; };
+  const local = Buffer.concat([head('PK\x03\x04', 30, [[8, 8], [26, entry.length]]), entry, body]), central = Buffer.concat([head('PK\x01\x02', 46, [[10, 8], [20, body.length, 4], [28, entry.length]]), entry]);
+  const zip = Buffer.concat([local, central, head('PK\x05\x06', 22, [[10, 1], [16, local.length, 4]])]).toString('base64');
+  assert.deepEqual(references(`<script>window.report="data:application/zip;base64,${zip}"</script>`), [{ path: 'data/shot.png', rank: 2, as: null }]); assert.deepEqual(references('<script>x="data:application/zip;base64,UEsDBAAAAA"</script>'), []);
+});
+
 test('nothing outside the folder, nothing hidden, and what cannot come along is named', async t => {
-  const h = await setup(t, { files: { 'r.html': '<a href="in.pdf"></a><a href="out.pdf"></a><a href=".env.js"></a><a href=".git/a.js"></a><a href="50%25.pdf"></a>', 'in.pdf': 'I', 'out.pdf': 'SECRET', '.env.js': 'S', '.git/a.js': 'S', '50%.pdf': '5' }, real: { '/reports/out.pdf': '/home-of-xxxxx/out.pdf' } }), link = await h.create('r.html');
-  assert.deepEqual([link.files, [...link.missing].sort(), link.missingCount], [2, ['.env.js', '.git/a.js', '50%25.pdf', 'out.pdf'], 4]); assert.deepEqual(h.asked, ['/reports/r.html', '/reports/in.pdf', '/reports/out.pdf']);
+  const h = await setup(t, { files: { 'r.html': '<a href="in.pdf"></a><a href="out.pdf"></a><a href=".env.js"></a><a href=".git/a.js"></a><a href="50%25.pdf"></a><a href="pub.txt"></a>', 'in.pdf': 'I', 'pub.txt': 'S', 'out.pdf': 'SECRET', '.env.js': 'S', '.git/a.js': 'S', '50%.pdf': '5' }, real: { '/reports/out.pdf': '/home-of-xxxxx/out.pdf', '/reports/pub.txt': '/reports/.private.txt' } }), link = await h.create('r.html');
+  assert.deepEqual([link.files, [...link.missing].sort(), link.missingCount], [2, ['.env.js', '.git/a.js', '50%25.pdf', 'out.pdf', 'pub.txt'], 5]); assert.deepEqual(h.asked, ['/reports/r.html', '/reports/in.pdf', '/reports/out.pdf', '/reports/pub.txt']);
   // A page reached by a shortcut brings what lies next to the real one.
   const latest = await setup(t, { files: { 'latest.html': '<img src="a.png">', 'run/a.png': 'A' }, real: { '/reports/latest.html': '/reports/run/page.html' } }), made = await latest.create('latest.html'); assert.deepEqual([made.files, made.missing], [2, undefined]);
   assert.equal((await latest.links.revoke({ nodeId: 'mac', device: 'Mac', path: '/reports/run/page.html' })).revoked, 1);
@@ -105,6 +128,9 @@ test('a page that names too much stops reading from the device at the limit', as
   assert.deepEqual([link.files, link.missing.length, link.missingCount], [100, 20, 51]); assert.ok(h.asked.length <= 102, String(h.asked.length));
   const big = Buffer.alloc(9 * 1024 * 1024), heavy = await setup(t, { files: { 'r.html': Array.from({ length: 30 }, (_, i) => `<img src="b${i}.jpg">`).join(''), ...Object.fromEntries(Array.from({ length: 30 }, (_, i) => [`b${i}.jpg`, big])) } }), part = await heavy.create('r.html');
   assert.deepEqual([part.files, part.missingCount], [5, 26]); assert.ok(heavy.asked.length <= 7, String(heavy.asked.length));
+  // What the page loads itself comes before its links and before pictures in its data, however late it is named.
+  const pages = Object.fromEntries(Array.from({ length: 120 }, (_, i) => [`f${i}.html`, 'x'])), index = await setup(t, { files: { 'r.html': `<script>const L=${JSON.stringify(Array.from({ length: 400 }, (_, i) => `IMG_${i}.jpg`))}</script>${Object.keys(pages).map(name => `<a href="${name}">x</a>`).join('')}<link rel="stylesheet" href="a.css"><script src="sorter.js"></script>`, 'a.css': '@import "b.css";', 'b.css': 'x', 'sorter.js': 'x', ...pages } }), sorted = await index.create('r.html');
+  assert.deepEqual([sorted.with.slice(0, 3).sort(), sorted.files, sorted.missingCount], [['a.css', 'b.css', 'sorter.js'], 100, 24]);
   const slow = await setup(t, { copyMs: -1 }), some = await slow.create(); assert.equal(some.files, 1); assert.equal(slow.asked.length, 1);
 });
 

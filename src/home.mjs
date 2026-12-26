@@ -331,7 +331,6 @@ assistantReports = new AssistantReports({db,rooms,channel:wechat,online,change:(
   saveMedia:items=>Promise.all(items.map(async item=>{const {name,bytes}=await wechat.media(item);return (await attachments.upload(ASSISTANT_PROJECT_ID,Object.assign(Readable.from([bytes]),{headers:{'x-file-name':encodeURIComponent(name)}}))).id;}))});
 const assistantFiles = new AssistantFiles({db,rooms,channel:wechat,query:workerQuery,say:(text,about)=>assistantReports.say(text,about),change:()=>change()});
 const pageLinks = new PageLinks({dir:join(data,'page-links'),access:remoteAccessSettings});
-void pageLinks.prune().catch(()=>{});
 /** A request of the page to this Home, for what the user has the assistant do: the same checks, queue and refresh. */
 async function pageRequest(method,path,input){
   const response=await fetch(`http://${['0.0.0.0','::',''].includes(host)?'127.0.0.1':host.includes(':')?`[${host}]`:host}:${port}${path}`,{method,headers:{...(input===undefined?{}:{'content-type':'application/json'}),...(apiToken?{authorization:`Bearer ${apiToken}`}:{})},body:input===undefined?undefined:JSON.stringify(input),signal:AbortSignal.timeout(60000)});
@@ -2312,6 +2311,7 @@ async function runHomeMaintenance() {
     const n = Object.values(summary.deleted).reduce((a, b) => a + b, 0); if (n) console.log(`Data: removed ${n} records (${Math.round(summary.bytes / 1048576)} MB)`);
     const syncCache = await sourceSync.storage.sweep(); if (syncCache.blobsDeleted) console.log(`Data: sync cache dropped ${syncCache.blobsDeleted} files (${Math.round(syncCache.blobBytes / 1048576)} MB)`);
     const media = await mediaCache.sweep().catch(e => ({ error: e.message })); if (media.deleted) console.log(`Data: media cache dropped ${media.deleted} files (${Math.round(media.freed / 1048576)} MB)`);
+    await pageLinks.prune();
     return { ...summary, runInputs, syncCache, mediaCache: media }; }
   catch (e) { console.error('Data: cleanup failed', e.message); return { error: e.message }; }
 }

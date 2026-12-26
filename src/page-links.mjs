@@ -1,9 +1,8 @@
-import { isUtf8 } from 'node:buffer';
 import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { join, posix, win32 } from 'node:path';
 import { sendBufferedResponse } from './http-response.mjs';
-import { previewType } from './media-streams.mjs';
+import { LINKS, SHOWS, below, decode, kindOf, references, startOf, typeOf, withStandIns } from './page-files.mjs';
 import { tr } from './i18n.mjs';
 
 /**
@@ -12,58 +11,10 @@ import { tr } from './i18n.mjs';
  * link: it opens without signing in and with the device asleep, shows nothing else of the device, and ends by itself.
  * The page runs in a sandbox of its own origin, so its scripts work and cannot act as Workbench.
  */
-const PAGE = /\.html?$/i, SCANNED = /\.(?:html?|css|m?js)$/i, SCRIPT = /js$/i, DAYS = 15, FILES = 100, ASKED = 300, BYTES = 40 * 1024 * 1024;
+const PAGE = /\.html?$/i, DAYS = 15, FILES = 100, ASKED = 300, BYTES = 40 * 1024 * 1024;
 // wb waits five minutes for its answer: copying stops well before, so no link is made that nobody hears of.
 const COPY_MS = 150000;
-const KINDS = 'html?|css|m?js|json|csv|tsv|txt|xml|svg|png|jpe?g|gif|webp|avif|ico|woff2?|ttf|otf|wasm|mp4|webm|mp3|wav';
 const SANDBOX = 'sandbox allow-scripts allow-popups allow-popups-to-escape-sandbox allow-forms allow-modals allow-downloads';
-/** A page without an origin may not touch storage or cookies, and one try ends its script: it gets a store that lasts as long as the page. */
-const STORAGE = `<script>(()=>{const make=()=>Object.create({getItem(k){return Object.hasOwn(this,k)?String(this[k]):null},setItem(k,v){Object.defineProperty(this,k,{value:String(v),configurable:true,enumerable:true,writable:true})},removeItem(k){delete this[k]},clear(){for(const k of Object.keys(this))delete this[k]},key(i){return Object.keys(this)[i]??null},get length(){return Object.keys(this).length}});`
-  + `for(const name of['localStorage','sessionStorage'])try{window[name].length}catch{Object.defineProperty(window,name,{value:make(),configurable:true})}`
-  + `try{document.cookie}catch{const jar=new Map;Object.defineProperty(document,'cookie',{configurable:true,get:()=>[...jar].map(([k,v])=>k+'='+v).join('; '),set:v=>{const[,k,w]=/^\\s*([^=;]*)=?([^;]*)/.exec(v);jar.set(k.trim(),w.trim())}})}})()</script>`;
-
-/** The text of a page, style sheet or script in the encoding it declares; undeclared text that is not UTF-8 is taken as Chinese. */
-export function decode(bytes) {
-  const wide = bytes[0] === 0xff && bytes[1] === 0xfe ? 'utf-16le' : bytes[0] === 0xfe && bytes[1] === 0xff ? 'utf-16be' : null;
-  const named = wide || (isUtf8(bytes) ? 'utf-8' : /charset\s*=?\s*["']?([\w-]{2,20})/i.exec(bytes.subarray(0, 2048).toString('latin1'))?.[1] || 'gb18030');
-  try { return new TextDecoder(named).decode(bytes); } catch { return new TextDecoder('gb18030').decode(bytes); }
-}
-const entities = value => value.replace(/&(?:amp|quot|apos|#(\d{1,7})|#x([0-9a-f]{1,6}));/gi, (all, dec, hex) => {
-  const code = dec ? Number(dec) : hex ? parseInt(hex, 16) : 0; return code ? code <= 0x10ffff ? String.fromCodePoint(code) : all : { '&amp;': '&', '&quot;': '"', '&apos;': "'" }[all.toLowerCase()] ?? all;
-});
-
-/** Files a page, style sheet or script names by a relative path: `sure` when it loads or links them, else a string that looks like one. */
-export function references(source) {
-  // Strings in scripts and data write a quote, a slash or a Chinese name with a backslash.
-  const text = source.includes('\\') ? source.replace(/\\u([0-9a-f]{4})/gi, (_, code) => String.fromCharCode(parseInt(code, 16))).replace(/\\(["'`/])/g, '$1') : source;
-  const found = new Map(), add = (value, sure) => {
-    const path = entities(String(value || '').trim());
-    if (/\.[a-z0-9]{1,8}$/i.test(path.replace(/[?#].*$/s, '')) && !/^(?:https?|data|blob|mailto|tel|javascript|about|sms|weixin):|^\/\/|^[#?]|\$\{|\{\{/i.test(path)) found.set(path, sure || found.get(path) || false);
-  };
-  for (const [, , value] of text.matchAll(/\b(?:src|href|poster)\s*=\s*(["'])(.*?)\1/gis)) add(value, true);
-  for (const [, value] of text.matchAll(/\b(?:src|href|poster)\s*=\s*([^"'\s>`]+)/gi)) add(value, true);
-  for (const [, , value] of text.matchAll(/\bsrcset\s*=\s*(["'])(.*?)\1/gis)) for (const part of value.replace(/\s+/g, ' ').split(/ [\d.]+[wx] ?(?:,|$)|, /)) add(part, true);
-  for (const [, double, single, plain] of text.replace(/&quot;|&#39;/g, '"').matchAll(/\burl\(\s*(?:"([^"\n]{1,2000})"|'([^'\n]{1,2000})'|([^\s"'()]{1,2000}))\s*\)/gi)) add(double || single || plain, true);
-  for (const [, , value] of text.matchAll(/@import\s+(["'])(.*?)\1/gi)) add(value, true);
-  for (const [, , value] of text.matchAll(new RegExp(`(["'\`])([^"'\`\\n<>]{1,300}\\.(?:${KINDS}))(?:[?#][^"'\`\\n<>]{0,200})?\\1`, 'gi'))) add(value, false);
-  return [...found].map(([path, sure]) => ({ path, sure }));
-}
-/** The place of a named file below the page's folder, or null: outside it, hidden, or an address only that device understands. */
-function below(from, path) {
-  let plain = path.replace(/[?#].*$/s, ''); try { plain = decodeURIComponent(plain); } catch {}
-  plain = plain.replace(/\\/g, '/'); if (!plain || /^(?:[a-z][a-z0-9+.-]*:|\/)/i.test(plain) || /[%\x00-\x1f\x7f]/.test(plain)) return null;
-  const at = posix.normalize(posix.join(posix.dirname(from), plain)); return at.endsWith('/') || at.split('/').some(part => part.startsWith('.')) ? null : at;
-}
-/** The place a page's relative names start from: its own, or what its <base> says; null when that is on another site. */
-function startOf(name, text) {
-  const base = PAGE.test(name) && /<base\s[^>]{0,500}?\bhref\s*=\s*["']?([^"'\s>]+)/i.exec(text.slice(0, 65536))?.[1];
-  return !base ? name : /^(?:[a-z][a-z0-9+.-]*:|\/)/i.test(base) ? null : posix.join(posix.dirname(name), base.replace(/[?#].*$/s, '') + (base.endsWith('/') ? 'x' : ''));
-}
-/** The page as it is served: in UTF-8, with the store at the start of its head (before anything else, a doctype would not count). */
-function served(text) {
-  const at = /^(?:\s+|<!--[\s\S]*?-->|<\?[^>]*>|<!doctype[^>]*>|<html(?:\s[^>]*)?>|<head(?:\s[^>]*)?>)*/i.exec(text)[0].length;
-  return Buffer.from(text.slice(0, at) + STORAGE + text.slice(at));
-}
 const plainPath = path => { const same = String(path).replace(/\\/g, '/').replace(/(?!^)\/+/g, '/'); return /^(?:[a-z]:|\/\/)/i.test(same) ? same.toLowerCase() : same; };
 
 export class PageLinks {
@@ -76,45 +27,51 @@ export class PageLinks {
     const status = await this.access.status();
     if (status.capabilities?.pages !== 1) throw new Error(tr('pageLinks.upgrade'));
     if (!status.tunnel?.enabled) throw new Error(tr('pageLinks.closed'));
-    const page = await read(path), at = /^[a-z]:|\\/i.test(page.path) ? win32 : posix, folder = at.dirname(page.path), name = at.basename(page.path).replace(/[%\\\x00-\x1f\x7f]/g, '_');
-    const inside = plainPath(at.join(folder, 'x').slice(0, -1)), files = new Map(), missing = new Set(), asked = new Set([name]), until = Date.now() + this.copyMs;
-    let bytes = 0, reads = 0, full = false, next = [], root = name;
-    const keep = (place, data) => {
-      const text = SCANNED.test(place) ? decode(data) : null; bytes += data.length;
-      files.set(place, PAGE.test(place) ? served(text) : text !== null && !isUtf8(data) ? Buffer.from(text) : data);
-      if (text === null) return; const start = startOf(place, text); if (place === name) root = start; if (start === null) return;
-      for (const { path: named, sure } of references(text)) {
-        // A script names files from where it stands (import) or from where the page stands (fetch).
-        const loads = sure && !SCRIPT.test(place), places = new Set([below(start, named), ...(SCRIPT.test(place) && root !== null ? [below(root, named)] : [])]);
-        for (const one of places) if (one === null) { if (loads) missing.add(named); } else if (!asked.has(one)) { asked.add(one); next.push([one, loads]); }
+    const until = Date.now() + this.copyMs, page = await read(path), at = /^[a-z]:|\\/i.test(page.path) ? win32 : posix, folder = at.dirname(page.path), inside = plainPath(at.join(folder, 'x').slice(0, -1));
+    const name = at.basename(page.path).replace(/[%\\\x00-\x1f\x7f]/g, '_'), files = new Map(), taken = new Set([name]), outside = new Map();
+    // What the page loads comes before what it links to, and that before pictures its scripts may show.
+    const wanted = new Map(), queues = [[], [], []], next = [0, 0, 0];
+    const want = (place, { rank, as }, told) => {
+      const known = wanted.get(place); if (known) { known.told ||= told; known.as ||= as; if (rank >= known.rank) return; known.rank = rank; }
+      else if (rank === SHOWS && wanted.size >= ASKED) return; else wanted.set(place, { rank, as, told });
+      queues[rank].push(place);
+    };
+    const pick = () => { for (const [rank, queue] of queues.entries()) while (next[rank] < queue.length) { const place = queue[next[rank]++]; if (!taken.has(place)) { taken.add(place); return place; } } };
+    let bytes = 0, reads = 0, full = false, root = name, encoding = null;
+    const keep = (place, data, as = null) => {
+      const kind = kindOf(place, as), read = kind && decode(data, kind, encoding), body = kind === 'html' ? Buffer.from(withStandIns(read.text)) : kind && read.encoding !== 'utf-8' ? Buffer.from(read.text) : data;
+      bytes += data.length; files.set(place, { data: body, type: typeOf(place, kind, body) }); if (!kind) return;
+      const start = kind === 'html' ? startOf(place, read.text) : place; if (place === name) { root = start; encoding = read.encoding; } if (start === null) return;
+      for (const named of references(read.text, kind)) {
+        // A script names files from where it stands (import) or from where the page stands (fetch); which one, only it knows.
+        const told = kind !== 'js' && named.rank <= LINKS;
+        for (const one of new Set([below(start, named.path), ...(kind === 'js' && root !== null ? [below(root, named.path)] : [])])) if (one !== null) want(one, named, told); else if (told) outside.set(named.path, named.rank);
       }
     };
+    const fetch = async place => {
+      const file = await read(at.join(folder, at === win32 ? place.replace(/\//g, '\\') : place)), real = plainPath(file.path), data = Buffer.from(file.data, 'base64');
+      // A shortcut to a hidden file or out of the folder would publish something the page's folder does not show.
+      if (!real.startsWith(inside) || real.slice(inside.length).split('/').some(part => part.startsWith('.'))) return;
+      if (files.size >= FILES || bytes + data.length > BYTES) full = true; else keep(place, data, wanted.get(place).as);
+    };
     keep(name, Buffer.from(page.data, 'base64'));
-    while (next.length) {
-      const list = next; next = [];
-      // Two at a time; what would pass a limit is not read from the device at all.
-      const worker = async () => {
-        for (let one; (one = list.shift());) {
-          const [place, loads] = one;
-          try {
-            full ||= files.size >= FILES || reads >= ASKED || Date.now() > until; if (full) throw new Error('limit'); reads++;
-            const file = await read(at.join(folder, at === win32 ? place.replace(/\//g, '\\') : place)), data = Buffer.from(file.data, 'base64');
-            // A shortcut out of the folder would publish something the page's folder does not hold.
-            if (!plainPath(file.path).startsWith(inside)) throw new Error('outside');
-            if (files.size >= FILES || bytes + data.length > BYTES) { full = true; throw new Error('limit'); }
-            keep(place, data);
-          } catch { if (loads) missing.add(place); }
-        }
-      };
-      await Promise.all([worker(), worker()]);
+    // Two at a time; what would pass a limit is not read from the device at all.
+    for (const running = new Set(); ;) {
+      while (running.size < 2 && !full) {
+        full = files.size + running.size >= FILES || reads >= ASKED || Date.now() > until; const place = full ? undefined : pick(); if (place === undefined) break;
+        reads++; const one = fetch(place).catch(() => {}).finally(() => running.delete(one)); running.add(one);
+      }
+      if (!running.size) break; await Promise.race(running);
     }
+    const missing = [...outside, ...[...wanted].filter(([place, { told, rank }]) => told && rank <= LINKS && !files.has(place)).map(([place, { rank }]) => [place, rank])].sort((a, b) => a[1] - b[1]).map(([place]) => place);
     await this.prune();
     const id = randomUUID(), own = join(this.dir, id); await mkdir(own, { recursive: true, mode: 0o700 });
     try {
-      const names = [...files.keys()]; for (const [index, file] of names.entries()) await writeFile(join(own, String(index)), files.get(file), { mode: 0o600 });
+      const kept = [...files]; for (const [index, [, file]] of kept.entries()) await writeFile(join(own, String(index)), file.data, { mode: 0o600 });
       const link = await this.access.shares('create', { scope: { kind: 'page', page: id, file: name, title: name.slice(0, 120) }, mode: 'ro', ttlMs: DAYS * 86400000 });
-      await this.#save({ id, share: link.id, nodeId, paths: [...new Set([path, page.path])], expiresAt: link.expiresAt, files: names });
-      return { device, path, url: link.url, expiresAt: new Date(link.expiresAt).toISOString(), files: names.length, ...(missing.size ? { missing: [...missing].slice(0, 20), missingCount: missing.size } : {}) };
+      await this.#save({ id, share: link.id, nodeId, paths: [...new Set([path, page.path])], expiresAt: link.expiresAt, files: kept.map(([place, { type }]) => ({ name: place, type })) });
+      // The names are told, so that the assistant sees what the link publishes.
+      return { device, path, url: link.url, expiresAt: new Date(link.expiresAt).toISOString(), files: kept.length, ...(kept.length > 1 ? { with: kept.slice(1, 31).map(([place]) => place) } : {}), ...(missing.length ? { missing: missing.slice(0, 20), missingCount: missing.length } : {}) };
     } catch (error) { await rm(own, { recursive: true, force: true }); throw error; }
   }
   /** Ends every link to that page. */
@@ -139,11 +96,11 @@ export class PageLinks {
 
   /** One file of a copy, as the gateway asks for it. Names are looked up in the record, never on the disk. */
   async serve(req, res, id, name) {
-    const link = await this.#load(id), index = link && link.expiresAt > this.now() ? link.files.indexOf(name) : -1;
+    const link = await this.#load(id), wanted = name.replace(/\/{2,}/g, '/').replace(/^\//, ''), index = link && link.expiresAt > this.now() ? link.files.findIndex(file => file.name === wanted) : -1;
     if (index < 0) { res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store', 'Access-Control-Allow-Origin': '*' }); return res.end('Not found'); }
-    const bytes = await readFile(join(this.dir, id, String(index)));
-    // The page's own origin is none at all: what it loads by script, and its fonts, need the permission to be read.
-    const type = previewType(name), headers = { 'Content-Type': !type.includes(';') || isUtf8(bytes) ? type : type.split(';')[0], 'Content-Security-Policy': SANDBOX, 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'private, no-cache', 'X-Content-Type-Options': 'nosniff', 'Accept-Ranges': 'bytes' };
+    const bytes = await readFile(join(this.dir, id, String(index))), { type } = link.files[index];
+    // The page's own origin is none at all: what it loads by script, and its fonts, need the permission to be read. No browser shows a PDF in a sandbox.
+    const headers = { 'Content-Type': type, ...(type === 'application/pdf' ? {} : { 'Content-Security-Policy': SANDBOX }), 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'private, no-cache', 'X-Content-Type-Options': 'nosniff', 'Accept-Ranges': 'bytes' };
     // Phones play a video only in ranges.
     const range = /^bytes=(\d*)-(\d*)$/.exec(String(req.headers.range || '').trim());
     if (range && (range[1] || range[2])) {
