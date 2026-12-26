@@ -179,8 +179,8 @@ test('share tab helpers: time left and the scope query', () => {
 
 test('a request body never reaches Home as a request of its own', async () => {
   // Home answers with what it took each request for; both sides keep their connections open.
-  const dir = await mkdtemp(join(tmpdir(), 'xxxxx-share-frame-')), seen = [];
-  const home = http.createServer(async (req, res) => { let body = ''; for await (const part of req) body += part; seen.push([req.method, req.url, body]); res.end('ok'); });
+  const dir = await mkdtemp(join(tmpdir(), 'xxxxx-share-frame-')), seen = [], marks = [];
+  const home = http.createServer(async (req, res) => { let body = ''; for await (const part of req) body += part; seen.push([req.method, req.url, body]); marks.push(req.headers['x-workbench-guest']); res.end('ok'); });
   await new Promise(resolve => home.listen(0, '127.0.0.1', resolve));
   const auth = await createAuthStore({ stateDir: dir }); await auth.setPassword('a long enough password');
   const gateway = createGateway({ config: { publicOrigin: 'https://xxxxx.example.com', homeUrl: `http://127.0.0.1:${home.address().port}` }, auth, readHomeToken: async () => 'home-token' });
@@ -199,5 +199,10 @@ test('a request body never reaches Home as a request of its own', async () => {
         const expected = ['GET', 'HEAD'].includes(method) ? '' : hidden, label = `${method} ${headers.join(' ')}`;
         assert.deepEqual(seen, [[method, '/api/first', expected], ['GET', '/api/first', '']], label);
       }
+    // Node keeps only the first 1000 headers of a request: neither the guest mark nor a length may fall behind them.
+    const filler = count => Array.from({ length: count }, (_, i) => `a${i}:`), share = `__Host-wb-share=${guest}`; seen.length = marks.length = 0;
+    for (const count of [990, 996, 997, 998, 1500]) assert.match(await raw('GET', share, filler(count), ''), /^HTTP\/1\.1 431 /, String(count));
+    assert.match(await raw('POST', `__Host-wb-access=${owner}`, [...filler(1000), `Content-Length: ${hidden.length}`], hidden), /^HTTP\/1\.1 431 /);
+    assert.deepEqual(seen, []); assert.match(await raw('GET', share, filler(150), ''), /^HTTP\/1\.1 200 /); assert.deepEqual(marks, ['1']);
   } finally { gateway.closeAllConnections(); gateway.close(); home.closeAllConnections(); home.close(); await rm(dir, { recursive: true, force: true }); }
 });
