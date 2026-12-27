@@ -54,7 +54,8 @@ const entities = value => value.replace(/&(?:amp|quot|apos|#(\d{1,7})|#x([0-9a-f
 });
 /** Only tags, styles and scripts can load local files. Ordinary text and comments are not requests to publish them. */
 function pageSources(html) {
-  const tags = /<!--|<([a-z][\w:-]*)\b[^<>]*>/gi, parts = [], scripts = [];
+  // A quoted value may hold a ">": alt="A -> B"
+  const tags = /<!--|<([a-z][\w:-]*)\b(?:(?:[^<>"']|"[^"]*"|'[^']*')*>|[^<>]*>)/gi, parts = [], scripts = [];
   const closes = new Map(['script', 'style', 'title', 'textarea'].map(name => [name, new RegExp('</' + name + '\\s*>', 'gi')]));
   // A standalone CSS fragment can precede the first tag in a saved snippet.
   if (/^\s*(?:url\(|@import\b)/i.test(html)) parts.push(html.split('<', 1)[0]);

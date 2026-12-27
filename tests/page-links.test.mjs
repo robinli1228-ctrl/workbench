@@ -48,6 +48,7 @@ test('what a page names: tags, sets, styles and strings, but no addresses elsewh
   assert.deepEqual(names('<p>reads "config/settings.json" and "src/a.js"</p><script>const F=[{file:"src/m0.js",shot:"shots/1.png"}];log(\'say "x.csv"\')</script>'), ['shots/1.png']);
   assert.deepEqual(names('<script>d3.csv("a.csv");x.open("GET", "b.json");import("./c.js");$.ajax({url:"d.json"});new Worker("e.js");img.src=item.path;x="<img src=\'"+n+".png\'>"</script><script type="module">import f from "./f.js";export{g}from"./g.js"</script>'), ['a.csv', 'b.json', './c.js', 'd.json', 'e.js', './f.js', './g.js']);
   assert.deepEqual(names('<meta http-equiv="refresh" content="0; url=html/index.html"><BODY BACKGROUND=bg.gif><a href="run.log">'), ['bg.gif', 'run.log', 'html/index.html']);
+  assert.deepEqual(names('<img alt="A -> B" src="flow.png"><a title=\'1 > 0\' href="b.html">x</a><img src="c.png" alt="x<y"><p title="open>it\'s <img src=d.png>'), ['flow.png', 'b.html', 'c.png', 'd.png']);
   assert.deepEqual(names('@import "b.css";a{background:url(c.png)} /* src="d.js" */', 'css'), ['c.png', 'b.css']);
   const started = Date.now(); references(`<img src="data:image/png;base64,${'A'.repeat(4e6)}">${'"'.repeat(2e4)}`); assert.ok(Date.now() - started < 3000, 'a large page with its images inside');
 });
