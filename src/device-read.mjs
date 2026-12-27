@@ -46,6 +46,9 @@ const characters=(bytes,limit)=>bytes.subarray(0,wholeCharacters(bytes,limit)).t
 const fail=code=>Object.assign(new Error(`device_read: ${code}`),{code});
 const within=(root,path)=>path===root||path.startsWith(root.endsWith(sep)?root:root+sep);
 
+/** The Worker's own root, determined before looking at a requested path. Reject raw devices and administrative shares. */
+export const wholeRoot=(path,rootOf=parse)=>{const {root}=rootOf(path);return /^\\\\(?:[?.]\\|localhost\\|127\.|\[?::1|[^\\]+\\[^\\]*\$)/i.test(root)?null:root||null;};
+
 /** A folder that is the filesystem root, the home folder or contains it would open everything; it is never readable. */
 let homeReal=null;
 async function tooWide(path){homeReal??=await realpath(homedir()).catch(()=>resolve(homedir()));return path===parse(path).root||within(path,homeReal);}
@@ -88,7 +91,8 @@ async function scopeOf({projectRoot=null,readRoots=[],denyRoots=[],scope=null},{
   const deny=[...denyRoots,...await Promise.all((scope?.deny||[]).filter(d=>typeof d==='string'&&isAbsolute(d)).map(d=>realpath(d).catch(()=>resolve(d))))];
   // Relative paths start only at the folder Home names as the base; without one, paths must be absolute.
   const base=scope?.base?await realpath(scope.base).catch(()=>null):null;
-  if(scope?.all)return {roots:[parse(resolve('/')).root],project:base,denyRoots:deny};
+  // A requested drive or network share cannot grant itself access. Other folders need a separately granted scope.
+  if(scope?.all)return {roots:[wholeRoot(resolve('/'))].filter(Boolean),project:base,denyRoots:deny};
   const folders=scope?scope.roots||[]:projectRoot?[projectRoot]:[],roots=[];
   for(const folder of folders){const real=await realpath(folder).catch(()=>null);if(real&&!await tooWide(real))roots.push(real);}
   if(!scope&&projectRoot&&!roots.length)throw fail('outside_allowed_folders');
@@ -183,14 +187,8 @@ async function matchLines(read,size,match,tail){
   return {mode:'match',match,lines:picked.length,matches:total,scannedFrom:start,...(partial?{partial:true,scannedTo:position}:{}),...(cut?{lineCut:true}:{}),content:picked.join('\n')};
 }
 
-/**
- * A text page of one file: the last `tail` lines (within the last 512 KiB), the lines containing `match` anywhere in the
- * file (matchLines), or `limit` bytes from `offset`. A file whose first 8 KiB hold a NUL byte is binary and refused
- * whatever text page is asked for; `raw` pages carry any file's bytes (base64) for a copy.
- */
-export async function deviceRead(options){
-  const {tail,offset,limit,match,raw}=options;
-  if(match!==undefined&&(typeof match!=='string'||!match||match.length>200))throw fail('invalid_match');
+/** The file at a path of the scope, opened: {handle, target, info}. The caller closes it. */
+export async function openDeviceFile(options){
   const {target,check}=await locate(options,options.path);
   // No link is followed and nothing blocks (a FIFO swapped in); the opened file must be the regular file that was checked.
   const handle=await open(target,constants.O_RDONLY|(constants.O_NOFOLLOW??0)|(constants.O_NONBLOCK??0)).catch(e=>{throw fail(e.code==='ENOENT'?'not_found':'unreadable');});
@@ -199,6 +197,20 @@ export async function deviceRead(options){
     const again=await realpath(target).catch(()=>null),now=again&&await stat(again).catch(()=>null);
     if(again!==target||!now||now.ino!==info.ino||now.dev!==info.dev)throw fail('changed_while_reading');
     check(again);
+    return {handle,target,info};
+  }catch(error){await handle.close().catch(()=>{});throw error;}
+}
+
+/**
+ * A text page of one file: the last `tail` lines (within the last 512 KiB), the lines containing `match` anywhere in the
+ * file (matchLines), or `limit` bytes from `offset`. A file whose first 8 KiB hold a NUL byte is binary and refused
+ * whatever text page is asked for; `raw` pages carry any file's bytes (base64) for a copy.
+ */
+export async function deviceRead(options){
+  const {tail,offset,limit,match,raw}=options;
+  if(match!==undefined&&(typeof match!=='string'||!match||match.length>200))throw fail('invalid_match');
+  const {handle,target,info}=await openDeviceFile(options);
+  try{
     const read=async(start,length)=>{const buffer=Buffer.alloc(length),{bytesRead}=await handle.read(buffer,0,length,start);return buffer.subarray(0,bytesRead);};
     const common={path:target,size:info.size,modifiedAt:info.mtime.toISOString()};
     // A copy (wb device read with "to") takes the bytes as they are, any kind of file, one page at a time.

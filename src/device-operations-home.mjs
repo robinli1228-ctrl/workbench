@@ -6,6 +6,7 @@ import {tr} from './i18n.mjs';
  * wb device ls / read / write / run for roles and Sessions-page CLIs: the device's levels in the project or session
  * settings decide the scope the Worker gets (src/device-access.mjs). At most two file requests and two commands per device
  * run at a time; writes and copies go in 48 KB parts, so a slow link keeps carrying the chat's own messages between them.
+ * `sendFile` takes a file to the user's WeChat (src/assistant-files.mjs); it has places of its own, as an upload may take long.
  * Text writes take at most 1 MB; whole files copied either way (read with "to", write with "file") at most 10 MB, as bytes.
  */
 export const DEVICE_PART_BYTES=48*1024;
@@ -27,10 +28,10 @@ export function createDeviceOperations({db,online,query,data,runWaitMs=15000}){
     try{return await work();}
     finally{const next=entry.waiting.shift();if(next)next();else{entry.busy--;if(!entry.busy)slots.delete(key);}}
   }
-  return async function deviceOperation(b,{owner,projectId=null,folder=null,usage,keys,route=null}){
+  return async function deviceOperation(b,{owner,projectId=null,folder=null,usage,keys,route=null,sendFile=null}){
     // Each kind has its own endpoint (body size and waiting time differ): read for ls and read, write, run.
     if(route&&route!==(['write','run'].includes(b.action)?b.action:'read'))throw new Error(usage);
-    const allowed=[...keys,'action','device','path','tail','offset','limit','match','depth','name','content','append','data','download','delete','moveTo','command','cwd','timeout'];
+    const allowed=[...keys,'action','device','path','tail','offset','limit','match','depth','name','content','append','data','download','delete','moveTo','command','cwd','timeout','send'];
     // ls without a device lists the devices and what this caller may do on each, so a model never has to guess names.
     if(b.action==='ls'&&(b.device===undefined||b.device==='')&&Object.keys(b).every(k=>[...keys,'action','device'].includes(k)))return {devices:deviceAccessList(db,owner,{projectId,folder,online})};
     if(Object.keys(b).some(k=>!allowed.includes(k))||!['ls','read','write','run'].includes(b.action)||typeof b.device!=='string'||!b.device.trim())throw new Error(usage);
@@ -43,7 +44,7 @@ export function createDeviceOperations({db,online,query,data,runWaitMs=15000}){
     const version=worker.capabilities?.deviceRead||0;
     // Commands, copies, deletes and moves need a Worker that knows them.
     const newer=b.action==='run'||b.download===true||b.data!==undefined||b.delete!==undefined||b.moveTo!==undefined;
-    if(version<3||newer&&version<4)throw new Error(tr('wbCli.deviceUpgrade',{device:label}));
+    if(version<3||newer&&version<4||b.send!==undefined&&!worker.capabilities?.deviceSend)throw new Error(tr('wbCli.deviceUpgrade',{device:label}));
     const levels=deviceAccessFor(owner,worker.id),at=typeof folder==='function'?folder(worker.id):folder;
     const target={nodeId:worker.id,...(projectId?{projectId}:{})};
     if(b.action==='run'){
@@ -57,12 +58,18 @@ export function createDeviceOperations({db,online,query,data,runWaitMs=15000}){
         {wait:runWaitMs,busy:()=>new Error(tr('wbCli.deviceRunBusy',{device:label}))});
     }
     const write=b.action==='write';
-    if(['content','append','data','delete','moveTo','command','cwd','timeout'].some(k=>!write&&b[k]!==undefined)||['command','cwd','timeout','download'].some(k=>write&&b[k]!==undefined))throw new Error(usage);
+    if(['content','append','data','delete','moveTo','command','cwd','timeout'].some(k=>!write&&b[k]!==undefined)||['command','cwd','timeout','download','send'].some(k=>write&&b[k]!==undefined))throw new Error(usage);
     const level=levels[write?'write':'read'];
     const scope=deviceScope(db,level,{projectId,nodeId:worker.id,folder:at});
     if(!scope)throw new Error(tr(write?'wbCli.deviceWriteDenied':'wbCli.deviceReadDenied',{device:label}));
     // Home's own data stays out on the machine Home runs on, whatever kind its Worker reports (elsewhere the path is harmless).
     scope.deny=[data];
+    if(b.send!==undefined){
+      // To the user's WeChat, for the assistant only; as a picture or video by its content, or "file" for the original as it is.
+      if(!sendFile)throw new Error(tr('assistant.only'));
+      if(b.action!=='read'||![true,'file'].includes(b.send)||typeof b.path!=='string'||!b.path||Object.keys(b).some(k=>!['action','device','path','send',...keys].includes(k)))throw new Error(usage);
+      return sendFile({nodeId:worker.id,device:label,scope,path:b.path,as:b.send==='file'?'file':null,slot:work=>slot(`${worker.id}:send`,work)});
+    }
     if(!write&&b.download===true){
       // A whole file as bytes, page by page; it must not change between pages.
       if(b.action!=='read'||['tail','offset','limit','match'].some(k=>b[k]!==undefined))throw new Error(usage);

@@ -1,11 +1,12 @@
 // wb device ls/read on the Worker: read-only, inside the project folder or the owner's WORKER_READ_ROOTS, through
 // realpath (links cannot lead outside), secret-looking names refused, bounded text pages.
 import test from 'node:test';
+import {win32} from 'node:path';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, writeFile, symlink, rm, realpath } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, delimiter } from 'node:path';
-import { deviceList, deviceRead, readRootsFrom, DEVICE_READ_LIMITS } from '../src/device-read.mjs';
+import { deviceList, deviceRead, readRootsFrom, DEVICE_READ_LIMITS ,wholeRoot} from '../src/device-read.mjs';
 
 async function layout(t) {
   const base = await mkdtemp(join(tmpdir(), 'device-read-'));
@@ -146,4 +147,10 @@ test('without a project (Sessions-page caller) only the owner-opened folders are
   assert.equal(await code(join(project, 'logs', 'app.log')), 'outside_allowed_folders', 'the project folder is not opened to Sessions-page callers');
   assert.equal(await code(join(logs, 'service.log'), []), 'no_readable_folders');
   await assert.rejects(deviceList({ projectRoot: null, readRoots: [] }), e => e.code === 'no_readable_folders');
+});
+
+test('the whole device is every drive and share, not raw disks or a way back over the network', () => {
+  const root=path=>wholeRoot(path,win32.parse);
+  assert.deepEqual([root('C:\\Users\\a.txt'),root('D:\\video\\a.mp4'),root('\\\\nas\\photo\\a.jpg'),wholeRoot('/srv/a')],['C:\\','D:\\','\\\\nas\\photo\\','/']);
+  for(const path of ['\\\\.\\PhysicalDrive0\\x','\\\\?\\C:\\Users\\a','\\\\localhost\\share\\a','\\\\127.0.0.1\\share\\a','\\\\pc\\C$\\Users\\a'])assert.equal(root(path),null,path);
 });

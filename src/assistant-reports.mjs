@@ -5,7 +5,7 @@ import { cliUnavailable } from './cli-availability.mjs';
 import { reservedTerminalSlots } from './device-capacity.mjs';
 import { plainLine } from './push-notifications.mjs';
 import { ATTACHMENT_COUNT } from './attachments.mjs';
-import { ASSISTANT_PROJECT_ID, ASSISTANT_ROLE_ID, MATTERS, continuedRun, originOf, pageScript, relayId } from './assistant-matters.mjs';
+import { ASSISTANT_PROJECT_ID, ASSISTANT_ROLE_ID, FILE_NOTICE, MATTERS, continuedRun, originOf, pageScript, relayId } from './assistant-matters.mjs';
 
 /**
  * What the assistant tells the user without being asked, and how an answer finds its way back.
@@ -363,11 +363,16 @@ export class AssistantReports {
   }
 
   // --- To WeChat -------------------------------------------------------------------------------------------------------
-  #say(state, id, text, kind, { internal = false } = {}) { this.rooms.assistantNotice({ id, text, internal }); state.outbox.push({ id, kind }); }
+  #say(state, id, text, kind, { internal = false, about = null } = {}) {
+    this.rooms.assistantNotice({ id, text, internal, about });
+    state.outbox.push({ id, kind, ...(about === FILE_NOTICE ? { boundAt: this.channel.view().boundAt } : {}) });
+  }
+  /** Tells the user something outside a turn, in WeChat while it is bound. */
+  say(text, about = null) { this.#saySoon(text, this.active(), about); }
   /** Says something outside a tick (an answer that did not work). */
-  #saySoon(text, wechat) {
+  #saySoon(text, wechat, about = null) {
     const id = `notice-${randomUUID()}`, state = this.#state();
-    if (wechat) this.#say(state, id, text, 'reply'); else this.rooms.assistantNotice({ id, text });
+    if (wechat) this.#say(state, id, text, 'reply', { about }); else this.rooms.assistantNotice({ id, text, about });
     this.db.put(STATE, state); this.change(); void this.#send();
   }
   #send() { return this.sending ||= this.#drain().catch(error => this.#fault(error)).finally(() => { this.sending = null; }); }
@@ -376,6 +381,7 @@ export class AssistantReports {
   async #drain() {
     for (let entry; (entry = this.#state().outbox.find(item => !item.failed));) {
       const text = await this.#text(entry.id);
+      if (entry.boundAt && entry.boundAt !== this.channel.view().boundAt) { this.#entry(entry.id, null); continue; }
       const result = text ? await this.channel.send(text, { ref: entry.id }) : { delivered: true };
       this.#entry(entry.id, result.delivered ? null : { ...entry, failed: true, at: this.now().toISOString() });
       if (!result.delivered) this.notify({ kind: entry.kind, projectId: ASSISTANT_PROJECT_ID, conversationId: ASSISTANT_PROJECT_ID, role: '', text });
@@ -388,12 +394,15 @@ export class AssistantReports {
   }
   /** WeChat takes messages again once the user wrote: what it refused before goes out as one, each question by itself so that a quote names it. */
   async #catchUp() {
-    const missed = this.#state().outbox.filter(item => item.failed); if (!missed.length) return;
+    const binding = this.channel.view().boundAt;
+    const missed = this.#state().outbox.filter(item => item.failed && (!item.boundAt || item.boundAt === binding));
+    if (!missed.length) return;
     // A question answered meanwhile is not asked again; one the rules settled is news in its report.
     const asked = item => [...this.#matters().values()].filter(m => m.noticeId === item.id && m.kind === 'question' && m.by !== 'rules'), news = missed.filter(item => !asked(item).length);
     for (const item of missed) if (!news.includes(item) && !asked(item).some(m => m.status === 'waiting')) this.#entry(item.id, null);
     for (const group of [news, ...missed.filter(item => asked(item).some(m => m.status === 'waiting')).map(item => [item])]) {
       const texts = (await Promise.all(group.map(item => this.#text(item.id)))).filter(Boolean);
+      if (this.channel.view().boundAt !== binding) return;
       if (texts.length && !(await this.channel.send(texts.join('\n\n'), { ref: group.length === 1 ? group[0].id : null })).delivered) return;
       for (const item of group) this.#entry(item.id, null);
     }
@@ -470,7 +479,8 @@ export class AssistantReports {
         // A bare letter answers the only open question, and only while that is the last thing the assistant said.
         if (quote) return null;
         targets = questions.filter(m => m.status === 'waiting');
-        const last = this.db.latestConversationMessageId(ASSISTANT_PROJECT_ID, ASSISTANT_PROJECT_ID, { visibleOnly: true }), said = this.db.get('roomMessages', last || '')?.createdAt || '';
+        // A file that arrived meanwhile is nothing the assistant said.
+        const last = this.db.latestConversationMessageId(ASSISTANT_PROJECT_ID, ASSISTANT_PROJECT_ID, { visibleOnly: true, except: FILE_NOTICE }), said = this.db.get('roomMessages', last || '')?.createdAt || '';
         if (!targets.some(m => seen(m) && (m.noticeId === last || isOwn(m) && said <= m.toldAt))) return null;
       }
       const open = targets.filter(m => m.status === 'waiting');

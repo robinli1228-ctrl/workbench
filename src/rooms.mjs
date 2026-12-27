@@ -133,9 +133,9 @@ export class Rooms {
   }
 
   /** What the platform says for the assistant in its conversation without a turn (a question of a role, a report in the fixed form). */
-  assistantNotice({id,text,internal=false}) {
+  assistantNotice({id,text,internal=false,about=null}) {
     const role=this.db.get('roles',ASSISTANT_ROLE_ID),projectId=role.projectId;
-    const message=this.db.put('roomMessages',{id,projectId,conversationId:projectId,sender:'agent',senderName:role.name,roleId:role.id,kind:'assistant_notice',text,replyToId:null,taskIds:[],...(internal?{visibility:'internal'}:{}),createdAt:now()});
+    const message=this.db.put('roomMessages',{id,projectId,conversationId:projectId,sender:'agent',senderName:role.name,roleId:role.id,kind:'assistant_notice',text,replyToId:null,taskIds:[],...(internal?{visibility:'internal'}:{}),...(about?{about}:{}),createdAt:now()});
     this.touch(projectId,projectId);return message;
   }
   /** What the user said there that needs no turn: an answer a rule placed, or a message no turn could take. */

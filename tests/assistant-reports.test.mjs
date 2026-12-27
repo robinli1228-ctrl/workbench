@@ -105,6 +105,9 @@ test('a card answered on the page is not asked, nor one in a chat the user has o
   e.rooms.assistantNotice({ id: 'later', text: 'Shall I do A or B?' });
   await e.say('A'); assert.equal(e.answered.length, 0);
   assert.equal(e.db.chatTasks().filter(t => t.projectId === ASSISTANT_PROJECT_ID).length, 1, 'the assistant reads it instead');
+  // A file that arrives in WeChat meanwhile is nothing it said.
+  const other = await env(); other.card('q1', 'p1', [keep]); await other.pass(3); await other.pass(9); other.rooms.assistantNotice({ id: 'sent-1', about: 'file', text: 'Sent to WeChat: a.mp4' }); other.reports.say('b.mp4 did not get through', 'file'); await other.reports.sending;
+  assert.match(other.sent.at(-1).text, /b\.mp4/); await other.say('B'); assert.deepEqual(other.answered, [['q1', { keep: ['Forever'] }]]);
 });
 
 test('several questions on one card, a session question, and a password', async () => {
