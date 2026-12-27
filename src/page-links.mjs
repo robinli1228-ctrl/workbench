@@ -71,7 +71,7 @@ export class PageLinks {
       const link = await this.access.shares('create', { scope: { kind: 'page', page: id, file: name, title: name.slice(0, 120) }, mode: 'ro', ttlMs: DAYS * 86400000 });
       await this.#save({ id, share: link.id, nodeId, paths: [...new Set([path, page.path])], expiresAt: link.expiresAt, files: kept.map(([place, { type }]) => ({ name: place, type })) });
       // The names are told, so that the assistant sees what the link publishes.
-      return { device, path, url: link.url, expiresAt: new Date(link.expiresAt).toISOString(), files: kept.length, ...(kept.length > 1 ? { with: kept.slice(1, 31).map(([place]) => place) } : {}), ...(missing.length ? { missing: missing.slice(0, 20), missingCount: missing.length } : {}) };
+      return { device, path, url: link.url, expiresAt: new Date(link.expiresAt).toISOString(), files: kept.length, ...(kept.length > 1 ? { with: kept.slice(1).map(([place]) => place) } : {}), ...(missing.length ? { missing: missing.slice(0, 20), missingCount: missing.length } : {}) };
     } catch (error) { await rm(own, { recursive: true, force: true }); throw error; }
   }
   /** Ends every link to that page. */
