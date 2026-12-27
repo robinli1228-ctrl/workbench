@@ -28,10 +28,10 @@ export function createDeviceOperations({db,online,query,data,runWaitMs=15000}){
     try{return await work();}
     finally{const next=entry.waiting.shift();if(next)next();else{entry.busy--;if(!entry.busy)slots.delete(key);}}
   }
-  return async function deviceOperation(b,{owner,projectId=null,folder=null,usage,keys,route=null,sendFile=null}){
+  return async function deviceOperation(b,{owner,projectId=null,folder=null,usage,keys,route=null,sendFile=null,pageLinks=null}){
     // Each kind has its own endpoint (body size and waiting time differ): read for ls and read, write, run.
     if(route&&route!==(['write','run'].includes(b.action)?b.action:'read'))throw new Error(usage);
-    const allowed=[...keys,'action','device','path','tail','offset','limit','match','depth','name','content','append','data','download','delete','moveTo','command','cwd','timeout','send'];
+    const allowed=[...keys,'action','device','path','tail','offset','limit','match','depth','name','content','append','data','download','delete','moveTo','command','cwd','timeout','send','link'];
     // ls without a device lists the devices and what this caller may do on each, so a model never has to guess names.
     if(b.action==='ls'&&(b.device===undefined||b.device==='')&&Object.keys(b).every(k=>[...keys,'action','device'].includes(k)))return {devices:deviceAccessList(db,owner,{projectId,folder,online})};
     if(Object.keys(b).some(k=>!allowed.includes(k))||!['ls','read','write','run'].includes(b.action)||typeof b.device!=='string'||!b.device.trim())throw new Error(usage);
@@ -40,10 +40,12 @@ export function createDeviceOperations({db,online,query,data,runWaitMs=15000}){
     if(named.length>1)throw new Error(tr('wbCli.deviceAmbiguous',{device:name,ids:named.map(w=>w.id).join(', ')}));
     if(!worker)throw new Error(tr('wbCli.deviceUnknown',{device:name,devices:devices.map(w=>w.name||w.id).join(', ')||'-'}));
     const label=worker.name||worker.id;
+    // A link to a page can be ended with its device away.
+    if(b.action==='read'&&b.link===false&&pageLinks&&typeof b.path==='string')return pageLinks.revoke({nodeId:worker.id,device:label,path:b.path});
     if(!online(worker.id))throw new Error(tr('wbCli.deviceOffline',{device:label}));
     const version=worker.capabilities?.deviceRead||0;
     // Commands, copies, deletes and moves need a Worker that knows them.
-    const newer=b.action==='run'||b.download===true||b.data!==undefined||b.delete!==undefined||b.moveTo!==undefined;
+    const newer=b.action==='run'||b.download===true||b.link!==undefined||b.data!==undefined||b.delete!==undefined||b.moveTo!==undefined;
     if(version<3||newer&&version<4||b.send!==undefined&&!worker.capabilities?.deviceSend)throw new Error(tr('wbCli.deviceUpgrade',{device:label}));
     const levels=deviceAccessFor(owner,worker.id),at=typeof folder==='function'?folder(worker.id):folder;
     const target={nodeId:worker.id,...(projectId?{projectId}:{})};
@@ -58,7 +60,7 @@ export function createDeviceOperations({db,online,query,data,runWaitMs=15000}){
         {wait:runWaitMs,busy:()=>new Error(tr('wbCli.deviceRunBusy',{device:label}))});
     }
     const write=b.action==='write';
-    if(['content','append','data','delete','moveTo','command','cwd','timeout'].some(k=>!write&&b[k]!==undefined)||['command','cwd','timeout','download','send'].some(k=>write&&b[k]!==undefined))throw new Error(usage);
+    if(['content','append','data','delete','moveTo','command','cwd','timeout'].some(k=>!write&&b[k]!==undefined)||['command','cwd','timeout','download','send','link'].some(k=>write&&b[k]!==undefined))throw new Error(usage);
     const level=levels[write?'write':'read'];
     const scope=deviceScope(db,level,{projectId,nodeId:worker.id,folder:at});
     if(!scope)throw new Error(tr(write?'wbCli.deviceWriteDenied':'wbCli.deviceReadDenied',{device:label}));
@@ -70,23 +72,30 @@ export function createDeviceOperations({db,online,query,data,runWaitMs=15000}){
       if(b.action!=='read'||![true,'file'].includes(b.send)||typeof b.path!=='string'||!b.path||Object.keys(b).some(k=>!['action','device','path','send',...keys].includes(k)))throw new Error(usage);
       return sendFile({nodeId:worker.id,device:label,scope,path:b.path,as:b.send==='file'?'file':null,slot:work=>slot(`${worker.id}:send`,work)});
     }
+    // A whole file as bytes, page by page; it must not change between pages.
+    const copy=path=>slot(worker.id,async()=>{
+      const chunks=[];let first=null,offset=0;
+      for(;;){
+        const page=await query(target,'device_read',{scope,path,raw:true,offset,limit:DEVICE_PART_BYTES},15000);
+        if(!first){first=page;if(page.size>DEVICE_COPY_BYTES)throw new Error(tr('wbCli.deviceCopyTooLarge'));}
+        else if(page.size!==first.size||page.modifiedAt!==first.modifiedAt||page.path!==first.path)throw new Error('device_read: changed_while_reading');
+        chunks.push(Buffer.from(page.data||'','base64'));
+        if(page.nextOffset===null||page.nextOffset===undefined)break;
+        offset=page.nextOffset;
+      }
+      const bytes=Buffer.concat(chunks);
+      if(bytes.length!==first.size)throw new Error('device_read: changed_while_reading');
+      return {device:label,level,path:first.path,size:first.size,modifiedAt:first.modifiedAt,data:bytes.toString('base64')};
+    });
+    if(b.link!==undefined){
+      // A copy of an HTML page behind a link the phone can open, for the assistant only.
+      if(!pageLinks)throw new Error(tr('assistant.only'));
+      if(b.action!=='read'||b.link!==true||typeof b.path!=='string'||!b.path||Object.keys(b).some(k=>!['action','device','path','link',...keys].includes(k)))throw new Error(usage);
+      return pageLinks.create({nodeId:worker.id,device:label,path:b.path,read:copy});
+    }
     if(!write&&b.download===true){
-      // A whole file as bytes, page by page; it must not change between pages.
       if(b.action!=='read'||['tail','offset','limit','match'].some(k=>b[k]!==undefined))throw new Error(usage);
-      return slot(worker.id,async()=>{
-        const chunks=[];let first=null,offset=0;
-        for(;;){
-          const page=await query(target,'device_read',{scope,path:b.path,raw:true,offset,limit:DEVICE_PART_BYTES},15000);
-          if(!first){first=page;if(page.size>DEVICE_COPY_BYTES)throw new Error(tr('wbCli.deviceCopyTooLarge'));}
-          else if(page.size!==first.size||page.modifiedAt!==first.modifiedAt||page.path!==first.path)throw new Error('device_read: changed_while_reading');
-          chunks.push(Buffer.from(page.data||'','base64'));
-          if(page.nextOffset===null||page.nextOffset===undefined)break;
-          offset=page.nextOffset;
-        }
-        const bytes=Buffer.concat(chunks);
-        if(bytes.length!==first.size)throw new Error('device_read: changed_while_reading');
-        return {device:label,level,path:first.path,size:first.size,modifiedAt:first.modifiedAt,data:bytes.toString('base64')};
-      });
+      return copy(b.path);
     }
     if(!write)return slot(worker.id,async()=>({device:label,level,...await query(target,'device_read',{...pick(b,['path','tail','offset','limit','match','depth','name']),scope,list:b.action==='ls'},15000)}));
     if(b.delete!==undefined||b.moveTo!==undefined){

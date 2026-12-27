@@ -34,7 +34,7 @@ const PREVIEW_TYPES={html:'text/html; charset=utf-8',htm:'text/html; charset=utf
   mjs:'text/javascript; charset=utf-8',json:'application/json; charset=utf-8',map:'application/json; charset=utf-8',txt:'text/plain; charset=utf-8',xml:'application/xml',
   png:'image/png',jpg:'image/jpeg',jpeg:'image/jpeg',gif:'image/gif',webp:'image/webp',avif:'image/avif',ico:'image/x-icon',
   woff:'font/woff',woff2:'font/woff2',ttf:'font/ttf',otf:'font/otf',wasm:'application/wasm',mp4:'video/mp4',webm:'video/webm',mp3:'audio/mpeg',wav:'audio/wav'};
-const previewType=(name,sniffed)=>PREVIEW_TYPES[String(name||'').split('.').at(-1).toLowerCase()]||(sniffed&&sniffed!=='application/octet-stream'?sniffed:'application/octet-stream');
+export const previewType=(name,sniffed)=>PREVIEW_TYPES[String(name||'').split('.').at(-1).toLowerCase()]||(sniffed&&sniffed!=='application/octet-stream'?sniffed:'application/octet-stream');
 const STATUS={media_idle:504,media_interrupted:502,source_offline:503,worker_upgrade:501,media_missing:404,file_changed:409,media_busy:503,media_timeout:504,media_ticket_invalid:401,invalid_media_path:400,media_not_file:400};
 const failure=(code,detail='')=>Object.assign(new Error(detail||code),{code,status:STATUS[code]||400});
 const codeOf=error=>error?.code||String(error?.message||'').split(':')[0].trim()||'media_failed';

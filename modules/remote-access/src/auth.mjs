@@ -18,9 +18,11 @@ function checkState(value) {
   for (const [id, entry] of Object.entries(value.sessions)) {
     if (!/^[a-f0-9]{64}$/.test(id) || !Number.isSafeInteger(entry?.expiresAt)) throw new Error('登录状态损坏');
   }
-  if (value.shares !== undefined && (!value.shares || Array.isArray(value.shares) || typeof value.shares !== 'object')) throw new Error('分享状态损坏');
-  for (const [id, entry] of Object.entries(value.shares || {})) {
-    if (!/^[a-f0-9]{16}$/.test(id) || !shareToken.test(entry?.token) || !Number.isSafeInteger(entry?.expiresAt) || !['ro', 'rw'].includes(entry?.mode) || !entry?.scope || typeof entry.scope !== 'object') throw new Error('分享状态损坏');
+  for (const kind of ['shares', 'pages']) {
+    if (value[kind] !== undefined && (!value[kind] || Array.isArray(value[kind]) || typeof value[kind] !== 'object')) throw new Error('分享状态损坏');
+    for (const [id, entry] of Object.entries(value[kind] || {})) {
+      if (!/^[a-f0-9]{16}$/.test(id) || !shareToken.test(entry?.token) || !Number.isSafeInteger(entry?.expiresAt) || !['ro', 'rw'].includes(entry?.mode) || !entry?.scope || typeof entry.scope !== 'object') throw new Error('分享状态损坏');
+    }
   }
   return value;
 }
@@ -44,6 +46,16 @@ export async function createAuthStore({ stateDir, now = Date.now }) {
     return result;
   }
 
+  async function verifyIn(kind, token) {
+    await queue;
+    if (typeof token !== 'string' || !shareToken.test(token)) return null;
+    for (const [id, entry] of Object.entries(state[kind] || {})) {
+      if (entry.token.length === token.length && timingSafeEqual(Buffer.from(entry.token), Buffer.from(token)))
+        return entry.expiresAt > now() ? { id: `share:${id}`, expiresAt: entry.expiresAt, share: { id, mode: entry.mode, scope: entry.scope, expiresAt: entry.expiresAt } } : null;
+    }
+    return null;
+  }
+
   return {
     events,
     configured: () => state.password !== null,
@@ -54,7 +66,7 @@ export async function createAuthStore({ stateDir, now = Date.now }) {
         const salt = randomBytes(16).toString('hex');
         const hash = (await derive(password, salt, 64)).toString('hex');
         // 改密码是一次全面重置：登录和分享链接一起失效。
-        await persist({ version: 1, password: { salt, hash }, sessions: {}, shares: {} });
+        await persist({ version: 1, password: { salt, hash }, sessions: {}, shares: {}, pages: {} });
         events.emit('revoke', null);
       });
     },
@@ -89,15 +101,9 @@ export async function createAuthStore({ stateDir, now = Date.now }) {
       return entry && entry.expiresAt > now() ? { id, expiresAt: entry.expiresAt } : null;
     },
     /** 分享会话：链接本身就是凭据（不需要密码），带范围、权限和固定到期时间；网关以 share:<编号> 跟踪它的连接。 */
-    async verifyShare(token) {
-      await queue;
-      if (typeof token !== 'string' || !shareToken.test(token)) return null;
-      for (const [id, entry] of Object.entries(state.shares || {})) {
-        if (entry.token.length === token.length && timingSafeEqual(Buffer.from(entry.token), Buffer.from(token)))
-          return entry.expiresAt > now() ? { id: `share:${id}`, expiresAt: entry.expiresAt, share: { id, mode: entry.mode, scope: entry.scope, expiresAt: entry.expiresAt } } : null;
-      }
-      return null;
-    },
+    verifyShare: token => verifyIn('shares', token),
+    /** 单页分享单独存放：它的令牌只能打开那一页，换成 Cookie 或换回旧版网关都不算登录。 */
+    verifyPage: token => verifyIn('pages', token),
     /** 有效的分享（已过期的不列出），令牌一并返回，方便随时再复制链接。 */
     listShares() {
       return Object.entries(state.shares || {}).filter(([, entry]) => entry.expiresAt > now())
@@ -108,11 +114,12 @@ export async function createAuthStore({ stateDir, now = Date.now }) {
       if (!['ro', 'rw'].includes(mode) || !Number.isSafeInteger(ttlMs) || ttlMs <= 0 || ttlMs > SHARE_MAX_MS) throw Object.assign(new Error('分享参数无效'), { status: 400 });
       if (!scope || typeof scope !== 'object' || Array.isArray(scope) || JSON.stringify(scope).length > 2048) throw Object.assign(new Error('分享范围无效'), { status: 400 });
       return serialize(async () => {
-        const shares = Object.fromEntries(Object.entries(state.shares || {}).filter(([, entry]) => entry.expiresAt > now()));
+        const kind = scope.kind === 'page' ? 'pages' : 'shares';
+        const shares = Object.fromEntries(Object.entries(state[kind] || {}).filter(([, entry]) => entry.expiresAt > now()));
         if (Object.keys(shares).length >= maxShares) throw Object.assign(new Error('有效分享过多，请先让不用的链接失效'), { status: 429 });
         const id = randomBytes(8).toString('hex'), token = randomBytes(32).toString('base64url'), createdAt = now();
         shares[id] = { token, mode, scope, createdAt, expiresAt: createdAt + ttlMs };
-        await persist({ ...state, shares });
+        await persist({ ...state, [kind]: shares });
         return { id, token, mode, scope, createdAt, expiresAt: createdAt + ttlMs };
       });
     },
@@ -120,9 +127,10 @@ export async function createAuthStore({ stateDir, now = Date.now }) {
     async revokeShare(id) {
       if (typeof id !== 'string' || !/^[a-f0-9]{16}$/.test(id)) return false;
       return serialize(async () => {
-        if (!state.shares?.[id]) return false;
-        const shares = { ...state.shares }; delete shares[id];
-        await persist({ ...state, shares });
+        const kind = ['shares', 'pages'].find(name => state[name]?.[id]);
+        if (!kind) return false;
+        const shares = { ...state[kind] }; delete shares[id];
+        await persist({ ...state, [kind]: shares });
         events.emit('revoke', `share:${id}`);
         return true;
       });

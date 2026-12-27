@@ -71,6 +71,7 @@ import { ProjectAdmin } from './project-admin.mjs';
 import { DeviceAdmin } from './device-admin.mjs';
 import { WechatChannel } from './wechat-channel.mjs';
 import { AssistantFiles } from './assistant-files.mjs';
+import { PageLinks } from './page-links.mjs';
 import { AssistantReports } from './assistant-reports.mjs';
 import { AssistantActions } from './assistant-actions.mjs';
 import { PlatformAssistant, isAssistantRun, namesAssistant, withoutAssistant, ASSISTANT_PROJECT_ID, ASSISTANT_ROLE_ID } from './platform-assistant.mjs';
@@ -329,6 +330,7 @@ assistantReports = new AssistantReports({db,rooms,channel:wechat,online,change:(
   // What the user sends in WeChat becomes an attachment of the assistant's conversation, like an upload on the page.
   saveMedia:items=>Promise.all(items.map(async item=>{const {name,bytes}=await wechat.media(item);return (await attachments.upload(ASSISTANT_PROJECT_ID,Object.assign(Readable.from([bytes]),{headers:{'x-file-name':encodeURIComponent(name)}}))).id;}))});
 const assistantFiles = new AssistantFiles({db,rooms,channel:wechat,query:workerQuery,say:(text,about)=>assistantReports.say(text,about),change:()=>change()});
+const pageLinks = new PageLinks({dir:join(data,'page-links'),access:remoteAccessSettings});
 /** A request of the page to this Home, for what the user has the assistant do: the same checks, queue and refresh. */
 async function pageRequest(method,path,input){
   const response=await fetch(`http://${['0.0.0.0','::',''].includes(host)?'127.0.0.1':host.includes(':')?`[${host}]`:host}:${port}${path}`,{method,headers:{...(input===undefined?{}:{'content-type':'application/json'}),...(apiToken?{authorization:`Bearer ${apiToken}`}:{})},body:input===undefined?undefined:JSON.stringify(input),signal:AbortSignal.timeout(60000)});
@@ -1548,7 +1550,7 @@ const server = http.createServer(async (req, res) => {
         if (/^\/api\/agent\/device-(?:read|write|run)$/.test(pathname)) {
           // A role reads and writes another device's files as far as the project's settings allow on that device.
           return json(res,await deviceOperation(b,{owner:db.get('projects',run.projectId),projectId:run.projectId,usage:tr('wbCli.deviceUsage'),keys:['runId'],route:pathname.split('-').pop(),
-            sendFile:isAssistantRun(run)?file=>assistantFiles.send(run,file):null}));
+            ...(isAssistantRun(run)?{sendFile:file=>assistantFiles.send(run,file),pageLinks}:{})}));
         }
         if (pathname === '/api/agent/conversation/summary') return json(res,new SessionTools(readView).chatSummary(run,b));
         if (pathname === '/api/agent/platform-relay') {
@@ -2056,6 +2058,8 @@ const server = http.createServer(async (req, res) => {
         for (const ws of sockets.values()) send(ws, { type: 'language', language });
         change(); return json(res, { language });
       }
+      // A copied HTML page behind a share link of its own; the gateway asks for its files here (page-links.mjs).
+      if ((m = pathname.match(/^\/api\/page-links\/([a-f0-9-]{36})\/(.+)$/)) && ['GET','HEAD'].includes(req.method)) return await pageLinks.serve(req, res, m[1], m[2]);
       // Share links (remote access): one group chat or one session, read-only or open to messages, for at most 15 days.
       if (pathname === '/api/shares' && req.method === 'GET') {
         const scope = shareScope(Object.fromEntries(url.searchParams));
@@ -2307,6 +2311,7 @@ async function runHomeMaintenance() {
     const n = Object.values(summary.deleted).reduce((a, b) => a + b, 0); if (n) console.log(`Data: removed ${n} records (${Math.round(summary.bytes / 1048576)} MB)`);
     const syncCache = await sourceSync.storage.sweep(); if (syncCache.blobsDeleted) console.log(`Data: sync cache dropped ${syncCache.blobsDeleted} files (${Math.round(syncCache.blobBytes / 1048576)} MB)`);
     const media = await mediaCache.sweep().catch(e => ({ error: e.message })); if (media.deleted) console.log(`Data: media cache dropped ${media.deleted} files (${Math.round(media.freed / 1048576)} MB)`);
+    await pageLinks.prune();
     return { ...summary, runInputs, syncCache, mediaCache: media }; }
   catch (e) { console.error('Data: cleanup failed', e.message); return { error: e.message }; }
 }
