@@ -268,24 +268,11 @@ export function createNativeSessionUI({api,documentPreview,getData,onModeChange,
  // Session settings live behind a gear at the right end of the top bar, where the connection note sits in other modes.
  const gear=el('button','icon-button native-session-gear');gear.id='native-session-settings';gear.type='button';gear.disabled=true;setActionIcon(gear,'gear',t('Session settings'));
  gear.addEventListener('click',()=>{if(selected)openSessionSettings(selected);});gear.hidden=true;(document.querySelector('#toggle-inspector')||document.querySelector('#connection-note'))?.before(gear);
- const filters=el('div','native-session-filters'),device=el('select'),tool=el('select');device.setAttribute('aria-label',t('Session device'));tool.setAttribute('aria-label',t('Agent tool'));filters.append(device,tool);list.before(filters);
  const note=el('p','workspace-note');list.before(note);note.classList.add('native-session-note');
- // Search: a magnifier after the filters opens a box; while a query is shown its results replace the list. It covers the
- // registered sessions of the devices and agents the filters select, read through each device's own message index.
- const searchToggle=el('button','icon-button native-search-toggle');searchToggle.type='button';searchToggle.innerHTML=UI_ICON.search;searchToggle.title=t('Search sessions');searchToggle.setAttribute('aria-label',t('Search sessions'));searchToggle.setAttribute('aria-expanded','false');
- if(!share)filters.append(searchToggle);filters.classList.toggle('has-search',!share);
- const searchRow=el('div','native-search-row'),searchInput=el('input'),searchClear=el('button','icon-button');searchRow.hidden=true;
- searchInput.type='search';searchInput.placeholder=t('Search what was said in sessions');searchInput.setAttribute('aria-label',t('Search sessions'));searchInput.enterKeyHint='search';
- searchClear.type='button';closeIcon(searchClear,t('Close search'));
- searchRow.append(searchInput,searchClear);filters.after(searchRow);
- const results=el('nav','project-list native-search-results');results.hidden=true;results.setAttribute('aria-label',t('Search results'));list.after(results);
- const search={open:false,query:'',ticket:0,data:null,loading:false,timer:null};
- let findState=null;
-
- // A narrowed left column (dragged below ~230px, or collapsed) drops the device/tool filters; the list keeps the width.
- const sidebar=document.querySelector('#project-sidebar');if(sidebar&&'ResizeObserver' in window)new ResizeObserver(()=>{const narrow=sidebar.getBoundingClientRect().width<205;filters.classList.toggle('is-narrow',narrow);
-  // A column too narrow for the filters (or collapsed) has no room for search either: close it and show the list.
-  if(narrow&&search.open)setSearchOpen(false);}).observe(sidebar);
+ // {nodeId, runtime, sessionId} of a session opened from elsewhere that the list does not have (a group-chat role's, a
+ // taken-over one): it stays in the list while it is open.
+ let visit=null;
+ const listed=item=>Boolean(share)||item.origin==='dialog';
  let selected=null,items=[],version=0,detailVersion=0,lastCatalog='',loading=false,pendingRefresh=false,listCopyRead=false,fromListCopy=false,listCopySaved='',modeValue=(()=>{try{const saved=sessionStorage.getItem('agent-workbench.navigation-mode');return saved==='groups'||saved==='sessions'?saved:'sessions';}catch{return 'sessions';}})(),lastRefresh=0,listSignature='',detailSignature='',detailMeta='';
  const active=()=>modeValue==='sessions';
  const endpoint=nodeId=>`/api/native-sessions/${encodeURIComponent(nodeId)}`;
@@ -476,11 +463,8 @@ export function createNativeSessionUI({api,documentPreview,getData,onModeChange,
  }
  function options(select,values){const old=select.value;select.replaceChildren(...values.map(([value,label])=>{const o=el('option','',label);o.value=value;return o;}));if(values.some(([v])=>v===old))select.value=old;}
  // First visit shows dialog-created sessions; options() preserves any explicit choice on later refreshes.
- function populate(){const signature=JSON.stringify((getData().workers||[]).map(w=>[w.id,w.name,w.online,w.nodeKind,w.runtimes?.map(r=>[r.type,r.available,r.supported])]));if(signature===lastCatalog)return false;lastCatalog=signature;options(device,[['created',t('Created sessions')],['all',t('All sessions')],['group',t('Group chats')],['local',t('Local machine')],['cloud',t('Servers')],['other',t('Other devices')]]);options(tool,[['all',t('All Agents')],...Object.entries(names)]);
-  // A shared session may be a group-chat role's or a taken-over one: list every kind so the guest's session is found.
-  if(share?.kind==='native'&&!device.dataset.shareScoped){device.value='all';device.dataset.shareScoped='1';}
-  return true;}
- function workers(){return(getData().workers||[]).filter(w=>['all','created','group'].includes(device.value)||(device.value==='other'?!['local','cloud'].includes(w.nodeKind):w.nodeKind===device.value));}
+ /** Whether the devices or their CLIs changed since the last look. */
+ function rosterChanged(){const signature=JSON.stringify((getData().workers||[]).map(w=>[w.id,w.name,w.online,w.nodeKind,w.runtimes?.map(r=>[r.type,r.available,r.supported])]));if(signature===lastCatalog)return false;lastCatalog=signature;return true;}
  /** Keep the selected name in the shared header, including after state refreshes and selection resets. */
  function renderTitle(){onSelect();if(!active()||document.body.dataset.workspaceView==='settings')return;const title=document.querySelector('#workspace-title');title.translate=!selected;title.textContent=selected?simplifiedCliOutput(displayTitle(selected)):t('Native sessions');gear.disabled=!selected;}
  function resetDetail(){detailVersion++;selected=null;renderTitle();detailSignature=detailMeta='';timeline.clear();takeover.detach();content.replaceChildren(el('div','native-empty',t('Select a native session to view its details.')));resetSide();}
@@ -524,122 +508,21 @@ export function createNativeSessionUI({api,documentPreview,getData,onModeChange,
   }
   list.scrollTop=scroll;
  }
- /** The query's occurrences marked in a snippet (as written, case-insensitive). */
- function markedText(text,query){
-  const span=el('span','native-search-snippet'),value=String(text||''),needle=String(query||'').trim().toLocaleLowerCase();
-  if(!needle){span.textContent=value;return span;}
-  const lower=value.toLocaleLowerCase();let at=0;
-  for(let found=lower.indexOf(needle);found>=0;found=lower.indexOf(needle,at)){span.append(document.createTextNode(value.slice(at,found)),el('mark','',value.slice(found,found+needle.length)));at=found+needle.length;}
-  span.append(document.createTextNode(value.slice(at)));return span;
- }
- function setSearchOpen(open){
-  search.open=open;searchRow.hidden=!open;searchToggle.classList.toggle('is-active',open);searchToggle.setAttribute('aria-expanded',String(open));
-  if(open)searchInput.focus();else{search.ticket++;search.query='';search.data=null;search.loading=false;searchInput.value='';}
-  renderSearch();
- }
- /** Results replace the list while a query is shown; the list comes back when the box is closed or emptied. */
- function renderSearch(){
-  const showing=search.open&&Boolean(search.query);list.hidden=showing;results.hidden=!showing;
-  if(!showing){results.replaceChildren();return;}
-  results.replaceChildren();
-  if(search.loading&&!search.data){results.append(el('p','workspace-note',t('Searching…')));return;}
-  const data=search.data||{};
-  if(data.error){results.append(el('p','workspace-note',data.error));return;}
-  if(data.noDevices){results.append(el('p','workspace-note',t('No device in this filter.')));return;}
-  const sessions=data.sessions||[],searched=(data.devices||[]).reduce((sum,d)=>sum+(d.searched||0),0);
-  results.append(el('p','native-search-count',t(sessions.length?'Found in {found} of {searched} sessions':'No session mentions it ({searched} searched)',{found:sessions.length,searched})));
-  for(const entry of sessions){
-   const item=entry.item,card=el('button','native-search-card');card.type='button';
-   const head=el('span','native-search-head'),title=el('strong','',simplifiedCliOutput(displayTitle(item)));title.translate=false;head.append(agentIconEl(item.runtime),title);
-   const meta=el('small','native-search-meta',[workerName(item.nodeId),names[item.runtime]||item.runtime,time(entry.hits[0]?.at||item.modifiedAt||item.createdAt)].filter(Boolean).join(' · '));meta.translate=false;
-   card.append(head,meta,markedText(entry.hits.find(hit=>hit.snippet)?.snippet||'',search.query));
-   if(entry.count>1)card.append(el('small','native-search-more',t('{count} more in this session',{count:entry.count-1})));
-   card.addEventListener('click',()=>void openSearchHit(item,entry.hits.map(hit=>hit.id),entry.count));
-   results.append(card);
-  }
-  if((data.devices||[]).some(d=>d.more))results.append(el('p','native-search-state',t('Only the newest matching sessions are listed; add more words to narrow it.')));
-  const states=(data.devices||[]).map(d=>d.state==='offline'?t('{name} is offline: not searched',{name:d.name}):d.state==='unsupported'?t('{name} needs a Worker upgrade to be searched',{name:d.name})
-   :d.state==='error'?`${d.name}: ${d.error}`:d.progress<1?t('{name} is still indexing ({percent}%); results may be incomplete',{name:d.name,percent:Math.floor(d.progress*100)}):'').filter(Boolean);
-  if(states.length){const state=el('p','native-search-state');state.textContent=states.join('\n');results.append(state);}
- }
- async function runSearch(){
-  clearTimeout(search.timer);const query=searchInput.value.trim(),ticket=++search.ticket;search.query=query;
-  if(!query){search.data=null;search.loading=false;renderSearch();return;}
-  const devices=workers().map(w=>w.id);
-  if(!devices.length){search.loading=false;search.data={noDevices:true};renderSearch();return;}
-  search.loading=true;search.data=null;renderSearch();
-  const scope=['created','group'].includes(device.value)?device.value:'all';
-  try{
-   const data=await api(`/api/native-sessions-search?${new URLSearchParams({q:query,scope,tool:tool.value,devices:devices.join(',')})}`);
-   if(ticket!==search.ticket)return;search.data=data;
-  }catch(error){if(ticket!==search.ticket)return;search.data={error:error.message};}
-  search.loading=false;renderSearch();
- }
- /** Opens the session, then loads older pages until the matched row is on screen. */
- async function openSearchHit(item,ids,count){
-  const known=items.find(row=>row.nodeId===item.nodeId&&row.runtime===item.runtime&&nativeId(row)===nativeId(item))||item;
-  findState={key:key(known),ids,count,index:0,query:search.query};
-  if(key(selected)!==key(known))await read(known);
-  // A part of an Agent-switched conversation opens as that conversation: the hit is then found in its earlier parts.
-  if(findState&&findState.key===key(known)&&selected&&key(selected)!==key(known))findState.key=key(selected);
-  await focusHit();
- }
- /** The row a hit points at, or the nearest row before it (an answer is drawn inside its turn, under the prompt). */
- function locateHit(id){
-  const exact=timeline.root.querySelector(`[data-history-id="${CSS.escape(id)}"]`);if(exact)return exact;
-  if(!id.includes(':'))return null;
-  const [session,offsetText]=id.split(':'),target=Number(offsetText);let best=null,bestOffset=-1;
-  for(const node of timeline.root.querySelectorAll('[data-history-id]')){const parts=node.dataset.historyId.split(':'),offset=Number(parts[1]);if(parts[0]===session&&offset<=target&&offset>bestOffset){best=node;bestOffset=offset;}}
-  // The reply of that turn that contains the words, when it can be told apart; else the turn's prompt.
-  const needle=String(findState?.query||'').trim().toLocaleLowerCase();
-  for(let next=best?.nextElementSibling,steps=0;next&&steps<8&&needle;next=next.nextElementSibling,steps++){
-   if(next.dataset.role==='user')break;
-   if(next.textContent.toLocaleLowerCase().includes(needle))return next;
-  }
-  return best;
- }
- async function focusHit(){
-  jump?.release();const state=findState;if(!state||key(selected)!==state.key)return;
-  const id=state.ids[state.index];let node=null;
-  // Rows of the matched session only (an Agent-switched conversation shows several sessions).
-  for(let tries=0;tries<40&&findState===state&&key(selected)===state.key;tries++){node=locateHit(id);if(node||!timeline.canLoadOlder())break;await timeline.loadOlder();}
-  if(findState!==state)return;
-  for(const old of timeline.root.querySelectorAll('.native-search-target'))old.classList.remove('native-search-target');
-  if(node){if(node.tagName==='DETAILS')node.open=true;node.classList.add('native-search-target');node.scrollIntoView({block:'center'});}
-  renderFindBar(node?'':t('This match is further back: use Load older history to reach it.'));
- }
- function closeFind(){findState=null;for(const old of timeline.root.querySelectorAll('.native-search-target'))old.classList.remove('native-search-target');content.querySelector('.native-find-bar')?.remove();}
- /** Above the transcript: which match is shown, with older (↑) and newer (↓) matches of this session. */
- function renderFindBar(message=''){
-  content.querySelector('.native-find-bar')?.remove();
-  const state=findState;if(!state||key(selected)!==state.key)return;
-  const bar=el('div','native-find-bar'),label=el('span','',t('“{query}”: match {index} of {count}',{query:state.query,index:state.index+1,count:state.count}));label.translate=false;
-  const button=(text,aria,disabled,action)=>{const b=el('button','secondary compact',text);b.type='button';b.setAttribute('aria-label',t(aria));b.title=t(aria);b.disabled=disabled;b.addEventListener('click',action);return b;};
-  const older=button('↑','Older match',state.index>=state.ids.length-1,()=>{state.index++;void focusHit();}),newer=button('↓','Newer match',state.index<=0,()=>{state.index--;void focusHit();});
-  const close=el('button','icon-button');close.type='button';closeIcon(close,t('Close'));close.addEventListener('click',closeFind);
-  bar.append(label,...(message?[el('small','',message)]:[]),older,newer,close);content.prepend(bar);
- }
- searchToggle.addEventListener('click',()=>setSearchOpen(!search.open));
- searchClear.addEventListener('click',()=>setSearchOpen(false));
- searchInput.addEventListener('keydown',event=>{if(event.key==='Escape'){event.preventDefault();setSearchOpen(false);}else if(event.key==='Enter'&&!event.isComposing){event.preventDefault();void runSearch();}});
- // Typing waits for a pause; an input method still choosing characters waits for the choice.
- const schedule=()=>{clearTimeout(search.timer);search.timer=setTimeout(()=>void runSearch(),600);};
- searchInput.addEventListener('input',event=>{if(event.isComposing){clearTimeout(search.timer);return;}schedule();});
- searchInput.addEventListener('compositionend',schedule);
- for(const control of [device,tool])control.addEventListener('change',()=>{if(search.open&&search.query)void runSearch();});
  /** Fetch at most two device catalogues at a time; one unavailable device must not hide the others. */
  /** A visible reload of the list shows the top bar; quiet background refreshes do not. */
  function load(options={}){return options.quiet?loadList(options):trackLoading(loadList(options));}
  async function loadList({quiet=false}={}){if(!active())return;if(quiet&&loading){pendingRefresh=true;return;}pendingRefresh=false;const ticket=++version;loading=true;lastRefresh=Date.now();if(!quiet)note.textContent=t('Loading native sessions…');
-  // Both device filters and All include registered independent entries plus managed role history.
-  const scopes=['created','group'].includes(device.value)?[device.value]:['all','group'];
-  const jobs=workers().flatMap(w=>(tool.value==='all'?Object.keys(names):[tool.value]).filter(runtime=>device.value==='created'||w.runtimes?.some(r=>r.type===runtime&&r.available&&r.supported!==false)).flatMap(runtime=>scopes.map(scope=>({nodeId:w.id,runtime,scope})))),results=[],errors=[],failedJobs=new Set();let partial=false,index=0;
+  // The list has the sessions created here. A share link's session may be a group-chat role's or a taken-over one: its page reads every kind.
+  const shown=(getData().workers||[]).flatMap(w=>Object.keys(names).filter(runtime=>!share||w.runtimes?.some(r=>r.type===runtime&&r.available&&r.supported!==false)).flatMap(runtime=>(share?['all','group']:['created']).map(scope=>({nodeId:w.id,runtime,scope}))));
+  const jobs=[...(visit?['all','group'].map(scope=>({...visit,scope})):[]),...shown],results=[],errors=[],failedJobs=[];let partial=false,index=0;
   // Publish complete catalogue snapshots as they arrive; a slow peer cannot block selecting already-read history.
   const owned=item=>['dialog','managed','takeover'].includes(item.origin);
-  const matchesJob=(item,job)=>item.nodeId===job.nodeId&&item.runtime===job.runtime&&(job.scope==='group'?item.origin==='managed':job.scope==='created'?item.origin==='dialog':item.origin!=='managed');
+  const matchesJob=(item,job)=>item.nodeId===job.nodeId&&item.runtime===job.runtime&&(!job.sessionId||nativeId(item)===job.sessionId)&&(job.scope==='group'?item.origin==='managed':job.scope==='created'?item.origin==='dialog':item.origin!=='managed');
+  const copyName=`sessions:${share?'all':'created'}:all`;
+  const rowsOf=(items,job)=>(items||[]).map(item=>({...item,nodeId:job.nodeId})).filter(item=>!job.sessionId||nativeId(item)===job.sessionId);
   // The first list of this page: the one saved in this browser is drawn at once, and the remembered session opens from
   // its own saved copy, before any device has answered. The devices' lists then replace it as usual.
-  if(!items.length&&!listCopyRead){listCopyRead=true;const saved=await bootRead(`sessions:${device.value}:${tool.value}`);if(ticket!==version||!active())return;if(Array.isArray(saved)&&!items.length){items=saved;fromListCopy=true;}}
+  if(!items.length&&!listCopyRead){listCopyRead=true;const saved=await bootRead(copyName);if(ticket!==version||!active())return;if(Array.isArray(saved)&&!items.length){items=saved;fromListCopy=true;}}
   const previous=items.filter(item=>owned(item)&&jobs.some(job=>matchesJob(item,job))),ordered=values=>[...new Map(values.filter(owned).map(item=>[key(item),item])).values()].sort((a,b)=>String(b.modifiedAt||b.createdAt||'').localeCompare(String(a.modifiedAt||a.createdAt||''))||key(a).localeCompare(key(b)));
   items=ordered(previous);if(selected&&!jobs.some(job=>matchesJob(selected,job)))resetDetail();renderList();
   const updateLineage=()=>{if(!selected)return;const group=groupNativeSessions(items).find(g=>[g.latest,...g.history].some(row=>key(row)===key(selected)));if(group){const chain=[group.latest,...group.history];timeline.setOlder(selected,chain.slice(chain.findIndex(row=>key(row)===key(selected))+1));}};
@@ -648,26 +531,26 @@ export function createNativeSessionUI({api,documentPreview,getData,onModeChange,
   const autoSelect=(settled=false)=>{if(selected||dialog.open||!items.length||ticket!==version)return;
    let wanted=null;try{wanted=sessionStorage.getItem(SELECTION_KEY);}catch{}
    // A share link shows only its own session, never the top row in its place.
-   const next=(wanted&&items.find(item=>key(item)===wanted))||(settled&&!share?listOrder.ordered(groupNativeSessions(items),group=>group.id.startsWith('conversation:')?group.id:key(group.latest))[0]?.latest:null);
+   const next=visit?items.find(item=>nativeId(item)===visit.sessionId):(wanted&&items.find(item=>key(item)===wanted))||(settled&&!share?listOrder.ordered(groupNativeSessions(items),group=>group.id.startsWith('conversation:')?group.id:key(group.latest))[0]?.latest:null);
    if(next)void read(next);};
   if(fromListCopy){fromListCopy=false;autoSelect();}
-  // 首次/切换筛选先显示 Home 保存的目录；不等待远端，也不把预览当成新鲜的历史核验。
+  // 首次先显示 Home 保存的目录；不等待远端，也不把预览当成新鲜的历史核验。
   if((!quiet||!previous.length)&&getData().capabilities?.nativeCatalogCache===1){
    await Promise.all(jobs.map(async job=>{try{
     const result=await api(`${endpoint(job.nodeId)}?${new URLSearchParams({runtime:job.runtime,scope:job.scope,cached:'1'})}`);
     if(ticket!==version||!active()||result.cached!==true)return;
-    previous.push(...(result.items||[]).map(item=>({...item,nodeId:job.nodeId})));items=ordered(previous);updateLineage();renderList();
+    previous.push(...rowsOf(result.items,job));items=ordered(previous);updateLineage();renderList();
    }catch{/* Worker refresh below reports authoritative errors; existing rows stay visible. */}}));
    if(ticket!==version||!active())return;
   }
-  await Promise.all(Array.from({length:Math.min(2,jobs.length)},async()=>{while(index<jobs.length&&ticket===version&&active()){const job=jobs[index++];try{const result=await readNativeSessionPages((offset,revision)=>api(`${endpoint(job.nodeId)}?${new URLSearchParams({runtime:job.runtime,scope:job.scope,offset:String(offset),revision})}`),()=>ticket===version&&active());if(ticket!==version||!active())return;results.push(...result.items.map(item=>({...item,nodeId:job.nodeId})));partial||=result.partial;items=ordered([...previous,...results]);updateLineage();renderList();autoSelect();}catch(e){failedJobs.add(`${job.nodeId}/${job.runtime}/${job.scope}`);errors.push(`${workerName(job.nodeId)}: ${t(e.message)}`);}}}));
+  await Promise.all(Array.from({length:Math.min(2,jobs.length)},async()=>{while(index<jobs.length&&ticket===version&&active()){const job=jobs[index++];try{const result=await readNativeSessionPages((offset,revision)=>api(`${endpoint(job.nodeId)}?${new URLSearchParams({runtime:job.runtime,scope:job.scope,offset:String(offset),revision})}`),()=>ticket===version&&active());if(ticket!==version||!active())return;results.push(...rowsOf(result.items,job));partial||=result.partial;items=ordered([...previous,...results]);updateLineage();renderList();autoSelect();}catch(e){failedJobs.push(job);errors.push(`${workerName(job.nodeId)}: ${t(e.message)}`);}}}));
   if(ticket!==version||!active())return;loading=false;
-  results.push(...items.filter(item=>owned(item)&&failedJobs.has(`${item.nodeId}/${item.runtime}/${scopes.length>1?(item.origin==='managed'?'group':'all'):scopes[0]}`)&&!results.some(r=>key(r)===key(item))));
+  results.push(...items.filter(item=>owned(item)&&failedJobs.some(job=>matchesJob(item,job))&&!results.some(r=>key(r)===key(item))));
   items=ordered(results);
-  // A complete list is what the next opening with this filter starts from; an unchanged one is not written again.
-  if(!errors.length&&!partial){const copy=items.slice(0,400),name=`sessions:${device.value}:${tool.value}`,signature=`${name}\n${JSON.stringify(copy.map(item=>[key(item),item.modifiedAt,item.title,item.status]))}`;
-   if(signature!==listCopySaved){listCopySaved=signature;void bootWrite(name,copy);}}
-  note.textContent=errors.length?[t('Some devices could not be read.'),...new Set(errors)].join(' '):t(partial?'Showing recent sessions. Updates automatically.':items.length?'':'No sessions in this filter. Create one using the top-right button.');
+  // A complete list is what the next opening starts from; an unchanged one is not written again.
+  if(!errors.length&&!partial){const copy=items.filter(listed).slice(0,400),signature=`${copyName}\n${JSON.stringify(copy.map(item=>[key(item),item.modifiedAt,item.title,item.status]))}`;
+   if(signature!==listCopySaved){listCopySaved=signature;void bootWrite(copyName,copy);}}
+  note.textContent=errors.length?[t('Some devices could not be read.'),...new Set(errors)].join(' '):t(partial?'Showing recent sessions. Updates automatically.':items.length?'':'No sessions yet. Create one using the top-right button.');
   if(selected){const next=items.find(item=>key(item)===key(selected));if(next){const sameNative=nativeId(next)===nativeId(selected);selected={...selected,...next};renderTitle();if(!dialog.open&&!(historyLoading?.key===key(selected)&&historyLoading.sessionId===nativeId(next)&&historyLoading.ticket===detailVersion)&&(!quiet||historyReadStamps.get(key(selected))!==historyStamp(next)))void read(selected,{quiet:sameNative});}else resetDetail();}renderList();autoSelect(true);
   // A mutation/focus refresh arriving during a read must run after that older snapshot settles.
   if(pendingRefresh)void load({quiet:true});
@@ -783,7 +666,9 @@ export function createNativeSessionUI({api,documentPreview,getData,onModeChange,
  function transcriptSkeleton(){const box=el('div','chat-skeleton');box.setAttribute('aria-hidden','true');for(const side of ['out','in','in']){const row=el('div',`chat-skeleton-row is-${side}`);row.append(el('span','chat-skeleton-avatar'),el('span','chat-skeleton-bubble'));box.append(row);}return box;}
  /** Opening a session's history shows the top bar; quiet re-reads of the one on screen do not. */
  function read(item,options={}){return options.quiet?readDetail(item,options):trackLoading(readDetail(item,options));}
- async function readDetail(item,{quiet=false}={}){if(item.conversationBinding){const group=groupNativeSessions(items).find(g=>g.id===`conversation:${item.conversationBinding.id}`);if(group)item=group.latest;}
+ async function readDetail(item,{quiet=false}={}){
+  if(visit&&!quiet&&nativeId(item)!==visit.sessionId){visit=null;items=items.filter(listed);}
+  if(item.conversationBinding){const group=groupNativeSessions(items).find(g=>g.id===`conversation:${item.conversationBinding.id}`);if(group)item=group.latest;}
   const ticket=++detailVersion;historyLoading={key:key(item),sessionId:nativeId(item),ticket};selected=item;try{sessionStorage.setItem(SELECTION_KEY,key(item));}catch{}rememberPlace();renderTitle();renderList();
   const group=groupNativeSessions(items).find(g=>[g.latest,...g.history].some(row=>key(row)===key(item))),chain=group?[group.latest,...group.history]:[item];
   const restart=()=>{timeline.reset(item,chain.slice(chain.findIndex(row=>key(row)===key(item))+1));detailSignature=detailMeta='';};
@@ -1727,11 +1612,11 @@ const hasProcess=turn=>{const rows=processRows(turn);return rows.some(r=>r.kind=
   actions.append(button('Cancel',()=>picker.close()),use);picker.append(heading,toolbar,newFolder.panel,pathRow,location,rows,more,selection,message,actions);
   const closeWithParent=()=>picker.close();dialog.addEventListener('close',closeWithParent);picker.addEventListener('close',()=>{pickerVersion++;dialog.removeEventListener('close',closeWithParent);},{once:true});picker.showModal();void browse(path||null);
  }
- function openForm(session=null,defaults={}){populate();dialog.replaceChildren();const heading=el('div','dialog-heading');heading.append(el('h2','',t(session?.canReopen?'Open unstarted session':session?'Continue native session':'New native session')),closeButton(()=>dialog.close()));dialog.append(heading);
+ function openForm(session=null,defaults={}){dialog.replaceChildren();const heading=el('div','dialog-heading');heading.append(el('h2','',t(session?.canReopen?'Open unstarted session':session?'Continue native session':'New native session')),closeButton(()=>dialog.close()));dialog.append(heading);
   const form=el('form','native-session-form'),d=el('select'),r=el('select'),project=el('select'),folder=el('input'),all=el('input'),title=el('input');d.required=r.required=folder.required=title.required=true;title.type='text';title.maxLength=120;title.placeholder=t('Give this session a title');title.value=session?.title||'';title.readOnly=Boolean(session);folder.type='text';folder.value=session?.workspace||'';folder.placeholder=t('Select a working folder');all.type='checkbox';all.id='native-allow-all';all.checked=false;
   const field=(label,input,full=false)=>{const l=el('label',`native-field${full?' native-full':''}`,t(label));input.setAttribute('aria-label',t(label));l.append(input);form.append(l);return l;};
-  options(d,(getData().workers||[]).map(w=>[w.id,`${w.name||w.id}${w.online?'':` · ${t('Offline')}`}`]));if(session?.nodeId)d.value=session.nodeId;else if(defaults.nodeId)d.value=defaults.nodeId;else if(workers()[0])d.value=workers()[0].id;
-  const updateTools=()=>{options(r,(getData().workers?.find(w=>w.id===d.value)?.runtimes||[]).filter(x=>x.available&&x.supported!==false&&names[x.type]).map(x=>[x.type,names[x.type]]));};updateTools();if(session?.runtime)r.value=session.runtime;else if(defaults.runtime)r.value=defaults.runtime;else if(tool.value!=='all'&&[...r.options].some(o=>o.value===tool.value))r.value=tool.value;d.disabled=r.disabled=Boolean(session);if(session?.workspace)folder.readOnly=true;
+  options(d,(getData().workers||[]).map(w=>[w.id,`${w.name||w.id}${w.online?'':` · ${t('Offline')}`}`]));if(session?.nodeId)d.value=session.nodeId;else if(defaults.nodeId)d.value=defaults.nodeId;
+  const updateTools=()=>{options(r,(getData().workers?.find(w=>w.id===d.value)?.runtimes||[]).filter(x=>x.available&&x.supported!==false&&names[x.type]).map(x=>[x.type,names[x.type]]));};updateTools();if(session?.runtime)r.value=session.runtime;else if(defaults.runtime)r.value=defaults.runtime;d.disabled=r.disabled=Boolean(session);if(session?.workspace)folder.readOnly=true;
   field('Session title',title,true);field('Device',d);field('Agent tool',r);
   // Projects bound on the chosen device; picking one keeps the session's files with the project in native-sessions/<title>.
   const slug=value=>{const name=String(value||'').trim().replace(/[\\/\0:*?"<>|]+/g,'-').replace(/\s+/g,' ').slice(0,80).replace(/^[-. ]+|[-. ]+$/g,'');return name&&name!=='.'&&name!=='..'?name:'session';};
@@ -1780,33 +1665,31 @@ const hasProcess=turn=>{const rows=processRows(turn);return rows.some(r=>r.kind=
  /** Segmented buttons share one mode transition; selecting the active side does not reload history. */
  const switches=[...mode.querySelectorAll('button[data-mode]')];
  // 会话整体由导航隐藏；保留已显示的底部，避免返回时先露出没有底部的旧正文。
- function selectMode(value){if(!['groups','sessions'].includes(value)||value===modeValue)return;modeValue=value;try{sessionStorage.setItem(MODE_KEY,value);}catch{}rememberPlace();for(const control of switches)control.setAttribute('aria-pressed',String(control.dataset.mode===value));document.body.dataset.navigationMode=value;if(active()){populate();takeover.resume();}else{version++;detailVersion++;loading=pendingRefresh=false;takeover.suspend();dialog.close();}onModeChange();if(active())void load();}
+ function selectMode(value){if(!['groups','sessions'].includes(value)||value===modeValue)return;modeValue=value;try{sessionStorage.setItem(MODE_KEY,value);}catch{}rememberPlace();for(const control of switches)control.setAttribute('aria-pressed',String(control.dataset.mode===value));document.body.dataset.navigationMode=value;if(active()){rosterChanged();takeover.resume();}else{version++;detailVersion++;loading=pendingRefresh=false;takeover.suspend();dialog.close();}onModeChange();if(active())void load();}
  for(const control of switches)control.setAttribute('aria-pressed',String(control.dataset.mode===modeValue));document.body.dataset.navigationMode=modeValue;
  for(const control of switches)control.addEventListener('click',()=>selectMode(control.dataset.mode));
- /** Show a session named elsewhere on the page (a reminder); filters that hide it are cleared. */
- async function open({nodeId,runtime,sessionId}){
+ /** Show a session named elsewhere on the page; `entryId` names one just created whose CLI has not told its own ID yet. */
+ async function open({nodeId,runtime,sessionId,entryId}){
   selectMode('sessions');
-  const find=()=>items.find(item=>item.nodeId===nodeId&&item.runtime===runtime&&nativeId(item)===sessionId),until=async done=>{while(loading&&!done())await new Promise(resolve=>setTimeout(resolve,100));};
+  const find=()=>items.find(item=>item.nodeId===nodeId&&item.runtime===runtime&&(sessionId?nativeId(item)===sessionId:item.entryId===entryId)),until=async done=>{while(loading&&!done())await new Promise(resolve=>setTimeout(resolve,100));};
   // What the person picks while this waits stays.
   const at=()=>selected&&key(selected),before=at(),moved=()=>before&&at()&&at()!==before;
-  // A list that shows something but not this session hides it: load the full one at once instead of waiting for every device.
+  // The list shown does not have it: ask its device for it at once instead of waiting for every other one.
   if(!find())await until(()=>items.length);
-  if(!find()&&(device.value!=='all'||tool.value!=='all')){device.value='all';tool.value='all';void load();}
+  const mine=find()?null:{nodeId,runtime,sessionId};
+  if(mine){visit=sessionId?mine:null;void load();}
   await until(()=>find()||moved());
-  if(!active()||moved())return;
-  if(!find())throw Error('Session is not registered with Workbench');
+  if(!active()||moved()||mine&&sessionId&&visit!==mine)return;
+  if(!find()){visit=null;throw Error('Session is not registered with Workbench');}
   await read(find());
  }
  mode.addEventListener('keydown',event=>{const index=event.key==='ArrowLeft'||event.key==='Home'?0:event.key==='ArrowRight'||event.key==='End'?1:null;if(index===null)return;event.preventDefault();switches[index].focus();selectMode(switches[index].dataset.mode);});
- device.addEventListener('change',()=>load());tool.addEventListener('change',()=>load());
  const refresh=()=>{takeover.changed();if(active()&&!document.hidden&&!dialog.open&&document.body.dataset.workspaceView!=='settings')void load({quiet:true});};
  window.addEventListener('focus',refresh);document.addEventListener('visibilitychange',refresh);
  // Only the visible Sessions page polls; returning from iTerm also refreshes immediately.
  setInterval(()=>{if(Date.now()-lastRefresh>=30000)refresh();},30000);
- list.hidden=filters.hidden=note.hidden=content.hidden=side.hidden=true;
+ list.hidden=note.hidden=content.hidden=side.hidden=true;
  return {active,renderList,output:takeover.output,changed:takeover.changed,showLatest:()=>jump?.follow(),// undefined: no session selected; null: the selected session is in no project.
-  // Back on a phone closes the match bar over the transcript while it shows.
-  findShown:()=>Boolean(content.querySelector('.native-find-bar')?.getClientRects().length),closeFind,
   open,current:()=>selected&&nativeId(selected)?{nodeId:selected.nodeId,runtime:selected.runtime,sessionId:nativeId(selected)}:null,
-  currentProjectId:()=>selected?sessionProject(selected)?.id||null:undefined,openNew:(defaults={})=>openForm(null,defaults),sync(){const changed=populate(),visible=active();list.hidden=filters.hidden=note.hidden=side.hidden=gear.hidden=!visible;document.querySelector('#show-project-settings')?.toggleAttribute('hidden',visible);content.hidden=!visible||document.body.dataset.workspaceView==='settings';if(visible&&document.body.dataset.workspaceView!=='settings'){renderTitle();renderList();document.querySelector('#show-project-form').setAttribute('aria-label',t('New native session'));if(selected){renderSessionControls(selected);renderAgentDetails(selected);retryFailedReads(selected);}if(changed)refresh();takeover.recheck();if(selected)renderSessionSettings(selected);}else document.querySelector('#show-project-form').setAttribute('aria-label',t('New project'));},refresh};
+  currentProjectId:()=>selected?sessionProject(selected)?.id||null:undefined,openNew:(defaults={})=>openForm(null,defaults),sync(){const changed=rosterChanged(),visible=active();list.hidden=note.hidden=side.hidden=gear.hidden=!visible;document.querySelector('#show-project-settings')?.toggleAttribute('hidden',visible);content.hidden=!visible||document.body.dataset.workspaceView==='settings';if(visible&&document.body.dataset.workspaceView!=='settings'){renderTitle();renderList();document.querySelector('#show-project-form').setAttribute('aria-label',t('New native session'));if(selected){renderSessionControls(selected);renderAgentDetails(selected);retryFailedReads(selected);}if(changed)refresh();takeover.recheck();if(selected)renderSessionSettings(selected);}else document.querySelector('#show-project-form').setAttribute('aria-label',t('New project'));},refresh};
 }
