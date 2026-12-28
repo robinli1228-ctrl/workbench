@@ -1706,9 +1706,10 @@ const hasProcess=turn=>{const rows=processRows(turn);return rows.some(r=>r.kind=
   if(!rows.length&&failed)throw failed;return rows;
  }
  mode.addEventListener('keydown',event=>{const index=event.key==='ArrowLeft'||event.key==='Home'?0:event.key==='ArrowRight'||event.key==='End'?1:null;if(index===null)return;event.preventDefault();switches[index].focus();selectMode(switches[index].dataset.mode);});
- // Coming back to the page fires both events below; the second must not ask every device again.
- const refresh=()=>{takeover.changed();if(Date.now()-lastRefresh>=2000&&active()&&!document.hidden&&!dialog.open&&document.body.dataset.workspaceView!=='settings')void load({quiet:true});};
- window.addEventListener('focus',refresh);document.addEventListener('visibilitychange',refresh);
+ const refresh=()=>{takeover.changed();if(active()&&!document.hidden&&!dialog.open&&document.body.dataset.workspaceView!=='settings')void load({quiet:true});};
+ // Coming back to the page fires both events at once; the second must not ask every device again.
+ let returnedAt=0;const returned=()=>{if(!document.hidden){if(Date.now()-returnedAt<1000)return;returnedAt=Date.now();}refresh();};
+ window.addEventListener('focus',returned);document.addEventListener('visibilitychange',returned);
  // Only the visible Sessions page polls; returning from iTerm also refreshes immediately.
  setInterval(()=>{if(Date.now()-lastRefresh>=30000)refresh();},30000);
  list.hidden=note.hidden=content.hidden=side.hidden=true;
