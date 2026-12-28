@@ -15,6 +15,11 @@
     <link rel="stylesheet" href="/styles.css">
   </head>
   <body data-mobile-panel="chat" data-project-sidebar="expanded">
+    <!-- How wide a scroll bar is here: 0 where it floats over the page. It follows zoom and the system setting; used under "Scroll bars" in styles.css. -->
+    <div id="scrollbar-probe" aria-hidden="true"><div></div></div>
+    <script>
+      new ResizeObserver(([inner]) => document.documentElement.style.setProperty('--scrollbar', `${60 - inner.contentRect.width}px`)).observe(document.querySelector('#scrollbar-probe > div'));
+    </script>
     <div id="load-bar" class="is-active" aria-hidden="true"></div>
     <div class="app-shell">
       <aside class="project-sidebar" id="project-sidebar" aria-label="Project navigation">

@@ -369,10 +369,7 @@ body[data-navigation-mode="sessions"] #node-sidebar > :not(#native-session-sideb
 .native-session-note { margin: 0; padding: 0 2px 10px; font-size: 11px; overflow-wrap: anywhere; max-height: 80px; overflow: auto; flex-shrink: 0; }
 .native-session-note:empty { display: none; }
 .new-conversation-button svg { width: 20px; height: 20px; }
-.project-sidebar .native-session-list { flex: 1; min-height: 0; align-content: start; margin-right: -12px; padding-right: 10px; scrollbar-width: thin; scrollbar-color: #cdd2db transparent; }
-.native-session-list::-webkit-scrollbar { width: 5px; }
-.native-session-list::-webkit-scrollbar-track { background: transparent; }
-.native-session-list::-webkit-scrollbar-thumb { background: #cdd2db; border-radius: 6px; }
+.project-sidebar .native-session-list { flex: 1; min-height: 0; align-content: start; }
 .native-session-title { display:flex; align-items:center; gap:6px; min-width:0; }
 .native-session-title strong { flex:1; min-width:0; }
 .native-session-title .native-session-device { position:relative; flex:none; width:18px; height:18px; overflow:visible; }
@@ -562,9 +559,6 @@ body[data-navigation-mode="sessions"] #node-sidebar > :not(#native-session-sideb
 .role-chip em { color: var(--text-muted); font-style: normal; font-size: 11px; }
 .role-chip.is-busy { border-color: #7ec9a5; background: #edfaf3; }
 .chat-scroll { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; scrollbar-color: #cdd2db transparent; }
-.chat-scroll::-webkit-scrollbar { background: transparent; }
-.chat-scroll::-webkit-scrollbar-track { background: transparent; }
-.chat-scroll::-webkit-scrollbar-thumb { background: #cdd2db; border-radius: 6px; }
 .chat-feed { padding: 16px 14px 20px; }
 .chat-empty { padding: 70px 20px; text-align: center; color: var(--text-muted); font-size: 14px; line-height: 1.8; }
 .chat-row { display: flex; align-items: flex-start; gap: 8px; margin: 0 0 14px; max-width: 100%; }
@@ -4999,3 +4993,37 @@ body[data-assistant][data-navigation-mode="groups"] :is(#add-role-sidebar, #conn
 /* The user's words passed on by the assistant: a small headset after the name. */
 .chat-relay { display: inline-flex; margin-left: 5px; vertical-align: -2px; color: #4f5bce; }
 .chat-relay svg { width: 14px; height: 14px; stroke-width: 2.2; }
+
+/* Scroll bars (2026-12-28). A panel scrolls over its full width, so its bar sits on the panel's right edge. The bar's own
+   width (--scrollbar, measured in index.html) comes out of the space on the right (--edge), so what scrolls ends on the same
+   line as the fixed parts above and below it, and a list that outgrows its panel does not move. */
+/* A browser that cannot reserve the bar's place keeps the plain space. */
+@supports not (scrollbar-gutter: stable) { :root { --scrollbar: 0px !important; } }
+#scrollbar-probe { position: fixed; top: 0; left: 0; width: 60px; height: 60px; overflow: scroll; visibility: hidden; pointer-events: none; }
+:is(.project-sidebar .project-list, .inspector-panel, .native-side-panel, .execution-plan-list, .nt-sheet-body) { --edge: 14px; }
+:is(.native-files-body, .side-preview-body, .chat-scroll) { --edge: 16px; }
+:is(.side-preview-body, .chat-scroll > .chat-feed) { padding-left: 16px; }
+#run-dialog .run-tab-panel { --edge: 24px; padding-left: 24px; }
+.chat-bubble > .chat-reply-preview { --edge: 14px; }
+.native-session-scroll { --edge: 32px; }
+:is(#role-form, #supervisor-settings-body, .role-history-panel, .message-fullscreen-body, .live-scene-body, .task-tab-panels, .native-folder-dialog .native-folder-card) { --edge: var(--dialog-space); }
+dialog :is(.live-scene-connection, .live-scene-body) { padding-inline: var(--dialog-space); }
+@media (max-width: 1000px) { :is(.project-sidebar .project-list, .native-session-scroll) { --edge: 16px; } }
+:is(.project-sidebar .project-list, .inspector-panel:not(#inspector-ask, #inspector-preview, .is-ask, .is-preview), .execution-plan-list, .nt-sheet-body, .native-files-body, .native-ask-body, .side-preview-body, .chat-scroll, .chat-bubble > .chat-reply-preview,
+  .live-scene-body, .task-tab-panels, .native-session-scroll, #role-form, #supervisor-settings-body, .role-history-panel, #run-dialog .run-tab-panel, .message-fullscreen-body, .native-folder-dialog .native-folder-card) {
+  --edge-inside: max(0px, var(--edge) - var(--scrollbar, 0px)); scrollbar-gutter: stable; padding-right: var(--edge-inside);
+}
+#chat-scroll.chat-scroll { padding-right: 0; }
+.chat-scroll > :is(.chat-feed, .setup-proposals) { padding-right: var(--edge-inside); }
+dialog :is(#role-form, #supervisor-form) > .form-actions { margin-right: calc(-1 * var(--edge-inside)); padding-right: var(--edge-inside); }
+/* Boxes that stood inside their panel's own space reach over it. */
+.native-files-body { margin-right: -16px; }
+:is(.task-tab-panels, .chat-bubble > .chat-reply-preview) { margin-right: calc(-1 * var(--edge)); }
+.native-folder-dialog .native-folder-card { max-width: none; margin-right: calc(-1 * var(--dialog-space)); }
+.project-sidebar :is(#project-list, #native-session-list) { margin-inline: calc(-1 * var(--edge)); padding-left: var(--edge); }
+@media (min-width: 1001px) {
+  /* The narrow rail has no room for a bar. */
+  body[data-project-sidebar="collapsed"] .project-sidebar :is(#project-list, #native-session-list) { width: 48px; margin-inline: 0; padding: 0 2px; scrollbar-gutter: auto; scrollbar-width: none; }
+  body[data-project-sidebar="collapsed"] .project-sidebar :is(#project-list, #native-session-list)::-webkit-scrollbar { display: none; }
+}
+@media (max-width: 720px) { #run-dialog .run-tab-panel { --edge: 12px; padding-left: 12px; } }
