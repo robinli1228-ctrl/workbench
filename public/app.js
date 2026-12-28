@@ -376,8 +376,7 @@ if(!document.documentElement.dataset.share)void notificationUI.refresh();
 // The Android app's Back button asks the page first: close the top layer; at the main chat the app goes to the background.
 const backNavigation=createBackNavigation({layers:[
   {open:()=>app.view==='settings',close:closeSettings},
-  {open:()=>!dom.projectFormPanel.hidden&&dom.projectFormPanel.getClientRects().length>0,close:()=>showProjectForm(false)},
-  {open:()=>nativeSessionUI.findShown(),close:()=>nativeSessionUI.closeFind()}]});
+  {open:()=>!dom.projectFormPanel.hidden&&dom.projectFormPanel.getClientRects().length>0,close:()=>showProjectForm(false)}]});
 window.workbenchBack=()=>backNavigation.back();
 function openSettings(value = 'general') {
   // A share link has no settings page (it is hidden), so entries that would open it do nothing there.

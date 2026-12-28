@@ -366,34 +366,6 @@ body[data-navigation-mode="sessions"] #project-repository,
 body[data-navigation-mode="sessions"] #show-project-settings,
 body[data-navigation-mode="sessions"] #refresh-state,
 body[data-navigation-mode="sessions"] #node-sidebar > :not(#native-session-sidebar) { display: none !important; }
-.native-session-filters { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); gap: 6px; padding: 4px 0 12px; flex-shrink: 0; }
-.native-session-filters select { appearance: none; width: 100%; min-width: 0; height: 34px; min-height: 34px; padding: 6px 22px 6px 9px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface-chat) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%236e8199' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m3 4.5 3 3 3-3'/%3E%3C/svg%3E") no-repeat right 7px center / 12px; color: var(--muted); font-size: 12px; text-overflow: ellipsis; cursor: pointer; }
-.native-session-filters select:hover { border-color: #dce2ed; background-color: #fff; }
-.native-session-filters select:focus-visible { outline: 2px solid #95baff; outline-offset: 1px; }
-.native-session-filters.has-search { grid-template-columns: minmax(0,1fr) minmax(0,1fr) 28px; align-items: center; }
-.native-session-filters .native-search-toggle { width: 28px; min-width: 0; height: 28px; min-height: 28px; padding: 0; display: grid; place-items: center; border: 1px solid var(--line); border-radius: 8px; background: var(--surface-chat); color: var(--text-muted); }
-.native-session-filters .native-search-toggle:hover { border-color: #dce2ed; background: #fff; }
-.native-session-filters .native-search-toggle.is-active { border-color: #6d8ff8; background: #eef2ff; color: #3949c4; }
-.native-session-filters .native-search-toggle svg { width: 16px; height: 16px; }
-.native-search-row { display: flex; align-items: center; gap: 6px; margin: -4px 0 10px; padding: 0 4px 0 10px; border: 1.5px solid #6d8ff8; border-radius: 8px; background: #fff; flex-shrink: 0; }
-.native-search-row input, .native-search-row input:focus { flex: 1; min-width: 0; height: 34px; min-height: 34px; padding: 0; border: 0; outline: 0; box-shadow: none; background: transparent; font: inherit; }
-.native-search-row input::-webkit-search-cancel-button { display: none; }
-.native-search-row .icon-button { width: 28px; height: 28px; min-height: 28px; padding: 5px; }
-.native-search-results { display: flex; flex-direction: column; gap: 8px; overflow: auto; min-height: 0; flex: 1; }
-.native-search-count { margin: 0 2px 2px; color: var(--text-muted); font-size: 13px; }
-.native-search-card { display: grid; gap: 3px; width: 100%; text-align: left; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; background: #fff; color: inherit; cursor: pointer; }
-.native-search-card:hover { border-color: #dce2ed; }
-.native-search-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.native-search-head strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.native-search-meta, .native-search-more { color: var(--text-muted); font-size: 12px; margin-left: 30px; }
-.native-search-snippet { margin-left: 30px; font-size: 13px; color: var(--text-body); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-.native-search-snippet mark, .native-find-bar mark { background: #fde68a; color: inherit; border-radius: 3px; padding: 0 1px; }
-.native-search-state { margin: 2px; padding: 8px 10px; border-radius: 8px; background: #eef0f6; color: var(--text-body); font-size: 13px; white-space: pre-line; }
-.native-find-bar { display: flex; align-items: center; gap: 8px; margin: 10px 24px 0; padding: 6px 8px 6px 12px; border: 1px solid #c7d2fe; border-radius: 8px; background: #eef2ff; color: #3730a3; font-size: 14px; flex-shrink: 0; }
-.native-find-bar > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.native-find-bar small { color: var(--text-body); }
-.native-find-bar .secondary.compact { min-width: 32px; padding: 2px 8px; }
-.native-search-target { outline: 2px solid #fbbf24; outline-offset: 4px; border-radius: 8px; background-color: rgba(253, 230, 138, 0.25); }
 .native-session-note { margin: 0; padding: 0 2px 10px; font-size: 11px; overflow-wrap: anywhere; max-height: 80px; overflow: auto; flex-shrink: 0; }
 .native-session-note:empty { display: none; }
 .new-conversation-button svg { width: 20px; height: 20px; }
@@ -407,7 +379,6 @@ body[data-navigation-mode="sessions"] #node-sidebar > :not(#native-session-sideb
 .native-session-device svg { width:16px; height:16px; }
 .native-session-list .project-item.active .native-session-device { color:#fff; }
 @media (min-width: 1001px) {
-  body[data-project-sidebar="collapsed"] .native-session-filters,
   body[data-project-sidebar="collapsed"] .native-session-note { display: none; }
 }
 .native-session-content { min-height: 0; flex: 1; display: flex; flex-direction: column; overflow: hidden; padding: 0; }
@@ -2365,7 +2336,6 @@ body { color: var(--text-body); -webkit-font-smoothing: antialiased; -moz-osx-fo
 body .project-sidebar .sidebar-heading { gap: 8px; margin-bottom: 12px; padding-bottom: 12px; border-bottom: 1px solid var(--card-hairline); }
 .project-sidebar .sidebar-heading .new-conversation-button { width: 30px; height: 30px; min-height: 30px; margin: 0; padding: 6px; border-radius: var(--r-sm); color: var(--accent); }
 .project-sidebar .sidebar-heading .new-conversation-button:hover { color: var(--accent-dark); background: #fff; box-shadow: 0 0 0 1px var(--card-hairline); }
-.native-session-filters select { height: 32px; min-height: 32px; border-color: var(--card-hairline); border-radius: var(--r-sm); background-color: #fff; font-size: var(--fs-sm); }
 .sidebar-footer { border-top-color: var(--card-hairline); }
 .sidebar-footer .icon-button, .inspector-tabs button { border-radius: var(--r-sm); color: var(--text-muted); transition: background-color .15s, color .15s; }
 .sidebar-footer .icon-button:hover, .inspector-tabs button:hover { color: var(--accent); background: rgb(255 255 255 / 80%); }
@@ -3273,8 +3243,6 @@ body[data-navigation-mode="sessions"] .native-session-gear { display: grid; plac
 .native-compact { width: 24px; height: 24px; min-height: 24px; padding: 4px; border: 0; border-radius: 6px; background: transparent; color: var(--muted); flex: none; }
 .native-compact:hover:not(:disabled) { color: var(--ink); background: rgb(0 0 0 / 6%); }
 .native-compact:disabled { opacity: .4; }
-/* Session filters disappear when the left column is narrowed or collapsed, at any viewport width. */
-.native-session-filters.is-narrow, body[data-project-sidebar="collapsed"] .native-session-filters, body[data-project-sidebar="hidden"] .native-session-filters { display: none; }
 /* The byline time is always visible, quietly, right after the name. */
 .nt-byline time { color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
 
@@ -3468,8 +3436,8 @@ button.primary, button.secondary, button.danger { min-height: 34px; padding: 0 1
 body :is(dialog, #project-form-panel, #settings-page) select:not([multiple]):not([size]) { height: 36px; min-height: 36px; line-height: 34px; padding-left: 12px; }
 :is(dialog, #project-form-panel) :is(input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"])):not(.wb-select-search) { height: 36px; padding-inline: 12px; border-radius: 8px; font-size: 13px; }
 #settings-page :is(input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"])):not(dialog *) { height: 36px; padding-inline: 12px; }
-/* Compact places: side-panel model/effort, the session list filters, toolbars. */
-body :is(.native-setting, .native-session-filters, .run-toolbar) select:not([multiple]):not([size]) { height: 28px; min-height: 28px; padding: 0 24px 0 8px; font-size: 12px; line-height: 26px; border-radius: 8px; background-position: right 7px center; background-size: 12px 12px; }
+/* Compact places: side-panel model/effort, toolbars. */
+body :is(.native-setting, .run-toolbar) select:not([multiple]):not([size]) { height: 28px; min-height: 28px; padding: 0 24px 0 8px; font-size: 12px; line-height: 26px; border-radius: 8px; background-position: right 7px center; background-size: 12px 12px; }
 /* The popup list matches: 34px options, a 32px search field, a lighter frame. */
 .wb-select-menu[popover] { padding: 4px; border-radius: 8px; }
 .wb-select-menu[popover]:popover-open { gap: 4px; }
@@ -3482,7 +3450,7 @@ body :is(.native-setting, .native-session-filters, .run-toolbar) select:not([mul
   body :is(dialog, #project-form-panel, #settings-page) select:not([multiple]):not([size]) { height: 40px; min-height: 40px; line-height: 38px; }
   :is(dialog, #project-form-panel) :is(input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"])):not(.wb-select-search) { height: 40px; }
   #settings-page :is(input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"])):not(dialog *) { height: 40px; }
-  body :is(.native-setting, .native-session-filters, .run-toolbar) select:not([multiple]):not([size]) { height: 34px; min-height: 34px; line-height: 32px; font-size: 14px; }
+  body :is(.native-setting, .run-toolbar) select:not([multiple]):not([size]) { height: 34px; min-height: 34px; line-height: 32px; font-size: 14px; }
   .wb-select-option { min-height: 40px; }
 }
 /* A cloud device's number sits inside its icon wherever the icon is used (it floated away in the connection card). */
@@ -4429,7 +4397,7 @@ dialog.media-lightbox .media-nav-next { right: 10px; }
    widths keep their larger targets; the bottom bars keep their own sizes. */
 @media (min-width: 1001px) {
   :is(html, #wb-control-weight) body select:not([multiple]):not([size]), :is(html, #wb-control-weight) body select[size="1"],
-  :is(html, #wb-control-weight) body :is(dialog, #project-form-panel, #settings-page, .native-setting, .native-session-filters, .run-toolbar, .native-session-form, .native-settings-section) select:not([multiple]):not([size]) {
+  :is(html, #wb-control-weight) body :is(dialog, #project-form-panel, #settings-page, .native-setting, .run-toolbar, .native-session-form, .native-settings-section) select:not([multiple]):not([size]) {
     height: 28px; min-height: 28px; line-height: 26px; padding-block: 0;
   }
   :is(html, #wb-control-weight) body :is(dialog, #project-form-panel, #settings-page, .native-session-form) :is(input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]):not([type="range"]):not([type="file"]):not([type="color"])):not(.wb-select-search) {

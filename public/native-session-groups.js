@@ -36,6 +36,13 @@ export function groupNativeSessions(items, roleSessions) {
   });
 }
 
+/** A session with the others of its conversation or of its role in that chat, which are its older history; [] when it is not among the rows. */
+export function sessionLineage(items, sessionId) {
+  const idOf = item => item.sessionId || item.id, group = groupNativeSessions(items).find(g => [g.latest, ...g.history].some(item => idOf(item) === sessionId));
+  const ids = new Set(group ? [group.latest, ...group.history].map(idOf) : []);
+  return items.filter(item => ids.has(idOf(item)));
+}
+
 /** Discard mixed snapshots; retry a changing catalogue once without adding a background poll loop. */
 export async function readNativeSessionPages(read,isCurrent=()=>true) {
   for(let attempt=0;attempt<2;attempt++) {
