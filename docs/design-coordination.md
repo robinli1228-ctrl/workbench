@@ -61,7 +61,7 @@ An `@` in ordinary agent output is never parsed as a command. The legacy `wb ask
 
 After a parent role requests waiting, it must end its current model turn and save a continuation summary, and capacity is released only after the Worker confirms the process has ended. While the parent session is still alive, the `waiting` field alone cannot release physical execution capacity.
 
-By default each collaboration chain allows at most 4 levels of nesting, 20 delegations and 2 repair rounds. These are initial program constants and do not add a settings page for ordinary users. Cyclic calls to an active ancestor role are rejected, while the normal sequence development finished, testing finished, new development repair round is allowed.
+By default each collaboration chain allows at most 4 levels of nesting, 100 delegations and 2 repair rounds. These are initial program constants and do not add a settings page for ordinary users. Cyclic calls to an active ancestor role are rejected, while the normal sequence development finished, testing finished, new development repair round is allowed.
 
 ## 4. Whether to plan, and page rules
 

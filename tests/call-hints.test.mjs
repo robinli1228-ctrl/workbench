@@ -49,3 +49,8 @@ test('transfer hint is actionable only for a task the supervisor still owns',()=
  const owned=env('sup');owned.task('c');assert.equal(owned.call({role:'Checker',kind:'direct',task:'T1'}).hint,undefined);
  const delegated=env('sup');delegated.task('sup');const r=delegated.db.get('coordinationRequests','task:t1');delegated.db.put('coordinationRequests',{...r,parentRequestId:'parent'});assert.equal(delegated.call({role:'Checker',kind:'direct',task:'T1'}).hint,undefined);
 });
+
+test('one user instruction may lead to 100 calls between roles, its own included, not more',()=>{
+ const e=env();for(let i=0;i<99;i++)assert.ok(e.call({role:'Checker',kind:'consult',text:`question ${i}`}).requestId);
+ assert.throws(()=>e.call({role:'Checker',kind:'consult',text:'one more'}),error=>error.message===tr('roleCalls.collaborationChainFull',{limit:100}));
+});
