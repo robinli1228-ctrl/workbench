@@ -17,8 +17,8 @@ export const OBSERVATION_INTERVALS=Object.freeze({
 
 /** Background observation persists notices; the existing SourceSync queue transfers files without a browser. */
 export class SourceSyncWatch {
-  constructor({db,send,resolveBinding,blocked=()=>false,busy=()=>false,clock=Date.now,intervals=OBSERVATION_INTERVALS,maxWatches=process.platform==='darwin'?128:4096,pause:wait=pause,scopePause={idle:250,busy:1000,max:5000}}){
-    Object.assign(this,{db,send,resolveBinding,blocked,busy,clock,intervals,maxWatches,pause:wait,scopePause});this.watches=new Map();this.hints=new Map();this.failures=new Map();this.checked=new Map();this.fullChecked=new Map();this.observations=new Map();this.epochs=new Map();this.retryAt=new Map();this.sent=new Map();this.degraded=new Map();this.watchRetryAt=0;this.running=false;this.closed=false;
+  constructor({db,send,resolveBinding,blocked=()=>false,busy=()=>false,clock=Date.now,intervals=OBSERVATION_INTERVALS,recursive=false,maxWatches=process.platform==='darwin'?128:4096,pause:wait=pause,scopePause={idle:250,busy:1000,max:5000}}){
+    Object.assign(this,{db,send,resolveBinding,blocked,busy,clock,intervals,recursive,maxWatches,pause:wait,scopePause});this.watches=new Map();this.hints=new Map();this.failures=new Map();this.checked=new Map();this.fullChecked=new Map();this.observations=new Map();this.epochs=new Map();this.retryAt=new Map();this.sent=new Map();this.degraded=new Map();this.watchRetryAt=0;this.running=false;this.closed=false;
   }
   /** Until the first complete installation proves every directory is watched, treat the scope as unwatched. */
   cadence(id){return this.intervals[this.degraded.get(id)===false?'watching':'degraded'];}
@@ -37,10 +37,10 @@ export class SourceSyncWatch {
   hint(id,path=null){const t=this.clock(),prior=this.hints.get(id),paths=prior?.paths||new Set();if(path)paths.add(path);this.hints.set(id,{first:prior?.first??t,last:t,paths,unknown:Boolean(prior?.unknown||!path)});}
   /** Cache lifetime is process/config/listener-bound, not a durable authority on file content. */
   invalidate(id){this.observations.delete(id);this.fullChecked.delete(id);this.epochs.set(id,(this.epochs.get(id)||0)+1);}
-  /** Reuse the completed walk's eligible directories, including empty ones; excluded trees never enter the watch set. */
+  /** macOS can watch a whole root with one handle. Other platforms retain per-directory watches. */
   install(scope,entries,directories=new Map()){
-    const id=key(scope),dirs=new Set([scope.root,...directories.keys()]);
-    for(const path of Object.keys(entries)){let dir=dirname(join(scope.root,path));while(dir!==scope.root&&dir.startsWith(scope.root+'/')){dirs.add(dir);dir=dirname(dir);}}
+    const id=key(scope),dirs=this.recursive?new Set([scope.root]):new Set([scope.root,...directories.keys()]);
+    if(!this.recursive)for(const path of Object.keys(entries)){let dir=dirname(join(scope.root,path));while(dir!==scope.root&&dir.startsWith(scope.root+'/')){dirs.add(dir);dir=dirname(dir);}}
     let group=this.watches.get(id);if(!group){group=new Map();this.watches.set(id,group);}
     for(const [dir,w] of group)if(!dirs.has(dir)||w.directoryIdentity!==directories.get(dir)){w.close();group.delete(dir);}
     // Every scope shares the process's native watcher resources. macOS can report EMFILE asynchronously and spend
@@ -48,7 +48,14 @@ export class SourceSyncWatch {
     let degraded=false,watchCount=[...this.watches.values()].reduce((n,g)=>n+g.size,0);
     const resourceFailure=error=>{if(['EMFILE','ENOSPC'].includes(error?.code))this.watchRetryAt=this.clock()+RETRY_MAX_MS;};
     for(const dir of dirs){if(group.has(dir))continue;if(watchCount>=this.maxWatches||this.clock()<this.watchRetryAt){degraded=true;break;}
-      try{const w=watch(dir,{persistent:false},(event,file)=>{const path=file?relative(scope.root,join(dir,String(file))):'';
+      try{const w=watch(dir,{persistent:false,recursive:this.recursive},(event,file)=>{
+        if(this.closed||group.get(dir)!==w)return;
+        const path=file?relative(scope.root,join(dir,String(file))):'';
+        if(this.recursive&&path){
+          // Hints from nested repositories, ignored trees or links must never expand the observed scope.
+          const known=this.observations.get(id)?.directories;
+          if(path==='..'||path.startsWith('../')||known&&!known.has(dirname(join(scope.root,path))))return;
+        }
         if(path.split('/').at(-1)==='.gitignore'){this.invalidate(id);this.hint(id);}
         else if(!path||path==='.workbench'||path==='.workbench/docs'||!excludedSourcePath(path,scope.scopePolicy))this.hint(id,event==='change'&&path?path:null);
       });w.directoryIdentity=directories.get(dir);w.on('error',error=>{w.close();if(group.get(dir)!==w)return;group.delete(dir);resourceFailure(error);this.degraded.set(id,true);this.invalidate(id);this.hint(id);});group.set(dir,w);watchCount++;}catch(error){resourceFailure(error);degraded=true;}

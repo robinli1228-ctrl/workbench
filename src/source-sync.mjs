@@ -83,7 +83,7 @@ export class SourceSync {
    * user, not an initialization proof, not assigned to a role and with no resolution batch in flight.
    */
   convergeable(conflict,active){return ['open','needs_input'].includes(conflict.status)&&!conflict.initialization&&!active.has(conflict.id);}
-  activeResolutions(projectId){return new Set(this.records('sourceSyncBatches',projectId).filter(b=>['resolution','evidence'].includes(b.kind)&&!done.has(b.status)).flatMap(b=>b.conflictIds||[]));}
+  activeResolutions(projectId){return new Set(this.db.listSourceSyncBatches({projectId}).filter(b=>['resolution','evidence'].includes(b.kind)).flatMap(b=>b.conflictIds||[]));}
   /** Every device of the project and every device the conflict involves took part in this batch. */
   coversConflict(batch,conflict){const nodes=new Set(batch.nodeIds),config=this.config(batch.projectId);
     return [...(config?.nodeIds||[]),...(conflict.sides||[]).map(s=>s.nodeId),...(conflict.receiving||[]).map(s=>s.nodeId)].every(nodeId=>!nodeId||nodes.has(nodeId));}
@@ -339,9 +339,9 @@ export class SourceSync {
     this.db.put('sourceSyncCommands',{...command,status:result.status,result,receivedAt:stamp()});
     if(batch.status==='cancelling'){this.finish(batch);this.change();return result;}
     if(command.action==='capture'){
+      if(batch.status==='blocked'||this.db.hasPendingCapture(batch.projectId,batch.id))return result;
       const captures=this.db.listSourceSyncCommands({projectId:batch.projectId,batchId:batch.id,action:'capture'});
-      // A blocked batch is terminal: a late capture is recorded but never prepared or distributed.
-      if(batch.status!=='blocked'&&captures.every(c=>c.result?.status==='completed'))this.prepare(batch);
+      if(captures.every(c=>c.result?.status==='completed'))this.prepare(batch,captures);
     }else this.finish(batch);
     this.change();return result;
     }finally{const c=this.db.get('sourceSyncCommands',receipt.commandId);if(c?.nodeId===nodeId)this.audit.observe(this.db.get('sourceSyncBatches',c.batchId));}
@@ -354,22 +354,25 @@ export class SourceSync {
       if(conflict?.generation===batch.conflictGeneration&&conflict.status!=='cancelled')this.db.put('sourceSyncConflicts',{...conflict,status:'needs_input',reason});
     }
   }
-  prepare(batch){
+  prepare(batch,received){
     if(['resolution','evidence'].includes(batch.kind)&&this.db.get('sourceSyncConflicts',batch.conflictIds[0])?.status==='cancelled'){this.blockPreparation(batch,'conflict_changed');return;}
     if(batch.detection==='metadata')return this.metadata.prepare(batch);
+    // All phases of this transaction can share one snapshot of the completed captures.
+    const all=received??this.db.listSourceSyncCommands({projectId:batch.projectId,batchId:batch.id,action:'capture'});
+    const grouped=Map.groupBy(all,c=>c.repositoryId),forScope=id=>grouped.get(id)||[];
     // Count distinct changed content across scopes before advancing any baseline, not one repository at a time.
     if(batch.contentMode==='source-and-outputs'&&!batch.boundedTransfers){
       const offered=new Map();let bytes=0;
       for(const repositoryId of batch.repositoryIds){
         const prior=batch.kind==='preview'?{}:this.db.get('sourceSyncManifests',`${batch.projectId}:${repositoryId}`)?.entries||{};
-        for(const c of this.captures(batch,repositoryId))for(const [path,entry] of Object.entries(c.result.manifest.entries)){
+        for(const c of forScope(repositoryId))for(const [path,entry] of Object.entries(c.result.manifest.entries)){
           if(!entry||entryEqual(entry,prior[path]||null)||offered.has(entry.hash))continue;
           offered.set(entry.hash,true);bytes+=entry.size;
           if(bytes>SOURCE_SYNC_LIMITS.batchBytes){this.blockPreparation(batch,'batch_too_large',{limit:{kind:'batch',path,maximum:SOURCE_SYNC_LIMITS.batchBytes,actual:bytes}});return;}
         }
       }
     }
-    for(const repositoryId of batch.repositoryIds){const captures=this.captures(batch,repositoryId);
+    for(const repositoryId of batch.repositoryIds){const captures=forScope(repositoryId);
       try{for(const c of captures)for(const s of [c.result.base,c.result.manifest])validateSourceCapture(s,c);}catch(e){this.blockPreparation(batch,e.code||'invalid_manifest',e.limit?{limit:e.limit}:{});return;}
       if(batch.scopeKind!=='directory'&&captures[0]?.scopeKind!=='directory'&&new Set(captures.map(c=>`${c.result.base.baseCommit}:${c.result.base.digest}`)).size!==1){this.blockPreparation(batch,'git_baseline_mismatch');return;}}
     if(batch.kind==='preview'){this.db.put('sourceSyncBatches',{...batch,status:'preview_ready',revision:batch.revision+1});return;}
@@ -380,7 +383,7 @@ export class SourceSync {
     const leftScope=new Map(),skipped=[];
     for(const repositoryId of batch.repositoryIds){
       const canonical=this.db.get('sourceSyncManifests',`${batch.projectId}:${repositoryId}`);
-      const captures=this.captures(batch,repositoryId),offered=captures.flatMap(c=>Object.entries(c.result.manifest.entries).filter(([,entry])=>entry).map(([path])=>path));
+      const captures=forScope(repositoryId),offered=captures.flatMap(c=>Object.entries(c.result.manifest.entries).filter(([,entry])=>entry).map(([path])=>path));
       try{const combined=Object.fromEntries(captures.flatMap(c=>Object.entries(c.result.manifest.entries).filter(([,entry])=>entry)));checkInventorySize(combined,batch.boundedTransfers);manifestDigest(combined,canonical?.scopePolicy);}catch(e){this.blockPreparation(batch,e.code||'invalid_manifest',e.limit?{limit:e.limit}:{});return;}
       const byNode=new Map();
       for(const capture of captures){
@@ -395,17 +398,18 @@ export class SourceSync {
       leftScope.set(repositoryId,byNode);
     }
     if(['resolution','evidence'].includes(batch.kind)){this.prepareResolution(batch);return;}
+    const active=batch.scopeKind==='directory'?this.activeResolutions(batch.projectId):null;
     const conflicts=new Set(batch.conflictIds);
     const sourceInputs=[];
     for(const repositoryId of batch.repositoryIds){
       const id=`${batch.projectId}:${repositoryId}`,canonical=this.db.get('sourceSyncManifests',id);
       if(!canonical||canonical.generation!==batch.generation)throw syncError('configuration_changed');
-      const captures=this.captures(batch,repositoryId).sort((a,b)=>Number(b.nodeId===batch.sourceNodeId)-Number(a.nodeId===batch.sourceNodeId));
+      const captures=forScope(repositoryId).sort((a,b)=>Number(b.nodeId===batch.sourceNodeId)-Number(a.nodeId===batch.sourceNodeId));
       const entries={...canonical.entries},origins={...canonical.origins},blocked=new Set();
       const byNode=leftScope.get(repositoryId)||new Map(),leftOn=nodeId=>byNode.get(nodeId)||new Set();
       if(batch.scopeKind==='directory'){
         // A conflict whose every device now holds the same content (or none) is settled here instead of waiting for the user.
-        const active=this.activeResolutions(batch.projectId),nodes=new Set(batch.bindings.filter(b=>b.repositoryId===repositoryId).map(b=>b.nodeId));
+        const nodes=new Set(batch.bindings.filter(b=>b.repositoryId===repositoryId).map(b=>b.nodeId));
         const complete=nodes.size>1&&[...nodes].every(nodeId=>captures.some(c=>c.nodeId===nodeId));
         for(const conflict of this.records('sourceSyncConflicts',batch.projectId).filter(c=>c.repositoryId===repositoryId&&c.syncGeneration===batch.generation&&!['resolved','cancelled'].includes(c.status))){
           const seen=captures.map(c=>getEntry(c.result.manifest.entries,conflict.path));
@@ -543,5 +547,5 @@ export class SourceSync {
   cancel(projectId,id,revision){const b=this.db.get('sourceSyncBatches',id);if(b?.projectId!==projectId||b.revision!==revision)throw syncError('batch_changed');
     const pending=this.db.listSourceSyncCommands({projectId,batchId:id,pending:true}).length>0;
     const next=this.db.put('sourceSyncBatches',{...b,status:pending?'cancelling':'cancelled',revision:b.revision+1});this.audit.observe(next);this.change();return next;}
-  status(projectId){const config=this.config(projectId);return {config,watchers:this.records('sourceSyncWatchStates',projectId),batches:this.records('sourceSyncBatches',projectId).slice(-50).map(({fingerprint,bindings,metadataOperations,...b})=>({...b,...(b.pendingMetadata?{pendingMetadataCount:b.pendingMetadata.length,pendingMetadata:b.pendingMetadata.slice(0,20)}:{})})),conflicts:this.records('sourceSyncConflicts',projectId).filter((c,i,all)=>i>=all.length-100||!['resolved','cancelled'].includes(c.status))};}
+  status(projectId){const config=this.config(projectId);return {config,watchers:this.records('sourceSyncWatchStates',projectId),batches:this.db.recentSourceBatches(projectId).map(({fingerprint,bindings,metadataOperations,...b})=>({...b,...(b.pendingMetadata?{pendingMetadataCount:b.pendingMetadata.length,pendingMetadata:b.pendingMetadata.slice(0,20)}:{})})),conflicts:this.records('sourceSyncConflicts',projectId).filter((c,i,all)=>i>=all.length-100||!['resolved','cancelled'].includes(c.status))};}
 }

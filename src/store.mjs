@@ -217,8 +217,8 @@ export class Store {
   pendingCallResults() {
     return this.db.prepare(`SELECT data FROM records INDEXED BY records_pending_call_results WHERE kind='coordinationRequests' AND ${pendingCallResult} ORDER BY rowid`).all().map(r=>JSON.parse(r.data));
   }
-  conflictRuns() {
-    return this.db.prepare("SELECT data FROM records INDEXED BY records_conflict_runs WHERE kind='runs' AND json_extract(data,'$.sourceConflictId') IS NOT NULL ORDER BY rowid").all().map(r=>this.decodeRecord('runs',r.data)).filter(r=>r.sourceConflictId);
+  conflictRuns(conflictId) {
+    return this.db.prepare("SELECT data FROM records INDEXED BY records_conflict_runs WHERE kind='runs' AND json_extract(data,'$.sourceConflictId') IS NOT NULL AND json_extract(data,'$.sourceConflictId')=? ORDER BY rowid").all(conflictId).map(r=>this.decodeRecord('runs',r.data));
   }
   unresolvedRecoveries() {
     return this.db.prepare(`SELECT data FROM records INDEXED BY records_unresolved_recoveries WHERE kind='cliRecoveries' AND ${unresolvedRecovery} ORDER BY rowid`).all().map(r=>JSON.parse(r.data));
@@ -287,6 +287,17 @@ export class Store {
   /** Sort just the pending IDs and indexed device IDs. Sorting bodies can spill whole baselines to temporary files. */
   pendingSourceCommandRefs() {
     return this.db.prepare(`SELECT id,json_extract(data,'$.nodeId') AS nodeId FROM records INDEXED BY records_source_command_pending WHERE kind='sourceSyncCommands' AND ${pendingSourceCommand} ORDER BY rowid`).all();
+  }
+  /** Check the pending index before loading completed directory manifests. */
+  hasPendingCapture(projectId,batchId) {
+    return !!this.db.prepare(`SELECT 1 FROM records INDEXED BY records_source_command_pending
+      WHERE kind='sourceSyncCommands' AND ${pendingSourceCommand} AND json_extract(data,'$.projectId')=?
+      AND json_extract(data,'$.batchId')=? AND json_extract(data,'$.action')='capture' LIMIT 1`).get(projectId,batchId);
+  }
+  /** Preserve insertion order without decoding batches outside the 50-row status window. */
+  recentSourceBatches(projectId) {
+    return this.db.prepare("SELECT data FROM records INDEXED BY records_kind_project WHERE kind='sourceSyncBatches' AND json_extract(data,'$.projectId')=? ORDER BY rowid DESC LIMIT 50")
+      .all(projectId).reverse().map(r=>this.decodeRecord('sourceSyncBatches',r.data));
   }
   /** Filter before materializing manifest bodies; keep history and the existing row order intact. */
   listSourceSyncCommands({projectId,batchId,nodeId,repositoryId,action,pending=false}={}) {
