@@ -208,8 +208,10 @@ export class Store {
   roleSteeringTasks(projectId,roleId) {
     return this.db.prepare("SELECT data FROM records INDEXED BY records_role_steering WHERE kind='tasks' AND json_extract(data,'$.steering') IS NOT NULL AND json_extract(data,'$.projectId')=? AND json_extract(data,'$.roleId')=? ORDER BY rowid").all(projectId,roleId).map(r=>JSON.parse(r.data));
   }
-  schedulableRequests() {
-    return this.db.prepare(`SELECT data FROM records INDEXED BY records_schedulable_requests WHERE kind='coordinationRequests' AND ${schedulableRequest} ORDER BY rowid`).all().map(r=>JSON.parse(r.data));
+  /** Keep linked waits for history and settlement. Only the tail of a continuation needs a timer. */
+  schedulableRequests({currentOnly=false}={}) {
+    const current=currentOnly?" AND (json_extract(data,'$.status')<>'waiting_call' OR COALESCE(json_extract(data,'$.continuationRequestId'),'')='')":'';
+    return this.db.prepare(`SELECT data FROM records INDEXED BY records_schedulable_requests WHERE kind='coordinationRequests' AND ${schedulableRequest}${current} ORDER BY rowid`).all().map(r=>JSON.parse(r.data));
   }
   /** Missed terminal receipts still settle queued/running requests, without polling completed history. */
   pendingCallResults() {
@@ -281,6 +283,10 @@ export class Store {
       'execution',json_object('isolated',data -> '$.execution.isolated'),
       'workspace',data -> '$.workspace','projectRoot',data -> '$.projectRoot') AS data
       FROM records INDEXED BY records_isolated_runs WHERE kind='runs' AND ${isolatedRun} AND json_extract(data,'$.projectId')=? ORDER BY rowid`).all(projectId).map(r=>JSON.parse(r.data));
+  }
+  /** Sort just the pending IDs and indexed device IDs. Sorting bodies can spill whole baselines to temporary files. */
+  pendingSourceCommandRefs() {
+    return this.db.prepare(`SELECT id,json_extract(data,'$.nodeId') AS nodeId FROM records INDEXED BY records_source_command_pending WHERE kind='sourceSyncCommands' AND ${pendingSourceCommand} ORDER BY rowid`).all();
   }
   /** Filter before materializing manifest bodies; keep history and the existing row order intact. */
   listSourceSyncCommands({projectId,batchId,nodeId,repositoryId,action,pending=false}={}) {

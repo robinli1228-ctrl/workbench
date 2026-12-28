@@ -23,6 +23,7 @@ import {compactSyncCommand} from './data-retention.mjs';
 import {ChangeLists,scopeRequest,CHANGE_LIST_LIMIT} from './source-sync-changes.mjs';
 
 const CHANGE_BATCH_DONE=new Set(['completed','partial_conflict','blocked','cancelled','preview_ready','evidence_ready']);
+const RESEND_MS=5000;
 
 const json=(res,value,status=200)=>{res.writeHead(status,{'Content-Type':'application/json','Cache-Control':'no-store'});res.end(JSON.stringify(value));};
 const matches=(a,b)=>typeof a==='string'&&Buffer.byteLength(a)===Buffer.byteLength(b)&&timingSafeEqual(Buffer.from(a),Buffer.from(b));
@@ -63,6 +64,8 @@ function receiptEnvelope(commandId,result){
 
 /** The existing Home listener transports content; scoped transfer credentials never enter model input. */
 export class SourceSyncHome {
+  recentSends=new Map();
+  captureChecks=new Map();
   constructor({db,data,online,socket,change,rooms,query,now=Date.now,watchUpload=null,diagnostics=null}){Object.assign(this,{db,online,socket,change,watchUpload,diagnostics});this.clock=now;this.watchSockets=new Map();this.sync=new SourceSync({db,online,change,now});
     // A failed cleanup is logged and retried at the next start; it must not keep Home from starting.
     try{this.sync.dropExcludedEntries();}catch(error){console.error(tr('sourceSync.cleanupFailed'),error.message);}
@@ -154,6 +157,12 @@ export class SourceSyncHome {
     // Older Workers fail a launch on a lease collision, and Git publish has no launch-deferral protocol.
     return this.busy(projectId,nodeId);
   }
+  /** The persisted send time survives restarts. Keep only the retry window in memory to skip reading large plans. */
+  markSent(command){
+    const sent=Date.now();
+    this.db.put('sourceSyncCommands',{...command,lastSentAt:new Date(sent).toISOString()});
+    this.recentSends.set(command.id,sent);
+  }
   async tick(){if(this.ticking)return;this.ticking=true;
     const start=performance.now(),checkpoint=cooperativeSlice();
     const phase=async(name,fn)=>{if(this.diagnostics)await this.diagnostics.measureAsync(`source_sync.${name}`,fn);else await fn();const wait=checkpoint();if(wait)await wait;};
@@ -164,19 +173,18 @@ export class SourceSyncHome {
     await phase('conflict_cleanup',()=>this.cleanupMetadataConflicts());
     await phase('watch',()=>this.watchTick());
     await phase('conflicts',()=>this.conflicts.tick());
-    let commands;await phase('schedule',()=>{commands=this.sync.schedule();});
-    await phase('dispatch',async()=>{for(const candidate of commands){
+    let ids;await phase('schedule',()=>{ids=this.sync.scheduleIds();});
+    const now=Date.now();
+    for(const [id,sent] of this.recentSends)if(now-sent>=RESEND_MS)this.recentSends.delete(id);
+    await phase('dispatch',async()=>{for(const id of ids){
       const wait=checkpoint();if(wait)await wait;
-      // A user may cancel/reconfigure the batch or settle a receipt while another command is being sent.
-      const c=this.db.get('sourceSyncCommands',candidate.id);if(!c||c.result)continue;
-      const currentBatch=this.db.get('sourceSyncBatches',c.batchId);if(!currentBatch)continue;
-      if(CHANGE_BATCH_DONE.has(currentBatch.status)&&currentBatch.status!=='blocked'&&!(c.detection==='metadata'&&c.action==='cleanup'))continue;
-      if(c.afterCommandId&&!['blocked','cancelling','cancelled'].includes(currentBatch.status)&&!['completed','partial_conflict'].includes(this.db.get('sourceSyncCommands',c.afterCommandId)?.result?.status))continue;
+      if(this.recentSends.has(id))continue;
+      const c=this.sync.dispatchCandidate(id);if(!c)continue;
       const socket=this.socket(c.nodeId);if(!socket?.workerReady||socket.readyState!==1||['stalled','restart_pending'].includes(socket.fsHealth?.state))continue;
-      if(c.lastSentAt&&Date.now()-Date.parse(c.lastSentAt)<5000)continue;
+      if(c.lastSentAt&&Date.now()-Date.parse(c.lastSentAt)<RESEND_MS){this.recentSends.set(id,Date.parse(c.lastSentAt));continue;}
       // Cleanup uses frozen batch credentials and private paths, even after reconfiguration/cancellation.
       if(c.detection==='metadata'&&c.action==='cleanup'){
-        this.db.put('sourceSyncCommands',{...c,lastSentAt:new Date().toISOString()});
+        this.markSent(c);
         socket.send(JSON.stringify({type:'source_sync_command',commandId:c.id,batchId:c.batchId,projectId:c.projectId,secret:c.secret}));continue;
       }
       if(c.boundedTransfers&&this.db.get('workers',c.nodeId)?.capabilities?.sourceSyncBatching!==1){this.sync.acceptReceipt(c.nodeId,{commandId:c.id,result:{status:'blocked',reason:'worker_unsupported'}});continue;}
@@ -191,7 +199,7 @@ export class SourceSyncHome {
       const origin=this.db.get('sourceSyncBatches',c.batchId)?.actor?.runId;
       if(origin&&['failed','interrupted'].includes(this.db.get('runs',origin)?.status)){this.sync.acceptReceipt(c.nodeId,{commandId:c.id,result:{status:'blocked',reason:'source_run_failed'}});continue;}
       if(!this.db.get('projects',c.projectId)||(c.sourceRunId?(source?.projectId!==c.projectId||source.nodeId!==c.nodeId||expectedRoot!==c.root):binding?.localRoot!==c.root)){this.sync.acceptReceipt(c.nodeId,{commandId:c.id,result:{status:'blocked',reason:'binding_changed'}});continue;}
-      this.db.put('sourceSyncCommands',{...c,lastSentAt:new Date().toISOString()});
+      this.markSent(c);
       if(['cancelling','blocked'].includes(this.db.get('sourceSyncBatches',c.batchId)?.status)){socket.send(JSON.stringify({type:'source_sync_cancel',commandId:c.id}));continue;}
       socket.send(JSON.stringify({type:'source_sync_command',commandId:c.id,batchId:c.batchId,projectId:c.projectId,folderAccess:folderAccessFor(this.db,c.nodeId,`project:${c.projectId}`),secret:c.secret}));
     }});
@@ -305,6 +313,27 @@ export class SourceSyncHome {
     if(prior?.noticeId!==message.noticeId)this.db.put('sourceSyncWatchNotices',{id,projectId:message.projectId,nodeId,repositoryId:message.repositoryId,generation:message.generation,noticeId:message.noticeId,digest:message.digest,observedAt:message.observedAt,receivedAt,firstAt:waiting&&prior.firstAt||receivedAt});
     this.socket(nodeId)?.send(JSON.stringify({type:'source_sync_dirty_ack',noticeId:message.noticeId}));
   }
+  /**
+   * A timed-out Worker may offer the same capture again while Home is still reading thousands of blobs.
+   * Share only the in-flight pass for that command and fingerprint. A receipt never relies on an upload check.
+   */
+  checkCapture(command,bundle,fingerprint,receipt=false){
+    const key=`${command.id}:${receipt?'receipt':'offer'}:${fingerprint}`;
+    if(this.captureChecks.has(key))return this.captureChecks.get(key);
+    const check=async()=>{
+      // Repeated paths may share bytes. A receipt must verify every distinct size claim for the same hash.
+      const unique=new Map(entries(bundle).map(e=>[receipt?`${e.hash}:${e.size}`:e.hash,e]));
+      const missing=[];
+      for(const entry of unique.values())if(!await this.storage.has(command.projectId,entry)){
+        if(receipt)throw syncError('blob_missing');
+        missing.push(entry);
+      }
+      return missing;
+    };
+    const pending=check().finally(()=>this.captureChecks.delete(key));
+    this.captureChecks.set(key,pending);
+    return pending;
+  }
   async message(nodeId,message){
     if(['source_sync_watch_ack','source_sync_watch_status','source_sync_dirty'].includes(message.type)){this.watchMessage(nodeId,message);return;}
     if(this.db.get('sourceSyncTombstones',message.commandId)?.nodeId===nodeId){this.socket(nodeId)?.send(JSON.stringify({type:'source_sync_receipt_ack',commandId:message.commandId,disposition:'project_deleted'}));return;}
@@ -325,9 +354,9 @@ export class SourceSyncHome {
     // Legacy Workers encoded cancelled captures as apply references despite having no upload.
     if(result?.receiptId&&c.action==='capture'&&result.status==='cancelled')result={status:'cancelled',files:[]};
     if(result?.receiptId)throw syncError('receipt_missing');
-    if(result?.captureId){const bundle=this.db.get('sourceSyncUploads',c.id)?.bundle;if(!bundle)throw syncError('manifest_missing');
+    if(result?.captureId){const upload=this.db.get('sourceSyncUploads',c.id),bundle=upload?.bundle;if(!bundle)throw syncError('manifest_missing');
       if(result.captureId!==c.id||c.action!=='capture')throw syncError('receipt_owner_mismatch');
-      if(!bundle.manifest.metadataOnly&&!c.result&&!retiring(this.db.get('sourceSyncBatches',c.batchId)))for(const entry of entries(bundle))if(!await this.storage.has(c.projectId,entry))throw syncError('blob_missing');
+      if(!bundle.manifest.metadataOnly&&!c.result&&!retiring(this.db.get('sourceSyncBatches',c.batchId)))await this.checkCapture(c,bundle,upload.fingerprint,true);
       result={status:'completed',...bundle};
     }
     if(!['completed','partial_conflict','cancelled','blocked'].includes(result?.status)){
@@ -438,10 +467,10 @@ export class SourceSyncHome {
           }
         }
       }
-      this.db.put('sourceSyncUploads',{id:c.id,projectId:c.projectId,bundle,fingerprint});
+      if(!old)this.db.put('sourceSyncUploads',{id:c.id,projectId:c.projectId,bundle,fingerprint});
       // Terminal commands only retain late evidence; they cannot consume source blobs or advance a version.
       if(bundle.manifest.metadataOnly||c.result||retiring(batch)){json(res,{missing:[]});return true;}
-      const missing=[];for(const entry of new Map(entries(bundle).map(e=>[e.hash,e])).values())if(!await this.storage.has(c.projectId,entry))missing.push(entry);
+      const missing=await this.checkCapture(c,bundle,fingerprint);
       json(res,{missing});return true;
     }
     if(m[2]==='blobs'&&m[3]){

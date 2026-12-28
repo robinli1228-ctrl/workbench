@@ -271,7 +271,9 @@ export class SourceSync {
   }
   captures(batch,repositoryId){return this.db.listSourceSyncCommands({projectId:batch.projectId,batchId:batch.id,repositoryId,action:'capture'});}
   /** Returns persistent commands; connection code supplies resend timing and node authentication. */
-  schedule(){
+  schedule(){return this.scheduleIds().map(id=>this.dispatchCandidate(id)).filter(Boolean);}
+  /** A tick can yield between IDs. Do not deserialize or retain the pending baselines across those yields. */
+  scheduleIds(){
     // Only commands from before this start can carry paths excluded since; the startup cleanup may have rolled back, so
     // fence them once before dispatching anything. Later commands come from validated captures and need no scan.
     if(this.fenceStartCommands){for(const command of this.db.listSourceSyncCommands({pending:true}))this.fenceExcludedCommand(command);this.fenceStartCommands=false;}
@@ -286,7 +288,16 @@ export class SourceSync {
         this.command(batch,binding,'capture',{baseCommit:batch.kind==='preview'?null:canonical?.baseCommit,...(binding.scopeKind==='directory'?baselineFields(canonical?.entries||{}):{})});}
       this.db.put('sourceSyncBatches',{...batch,status:'capturing'});batch.status='capturing';
     }
-    return this.db.listSourceSyncCommands({pending:true}).filter(c=>(!c.afterCommandId||['blocked','cancelling','cancelled'].includes(this.db.get('sourceSyncBatches',c.batchId)?.status)||['completed','partial_conflict'].includes(this.db.get('sourceSyncCommands',c.afterCommandId)?.result?.status))&&this.online(c.nodeId)&&(!done.has(this.db.get('sourceSyncBatches',c.batchId)?.status)||this.db.get('sourceSyncBatches',c.batchId)?.status==='blocked'||c.detection==='metadata'&&c.action==='cleanup'));
+    return this.db.pendingSourceCommandRefs().filter(ref=>this.online(ref.nodeId)).map(ref=>ref.id);
+  }
+  /** Read again after any yield: a receipt, cancellation or predecessor may have settled since scheduling. */
+  dispatchCandidate(id){
+    const c=this.db.get('sourceSyncCommands',id);
+    if(!c||c.result||!this.online(c.nodeId))return null;
+    const batch=this.db.get('sourceSyncBatches',c.batchId);
+    if(!batch||done.has(batch.status)&&batch.status!=='blocked'&&!(c.detection==='metadata'&&c.action==='cleanup'))return null;
+    if(c.afterCommandId&&!['blocked','cancelling','cancelled'].includes(batch.status)&&!['completed','partial_conflict'].includes(this.db.get('sourceSyncCommands',c.afterCommandId)?.result?.status))return null;
+    return c;
   }
   /** Validate late evidence too; acknowledging delivery must never legitimize a malformed result. */
   validateReceipt(command,result){
