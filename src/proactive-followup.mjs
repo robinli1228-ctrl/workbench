@@ -105,8 +105,8 @@ export class ProactiveFollowup {
   }
   /** Only first turns not yet started can be withdrawn; active turns and their dependency continuations remain intact. */
   cancelPending(projectId,keepAnchor=null,conversationId=projectId){
-    for(const task of this.db.listProject('tasks',projectId)){
-      if(conversationIdOf(task)!==conversationId||(!task.proactiveInitial&&!task.taskStart)||task.status!=='ready'||task.currentRunId||(task.proactiveFollowup||task.taskStart)?.anchorMessageId===keepAnchor)continue;
+    for(const task of this.db.chatTasks(['ready'])){
+      if(task.projectId!==projectId||conversationIdOf(task)!==conversationId||(!task.proactiveInitial&&!task.taskStart)||task.currentRunId||(task.proactiveFollowup||task.taskStart)?.anchorMessageId===keepAnchor)continue;
       if(task.taskStart){this.cancelIdleStart(task);continue;}
       this.db.put('tasks',{...task,status:'cancelled',waitingReason:null});
       const request=this.db.get('coordinationRequests',task.requestId||`task:${task.id}`);

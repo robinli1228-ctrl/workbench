@@ -25,12 +25,12 @@ export const supplementPending=(db,task)=>Boolean(task?.supplementing)&&!termina
  * Messages still waiting to be added to it are freed.
  */
 export function settleMergedTasks(db,run) {
-  const rows=sql=>db.db.prepare(`SELECT data FROM records WHERE kind='tasks' AND ${sql}=?`).all(run.id).map(r=>JSON.parse(r.data));
+  const rows=(index,path)=>db.db.prepare(`SELECT data FROM records INDEXED BY ${index} WHERE kind='tasks' AND json_extract(data,'${path}')=? ORDER BY rowid`).all(run.id).map(r=>JSON.parse(r.data));
   const at=new Date().toISOString();
-  for(const task of rows("json_extract(data,'$.supplementing.runId')")){if(task.status!=='ready'||task.currentRunId)continue;const {supplementing,...rest}=task;
+  for(const task of rows('records_task_supplement','$.supplementing.runId')){if(task.status!=='ready'||task.currentRunId)continue;const {supplementing,...rest}=task;
     // A teammate's correction the turn never took still goes first, and its chat card says it is queued.
     db.put('tasks',{...rest,waitingReason:null,...(task.roleSteer?{queueOrder:frontOfQueue(db,task)}:{})});steerCardQueued(db,task);}
-  for(const task of rows("json_extract(data,'$.mergedIntoRunId')")){
+  for(const task of rows('records_task_merged','$.mergedIntoRunId')){
     if(task.currentRunId)continue;
     const ok=run.status==='succeeded',request=task.requestId?db.get('coordinationRequests',task.requestId):null;
     if(!ok&&task.status==='completed')db.put('tasks',{...task,status:'blocked',error:run.error||null});

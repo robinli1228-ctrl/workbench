@@ -947,8 +947,27 @@ async function searchNativeSessions({query,tool='all',devices:wanted=null}){
   const sessions=devices.flatMap(device=>device.sessions||[]).sort((a,b)=>String(b.hits[0]?.at||'').localeCompare(String(a.hits[0]?.at||'')));
   return {query,devices:devices.map(({sessions:_sessions,...device})=>device),sessions};
 }
+/** The sessions created here on one device for one CLI: Home's saved copy at once, or as the device has them now. */
+async function createdNativeSessions(nodeId,runtime,{cached=false}={}){
+  const decorate=items=>nativeTurns.switches.decorateCatalog(nodeId,items);
+  // First paint reads registered Home entries; normal Worker verification still enforces file access.
+  if(cached){
+    const items=nativeCatalogRecords(nodeId,runtime).map(nativeCatalogItem).sort((a,b)=>String(b.modifiedAt||b.createdAt||'').localeCompare(String(a.modifiedAt||a.createdAt||'')));
+    return {items:decorate(items.slice(0,100)),cached:true,partial:items.length>100,offline:!online(nodeId)};
+  }
+  if(!online(nodeId))return {items:decorate(nativeCatalogRecords(nodeId,runtime).map(nativeCatalogItem)),partial:false,offline:true};
+  const result=await workerQuery({nodeId},'native_sessions',{runtime,sessionId:null,scope:'created',record:null,managedSessions:[],adoptedSessions:[]},30000);
+  cacheNativeCatalog(result.items,nodeId,runtime);
+  const merged=new Map(nativeCatalogRecords(nodeId,runtime).map(entry=>[entry.id,nativeCatalogItem(entry)]));
+  for(const item of result.items||[])merged.set(item.entryId||item.id,nativeCatalogAccess(item));
+  return {...result,items:decorate([...merged.values()])};
+}
+/** Cross-device access lives only in Home's copy of an entry; the Worker's list does not carry it. */
+const nativeCatalogAccess=item=>({...item,deviceAccess:normalizeDeviceAccess(db.get('nativeCatalogEntries',item.entryId||item.id||'')?.deviceAccess)});
 function cacheNativeCatalog(items,nodeId,runtime){
-  db.transaction(()=>{for(const item of items||[]){if(item.origin!=='dialog'||item.nodeId!==nodeId||item.runtime!==runtime||!item.entryId)continue;const current=db.get('nativeCatalogEntries',item.entryId);if(current?.nodeId!==nodeId||current.runtime!==runtime)continue;db.put('nativeCatalogEntries',{...current,sessionId:item.sessionId||null,title:item.title,workspace:item.workspace||current.workspace,status:item.status,hasHistory:item.hasHistory===true,previewAvailable:item.previewAvailable===true,exactLastScan:item.exactLastScan||current.exactLastScan||null,modifiedAt:item.modifiedAt||current.modifiedAt,historyRevision:item.historyRevision||null});}});
+  db.transaction(()=>{for(const item of items||[]){if(item.origin!=='dialog'||item.nodeId!==nodeId||item.runtime!==runtime||!item.entryId)continue;const current=db.get('nativeCatalogEntries',item.entryId);if(current?.nodeId!==nodeId||current.runtime!==runtime)continue;const next={...current,sessionId:item.sessionId||null,title:item.title,workspace:item.workspace||current.workspace,status:item.status,hasHistory:item.hasHistory===true,previewAvailable:item.previewAvailable===true,exactLastScan:item.exactLastScan||current.exactLastScan||null,modifiedAt:item.modifiedAt||current.modifiedAt,historyRevision:item.historyRevision||null};
+    // The list is read again and again; an entry is written only when something about it changed.
+    if(JSON.stringify(next)!==JSON.stringify(current))db.put('nativeCatalogEntries',next);}});
 }
 /** Stopping is an explicit human action, scoped to the saved lease rather than arbitrary browser-supplied PIDs. */
 async function returnTerminal(claim,action) {
@@ -1267,11 +1286,16 @@ const server = http.createServer(async (req, res) => {
           const runtime=url.searchParams.get('runtime'),sessionId=url.searchParams.get('sessionId'),scope=url.searchParams.get('scope')||'created';
           if(!['created','group','all'].includes(scope))throw Error('Invalid native session scope');
           if(worker.capabilities?.nativeSessionOwnership!==1)throw Error('Upgrade this Worker to read only Workbench sessions; external history scanning is disabled');
+          const cached=url.searchParams.get('cached')==='1',cli=['codex','claude','grok','agy'];
+          // The page's list: every CLI of one device in one answer, asked for together, so a distant device costs the page
+          // one round trip instead of one per CLI. A CLI that fails says so without hiding the others.
+          if(!sessionId&&scope==='created'&&runtime==='all')return json(res,{runtimes:Object.fromEntries(await Promise.all(cli.map(async type=>
+            [type,await createdNativeSessions(nodeId,type,{cached}).catch(error=>({error:error.message}))])))});
           const record=sessionId?ownedNativeSession(nodeId,runtime,sessionId):null;
           if(sessionId&&!record)throw Error('Session is not registered with Workbench');
-          // First paint reads registered Home entries; normal Worker verification still enforces file access.
-          if(!sessionId&&url.searchParams.get('cached')==='1'){
-            if(!['codex','claude','grok','agy'].includes(runtime))throw Error('Unsupported CLI');
+          if(!sessionId&&cached&&!cli.includes(runtime))throw Error('Unsupported CLI');
+          if(!sessionId&&scope==='created')return json(res,await createdNativeSessions(nodeId,runtime,{cached}));
+          if(!sessionId&&cached){
             let items;
             if(scope==='group')items=managedNativeSessions(nodeId,runtime).map(entry=>({...entry,id:entry.sessionId,nodeId,runtime,origin:'managed'}));
             else {
@@ -1286,7 +1310,7 @@ const server = http.createServer(async (req, res) => {
           }
           if(!online(nodeId)){
             // Offline All can show cached independent entries, but must not imply complete native history.
-            if(!sessionId&&['created','all'].includes(scope))return json(res,{items:nativeTurns.switches.decorateCatalog(nodeId,nativeCatalogRecords(nodeId,runtime).map(nativeCatalogItem)),partial:scope==='all',offline:true});
+            if(!sessionId&&scope==='all')return json(res,{items:nativeTurns.switches.decorateCatalog(nodeId,nativeCatalogRecords(nodeId,runtime).map(nativeCatalogItem)),partial:true,offline:true});
             throw Error('Device is offline');
           }
           const toolDetail=url.searchParams.get('toolDetail'),toolPreview=url.searchParams.get('toolPreview')==='1';
@@ -1315,11 +1339,8 @@ const server = http.createServer(async (req, res) => {
             const bindings=new Map(page.map(record=>[record.sessionId,record.roleBinding]));
             return json(res,{...result,items:(result.items||[]).map(item=>({...item,roleBinding:bindings.get(item.sessionId||item.id)||null})),revision,hasMore:offset+50<managed.length,nextOffset:offset+50});
           }
-          if(!sessionId&&['created','all'].includes(scope))cacheNativeCatalog(result.items,nodeId,runtime);
-          // Cross-device access lives only in Home's copy of an entry; the Worker's list does not carry it.
-          const withAccess=item=>({...item,deviceAccess:normalizeDeviceAccess(db.get('nativeCatalogEntries',item.entryId||item.id||'')?.deviceAccess)});
-          if(!sessionId&&scope==='created'){const merged=new Map(nativeCatalogRecords(nodeId,runtime).map(entry=>[entry.id,nativeCatalogItem(entry)]));for(const item of result.items||[])merged.set(item.entryId||item.id,withAccess(item));return json(res,{...result,items:nativeTurns.switches.decorateCatalog(nodeId,[...merged.values()])});}
-          if(!sessionId&&result.items)result.items=nativeTurns.switches.decorateCatalog(nodeId,result.items.map(withAccess));
+          if(!sessionId&&scope==='all')cacheNativeCatalog(result.items,nodeId,runtime);
+          if(!sessionId&&result.items)result.items=nativeTurns.switches.decorateCatalog(nodeId,result.items.map(nativeCatalogAccess));
           return json(res,result);
         }
         if(!online(nodeId))throw Error('Device is offline');
@@ -2090,13 +2111,16 @@ const server = http.createServer(async (req, res) => {
       }
       if(pathname==='/api/data/performance'&&req.method==='GET')return json(res,slowOperations.snapshot());
       if (pathname === '/api/data/stats' && req.method === 'GET') {
-        const home = { ...await dataStats(db, { policy: retentionPolicy() }), mediaCache: await mediaCache.stats().catch(() => null) };
+        // Home and every device count at the same time: the answer takes as long as the slowest, not as all of them together.
+        const counting = dataStats(db, { policy: retentionPolicy() });
+        counting.catch(() => {});
         const devices = await Promise.all(db.list('workers').filter(w => !db.get('removedDevices', w.id)).map(async w => {
           if (!online(w.id)) return { nodeId: w.id, name: w.name, online: false };
           if (w.capabilities?.dataRetention !== 1) return { nodeId: w.id, name: w.name, online: true, upgrade: true };
           try { return { nodeId: w.id, name: w.name, online: true, stats: await workerQuery({ nodeId: w.id }, 'data_stats', { policy: retentionPolicy() }, 20000) }; }
           catch (e) { return { nodeId: w.id, name: w.name, online: true, error: e.message }; }
         }));
+        const home = { ...await counting, mediaCache: await mediaCache.stats().catch(() => null) };
         return json(res, { home, devices, retention: retentionPolicy() });
       }
       if (pathname === '/api/data/cleanup' && req.method === 'POST') {

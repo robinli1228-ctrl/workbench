@@ -3,7 +3,7 @@ import {SourceSyncAudit} from './source-sync-audit.mjs';
 import {SourceSyncMetadata} from './source-sync-metadata-home.mjs';
 import {randomBytes} from 'node:crypto';
 import {isDeepStrictEqual} from 'node:util';
-import {SOURCE_SYNC_CAPTURE_POLICY,SOURCE_SYNC_LIMITS,validateSourceCapture,contentHash,manifestDigest,sortedEntries,compareEntry,entryEqual,linkSourceMoves,syncError,excludedSourcePath} from './source-sync-manifest.mjs';
+import {SOURCE_SYNC_CAPTURE_POLICY,SOURCE_SYNC_LIMITS,validateSourceCapture,contentHash,manifestDigest,checkManifest,sortedEntries,compareEntry,entryEqual,linkSourceMoves,syncError,excludedSourcePath} from './source-sync-manifest.mjs';
 
 import {buildSourceBindings,sourceScopeBinding} from './source-sync-scopes.mjs';
 import {folderProjectIds,folderOwner} from './shared-folder.mjs';
@@ -380,16 +380,20 @@ export class SourceSync {
     // That device no longer takes part in the path: its copy is neither read nor written and its last synchronized state is
     // kept, while the other devices go on syncing it. Fencing the whole batch instead blocked every later one too (the path
     // stays known), until sync stopped for good.
-    const leftScope=new Map(),skipped=[];
+    const leftScope=new Map(),skipped=[],stored=new Map();
+    // A stored file list is megabytes of JSON; each is read once for this whole transaction.
+    const read=(kind,id)=>{const key=`${kind}:${id}`;if(!stored.has(key))stored.set(key,this.db.get(kind,id));return stored.get(key);};
     for(const repositoryId of batch.repositoryIds){
-      const canonical=this.db.get('sourceSyncManifests',`${batch.projectId}:${repositoryId}`);
+      const canonical=read('sourceSyncManifests',`${batch.projectId}:${repositoryId}`);
       const captures=forScope(repositoryId),offered=captures.flatMap(c=>Object.entries(c.result.manifest.entries).filter(([,entry])=>entry).map(([path])=>path));
-      try{const combined=Object.fromEntries(captures.flatMap(c=>Object.entries(c.result.manifest.entries).filter(([,entry])=>entry)));checkInventorySize(combined,batch.boundedTransfers);manifestDigest(combined,canonical?.scopePolicy);}catch(e){this.blockPreparation(batch,e.code||'invalid_manifest',e.limit?{limit:e.limit}:{});return;}
+      try{const combined=Object.fromEntries(captures.flatMap(c=>Object.entries(c.result.manifest.entries).filter(([,entry])=>entry)));checkInventorySize(combined,batch.boundedTransfers);checkManifest(combined,canonical?.scopePolicy);}catch(e){this.blockPreparation(batch,e.code||'invalid_manifest',e.limit?{limit:e.limit}:{});return;}
       const byNode=new Map();
       for(const capture of captures){
-        const ack=this.db.get('sourceSyncDevices',`${batch.projectId}:${repositoryId}:${capture.nodeId}`),left=new Set();
+        const rules=(capture.result.manifest.excluded||[]).map(e=>({path:e.path,below:e.path.endsWith('/')?e.path:e.path+'/',reason:e.reason}));
+        if(!rules.length)continue;
+        const ack=read('sourceSyncDevices',`${batch.projectId}:${repositoryId}:${capture.nodeId}`),left=new Set();
         const known=new Set([...Object.entries(canonical?.entries||{}).filter(([,entry])=>entry).map(([path])=>path),...Object.entries(ack?.entries||{}).filter(([,entry])=>entry).map(([path])=>path),...offered]);
-        for(const path of known){const rule=capture.result.manifest.excluded?.find(e=>path===e.path||path.startsWith(e.path.endsWith('/')?e.path:e.path+'/'));
+        for(const path of known){const rule=rules.find(e=>path===e.path||path.startsWith(e.below));
           if(rule){left.add(path);skipped.push({repositoryId,path,nodeId:capture.nodeId,reason:rule.reason});}}
         if(left.size)byNode.set(capture.nodeId,left);
       }
@@ -402,8 +406,9 @@ export class SourceSync {
     const conflicts=new Set(batch.conflictIds);
     const sourceInputs=[];
     for(const repositoryId of batch.repositoryIds){
-      const id=`${batch.projectId}:${repositoryId}`,canonical=this.db.get('sourceSyncManifests',id);
+      const id=`${batch.projectId}:${repositoryId}`,canonical=read('sourceSyncManifests',id);
       if(!canonical||canonical.generation!==batch.generation)throw syncError('configuration_changed');
+      let advanced=false;
       const captures=forScope(repositoryId).sort((a,b)=>Number(b.nodeId===batch.sourceNodeId)-Number(a.nodeId===batch.sourceNodeId));
       const entries={...canonical.entries},origins={...canonical.origins},blocked=new Set();
       const byNode=leftScope.get(repositoryId)||new Map(),leftOn=nodeId=>byNode.get(nodeId)||new Set();
@@ -415,18 +420,18 @@ export class SourceSync {
           const seen=captures.map(c=>getEntry(c.result.manifest.entries,conflict.path));
           if(complete&&this.convergeable(conflict,active)&&this.coversConflict(batch,conflict)&&!captures.some(c=>leftOn(c.nodeId).has(conflict.path))&&seen.every(entry=>entryEqual(entry,seen[0]))){
             if(seen[0]){entries[conflict.path]=seen[0];origins[conflict.path]={nodeId:captures[0].nodeId,commandId:captures[0].id};}else{delete entries[conflict.path];delete origins[conflict.path];}
-            this.converged(conflict,batch.id);continue;
+            advanced=true;this.converged(conflict,batch.id);continue;
           }
           blocked.add(conflict.path);
         }
       }
-      for(const c of captures){let ack=this.db.get('sourceSyncDevices',`${id}:${c.nodeId}`);if(!ack||ack.generation!==batch.generation)throw syncError('baseline_missing');
+      for(const c of captures){let ack=read('sourceSyncDevices',`${id}:${c.nodeId}`);if(!ack||ack.generation!==batch.generation)throw syncError('baseline_missing');
         const binding=batch.bindings.find(b=>b.nodeId===c.nodeId&&b.repositoryId===repositoryId);
         if(binding.readOnlyExport){const sourceBase=binding.sourceBaseManifestId?this.db.get('sourceSyncVersions',binding.sourceBaseManifestId):c.result.base;if(!sourceBase)throw syncError('baseline_missing');ack={...ack,entries:sourceBase.entries};}
         for(const path of new Set([...Object.keys(ack.entries),...Object.keys(c.result.manifest.entries),...Object.keys(entries)])){
           if(leftOn(c.nodeId).has(path)||batch.scopeKind==='directory'&&blocked.has(path))continue;
           const base=getEntry(ack.entries,path),local=getEntry(c.result.manifest.entries,path),incoming=getEntry(entries,path),decision=compareEntry(base,incoming,local);
-          if(decision==='apply'){entries[path]=local;origins[path]={nodeId:c.nodeId,commandId:c.id};}
+          if(decision==='apply'){advanced=true;entries[path]=local;origins[path]={nodeId:c.nodeId,commandId:c.id};}
           if(decision==='conflict'){
             const record=this.recordConflict({projectId:batch.projectId,repositoryId,path,syncGeneration:batch.generation,base,
               sides:[this.side(batch.projectId,repositoryId,origins[path]?.nodeId||batch.sourceNodeId,incoming,origins[path]),this.side(batch.projectId,repositoryId,c.nodeId,local,c)],
@@ -437,12 +442,14 @@ export class SourceSync {
         }
       }
       for(const conflict of this.records('sourceSyncConflicts',batch.projectId).filter(c=>c.repositoryId===repositoryId&&c.syncGeneration===batch.generation&&!['resolved','cancelled'].includes(c.status))){blocked.add(conflict.path);conflicts.add(conflict.id);}
-      const updated={...canonical,entries,origins,digest:manifestDigest(entries,canonical.scopePolicy),revision:canonical.revision+Number(manifestDigest(entries,canonical.scopePolicy)!==canonical.digest)};
-      this.db.put('sourceSyncManifests',updated);
+      const digest=manifestDigest(entries,canonical.scopePolicy);
+      const updated={...canonical,entries,origins,digest,revision:canonical.revision+Number(digest!==canonical.digest)};
+      // Most automatic syncs find nothing new; writing the same megabytes again would only wear the disk.
+      if(advanced||digest!==canonical.digest)this.db.put('sourceSyncManifests',updated);
       const versionId=identity(batch.projectId,repositoryId,updated.generation,updated.revision,updated.digest);
-      this.db.put('sourceSyncVersions',{...updated,id:versionId});
+      if(advanced||!this.db.has('sourceSyncVersions',versionId))this.db.put('sourceSyncVersions',{...updated,id:versionId});
       sourceInputs.push({repositoryId,baseCommit:updated.baseCommit,generation:updated.generation,manifestRevision:updated.revision,manifestHash:updated.digest,manifestId:versionId});
-      for(const c of captures){const changes=[],ack=this.db.get('sourceSyncDevices',`${id}:${c.nodeId}`),ackEntries={...ack.entries};
+      for(const c of captures){const changes=[],ack=read('sourceSyncDevices',`${id}:${c.nodeId}`),ackEntries={...ack.entries};let settled=false;
         if(batch.bindings.some(b=>b.repositoryId===repositoryId&&b.nodeId===c.nodeId&&b.readOnlyExport))continue;
         // Content that moved in this batch into a path this device leaves out is not deleted from where the device still has
         // it; a path that already held it before does not hold back an unrelated deletion of the same bytes.
@@ -450,9 +457,9 @@ export class SourceSync {
         for(const path of new Set([...Object.keys(entries),...Object.keys(c.result.manifest.entries)])){
           if(blocked.has(path)||left.has(path))continue;const before=getEntry(c.result.manifest.entries,path),after=getEntry(entries,path);
           if(!after&&before&&movedAway.has(before.hash))continue;
-          if(entryEqual(before,after)){ackEntries[path]=after;continue;}changes.push({path,before,after});
+          if(entryEqual(before,after)){if(!Object.hasOwn(ackEntries,path)||!entryEqual(ackEntries[path],after)){ackEntries[path]=after;settled=true;}continue;}changes.push({path,before,after});
         }
-        this.db.put('sourceSyncDevices',{...ack,entries:ackEntries});
+        if(settled)this.db.put('sourceSyncDevices',{...ack,entries:ackEntries});
         if(changes.length)this.commandParts(batch,batch.bindings.find(b=>b.repositoryId===repositoryId&&b.nodeId===c.nodeId),'apply',{baseCommit:canonical.baseCommit,changes:batch.scopeKind==='directory'?linkSourceMoves(changes):changes,manifestRevision:updated.revision,manifestHash:updated.digest},'changes',c=>c.after?.size||0);
       }
     }

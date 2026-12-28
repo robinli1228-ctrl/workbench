@@ -79,6 +79,7 @@ export function conversationView(db,context) {
     if(key==='get')return (kind,id)=>visible(kind,target.get(kind,id));
     if(key==='list')return kind=>target.list(kind).map(r=>visible(kind,r)).filter(Boolean);
     if(key==='listProject')return (kind,pid)=>target.listProject(kind,pid).map(r=>visible(kind,r)).filter(Boolean);
+    if(key==='conversationMessages')return (...args)=>target.conversationMessages(...args).map(r=>visible('roomMessages',r)).filter(Boolean);
     if(['put','remove','transaction'].includes(key))return ()=>{throw new Error(tr('collabSessions.readOnlyView'));};
     const value=target[key];return typeof value==='function'?value.bind(target):value;
   }});
