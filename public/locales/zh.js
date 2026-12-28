@@ -2495,7 +2495,7 @@ export default {
   'CLI and model': 'CLI 和模型',
   'What it can use': '能查什么',
   'All group chats, sessions, memory, project notes and files; full read, write and run rights on every device': '所有群聊、会话、记忆、项目说明和项目文件；每台设备都有整台读、写、执行权限',
-  'My rules': '我立的规矩',
+  'Assistant instructions': '助手说明',
   'It follows these every time; what you tell it in the conversation is added here once a day': '每次都照着做；你在对话里定下的，每天会自动补到这里',
   'Not set up': '还没设置',
   'Update Workbench on this device first': '先升级这台设备的 Workbench',
