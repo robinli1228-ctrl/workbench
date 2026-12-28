@@ -18,6 +18,8 @@ export const callTerminal = new Set(['succeeded', 'failed', 'cancelled']);
 const DELIVERY_WAIT_MS = 24 * 3600000;
 /** A task may change owner this many times in a row before the next owner must finish it or hand it to the supervisor. */
 const MAX_TRANSFERS = 8;
+/** Calls one user instruction may lead to; roles that keep calling each other stop here and the user decides. */
+const MAX_CHAIN_CALLS = 100;
 
 /** Owners a task has had before this request: each transfer starts a new root chain whose root records where it came from. */
 export function transferDepth(db, requestId) {
@@ -180,7 +182,7 @@ export class RoleCalls {
       const sourceRequest = continued || this.db.get('coordinationRequests', normalized.parentRequestId || normalized.transferredFrom || '');
       const sourceTask=this.db.get('tasks',sourceRequest?.taskId||'');
       if (continued) rootRequestId = continued.rootRequestId || continued.id;
-      if (input.kind!=='continuation'&&this.db.list('coordinationRequests').filter(r => r.rootRequestId === rootRequestId&&r.kind!=='continuation').length >= 20) throw new Error(tr('roleCalls.collaborationChainHasReached20'));
+      if (input.kind!=='continuation'&&this.db.list('coordinationRequests').filter(r => r.rootRequestId === rootRequestId&&r.kind!=='continuation').length >= MAX_CHAIN_CALLS) throw new Error(tr('roleCalls.collaborationChainFull', { limit: MAX_CHAIN_CALLS }));
       if (normalized.sourceMessageId && this.db.get('roomMessages', normalized.sourceMessageId)?.projectId !== input.projectId) throw new Error(tr('roleCalls.sourceMessageDoesNotBelong'));
       if(normalized.sourceRunId && this.db.get('runs',normalized.sourceRunId)?.projectId!==input.projectId)throw new Error(tr('roleCalls.sourceMessageDoesNotBelong'));
       if (normalized.deliveryId && this.db.get('deliveries', normalized.deliveryId)?.projectId !== input.projectId) throw new Error(tr('roleCalls.deliveryDoesNotBelongProject'));
