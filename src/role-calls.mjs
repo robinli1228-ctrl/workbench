@@ -332,14 +332,14 @@ export class RoleCalls {
   /** Persisted deadlines survive Home restart; expired waits never stop or replay the receiving CLI. */
   expireWaits(time=Date.now()) {
     let changed=false;
-    for(const request of this.db.schedulableRequests().filter(r=>r.status==='waiting_call'&&r.waitDeadlineAt)) {
+    for(const request of this.db.schedulableRequests({currentOnly:true}).filter(r=>r.status==='waiting_call'&&r.waitDeadlineAt)) {
       const before=JSON.stringify(this.db.get('coordinationRequests',request.id));this.resume(request.id,time);
       changed=before!==JSON.stringify(this.db.get('coordinationRequests',request.id))||changed;
     }
     // A handoff whose delivery can no longer become ready (missing, blocked or cancelled) would wait forever: it reappears in
     // every stall reminder and keeps its target from ever looking idle. A day after it was sent, with nothing run for it, it
     // is cancelled and says why. Waits that can still end (a sync batch, review isolation) are left alone.
-    for(const request of this.db.schedulableRequests().filter(r=>r.status==='waiting_delivery'&&!r.currentRunId&&!r.taskId&&time-Date.parse(r.createdAt)>DELIVERY_WAIT_MS)) {
+    for(const request of this.db.schedulableRequests({currentOnly:true}).filter(r=>r.status==='waiting_delivery'&&!r.currentRunId&&!r.taskId&&time-Date.parse(r.createdAt)>DELIVERY_WAIT_MS)) {
       if(request.sourceSyncBatchId||request.waitingReason==='review_isolation')continue;
       const delivery=request.deliveryId?this.db.get('deliveries',request.deliveryId):null;
       if(delivery&&!['blocked','cancelled'].includes(delivery.status))continue;
