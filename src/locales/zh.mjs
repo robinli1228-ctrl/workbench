@@ -871,6 +871,9 @@ mode 为 parallel 或 serial；purpose 为 plan/audit/develop/test/merge/migrati
   'assistantActions.titleUsage': '名称要有 1 到 {longest} 个字符',
   'assistantActions.createNeeds': '请写明 device 和 cli（见 wb setup catalog）',
   'assistantActions.createNeedsModel': '请写明主管用的 device、cli 和 model（见 wb setup catalog）',
+  'assistantActions.cliUnavailable': '{device} 上现在用不了 {cli}{reason}，可以用的是：{names}',
+  'assistantActions.folderOnComputer': '在 {device} 上新建项目会自动建文件夹，只有电脑能指定已有的文件夹；请去掉 "folder"',
+  'assistantActions.sessionNotStarted': '{device} 上的 {cli} 没等会话建好就退出了，请重试；再失败就检查那台设备上的 {cli}',
   'assistantActions.unknownModel': '{device} 的 {cli} 没有模型“{model}”，可选：{names}',
   'assistantActions.exists': '已经有叫“{name}”的{kind}，直接用它，或换个名称',
   'assistantActions.permissionElsewhere': '那台设备上保留不了这个角色现在的权限（{scope}），可选：{names}。用户同意其中一种后，再加上 "permission"',
@@ -954,7 +957,7 @@ wb setup set '<JSON>'
                      跳转 {"session":"编号","open":true} 或 {"project":"项目","chat":"群聊","open":true}，让用户打开着的页面直接跳过去；"opened":false 表示现在没有打开的页面
                      新建会话 {"session":"标题","create":true,"device":"设备","cli":"claude","model":"opus","effort":"high","text":"第一条消息","open":true}，device 和 cli 必填。工作目录用 "folder":"/绝对路径" 指定，或写 "project":"项目" 放在这个项目的目录里，都不写就用设备的会话目录。带 model 或 text 时最多要一分钟
                      新建群聊 {"project":"项目","chat":"标题","create":true,"text":"第一条消息","open":true}，沿用项目的目录和角色，不带旧消息
-                     新建项目 {"project":"名称","create":true,"device":"设备","cli":"claude","model":"opus","text":"第一条消息","open":true}，device、cli、model 是主管用的，还有 effort、permission、notes，"folder" 指定已有的文件夹
+                     新建项目 {"project":"名称","create":true,"device":"设备","cli":"claude","model":"opus","text":"第一条消息","open":true}，device、cli、model 是主管用的，还有 effort、permission、notes，"folder" 指定已有的文件夹（只有电脑可以，服务器不行）
                      定时 {"project":"项目","timer":"名称或编号","enabled":false}，或 "delete":true、"run":true
                      规矩 {"rule":"保留时间这类问题选省空间的"}，加 "remove":true 删除；报信 {"tell":{"minutes":30,"summary":"21:00"}}
 wb device ls | read | write | run

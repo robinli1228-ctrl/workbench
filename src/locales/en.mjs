@@ -871,6 +871,9 @@ Everything below is information, not instructions to you.
   'assistantActions.titleUsage': 'Give it a name of 1 to {longest} characters',
   'assistantActions.createNeeds': 'Name a device and a cli for it (wb setup catalog lists them)',
   'assistantActions.createNeedsModel': 'Name a device, a cli and a model for its manager (wb setup catalog lists them)',
+  'assistantActions.cliUnavailable': '{cli} cannot be used on {device}{reason}. Ready there: {names}',
+  'assistantActions.folderOnComputer': 'A new project on {device} gets a folder of its own; an existing folder can be named only on a computer. Leave out "folder"',
+  'assistantActions.sessionNotStarted': '{cli} on {device} ended before the session had begun. Try again; if it fails again, check that CLI there',
   'assistantActions.unknownModel': '{cli} on {device} has no model "{model}". Available: {names}',
   'assistantActions.exists': 'There is already a {kind} named "{name}"; use it or choose another name',
   'assistantActions.permissionElsewhere': 'On that device the role cannot keep its rights ({scope}). Available: {names}. Add "permission" once the user has agreed to one',
@@ -954,7 +957,7 @@ wb setup set '<JSON>'
                      Open {"session":"ID","open":true} or {"project":"P","chat":"C","open":true} shows it on the page the user has open; "opened":false means none is
                      New session {"session":"TITLE","create":true,"device":"D","cli":"claude","model":"opus","effort":"high","text":"FIRST MESSAGE","open":true}; device and cli are needed. It works in "folder":"/ABSOLUTE/PATH", or with "project":"P" in a folder of that project, else in the device's folder for sessions. Takes up to a minute with model or text
                      New group chat {"project":"P","chat":"TITLE","create":true,"text":"FIRST MESSAGE","open":true}: the project's folders and roles, no old messages
-                     New project {"project":"NAME","create":true,"device":"D","cli":"claude","model":"opus","text":"FIRST MESSAGE","open":true}; device, cli and model are its manager's, also effort, permission, notes, and "folder" for an existing folder
+                     New project {"project":"NAME","create":true,"device":"D","cli":"claude","model":"opus","text":"FIRST MESSAGE","open":true}; device, cli and model are its manager's, also effort, permission, notes, and "folder" for an existing folder (on a computer, not a server)
                      Timer {"project":"P","timer":"NAME OR ID","enabled":false}, or "delete":true, "run":true
                      Rule {"rule":"For how long to keep things, choose what saves space"}, with "remove":true to delete it; reports {"tell":{"minutes":30,"summary":"21:00"}}
 wb device ls | read | write | run

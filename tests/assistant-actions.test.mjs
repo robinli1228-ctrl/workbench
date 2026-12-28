@@ -16,7 +16,7 @@ import { setLanguage } from '../src/i18n.mjs';
 function env() {
   const db = new Store(':memory:'), rooms = new Rooms(db), calls = new RoleCalls(db), followup = new ProactiveFollowup(db, rooms), requests = [], sent = [], turns = new NativeTurnsHome({ db, change: () => {} });
   const runtime = type => ({ type, checkedAt: new Date().toISOString(), installed: true, available: true, supported: true, authReady: true, models: [{ id: 'big', efforts: ['low', 'high'], fast: {} }, { id: 'small', efforts: ['low'] }] });
-  for (const [id, name] of [['n1', 'Server'], ['n2', 'Macbook']]) db.put('workers', { id, name, workspaceRoot: '/work', runtimes: [runtime('claude'), runtime('codex')], capabilities: { projectSetup: 1, runtimeDiscovery: true, fastReplies: 1, permissionScopes: { claude: ['device'], codex: id === 'n1' ? ['project', 'device'] : ['device'] } } });
+  for (const [id, name] of [['n1', 'Server'], ['n2', 'Macbook']]) db.put('workers', { id, name, workspaceRoot: '/work', runtimes: [runtime('claude'), runtime('codex')], capabilities: { projectSetup: 1, runtimeDiscovery: true, ...(id === 'n2' ? { localFolderSelection: 1 } : {}), fastReplies: 1, permissionScopes: { claude: ['device'], codex: id === 'n1' ? ['project', 'device'] : ['device'] } } });
   for (const [id, name] of [['p1', 'TMS'], ['p2', 'TMS Reports'], ['sys', 'hidden']]) {
     db.put('projects', { id, name, description: `about ${name}`, supervisorRoleId: `boss-${id}`, folderName: id, createdAt: new Date().toISOString(), ...(id === 'sys' ? { systemConfig: true } : {}) });
     db.put('roles', { id: `boss-${id}`, projectId: id, name: 'Manager', systemSupervisor: true, nodeId: 'n1', runtime: 'claude', model: 'big', enabled: true, configured: true });
@@ -229,11 +229,14 @@ test('a new group chat and a new project are made once, take the first words, an
   assert.deepEqual([made.created, made.opened, made.message.roles, again.message.id === made.message.id], [true, true, ['Manager'], true]);
   assert.equal(new GroupConversations(e.db).list('p1').length, 2); assert.equal(e.db.get('roomMessages', made.message.id).conversationId, id);
   await assert.rejects(e.actions.set({ ...chat, chat: 'release 3' }, { id: 'r2' }), /release 3/);
-  const project = { project: 'Hotel', create: true, device: 'server', cli: 'codex', model: 'big', effort: 'high', notes: 'a kiosk', folder: '/work/hotel-app', text: 'start' };
+  const project = { project: 'Hotel', create: true, device: 'macbook', cli: 'codex', model: 'big', effort: 'high', notes: 'a kiosk', folder: '/work/hotel-app', text: 'start' };
   const first = await e.actions.set(project, e.run), body = e.requests.find(([, path]) => path === '/api/projects')[2];
   assert.deepEqual([first.folder, first.opened, first.message.roles], ['/work/hotel-app', undefined, ['Manager']]);
-  assert.deepEqual({ ...body, requestId: null }, { requestId: null, name: 'Hotel', description: 'a kiosk', folderName: 'hotel-app', localRoot: '/work/hotel-app', supervisor: { nodeId: 'n1', runtime: 'codex', model: 'big', effort: 'high', permissionScope: 'project' } });
-  await e.actions.set(project, e.run); assert.equal(e.requests.filter(([, path]) => path === '/api/projects').length, 1);
+  assert.deepEqual({ ...body, requestId: null }, { requestId: null, name: 'Hotel', description: 'a kiosk', folderName: 'hotel-app', localRoot: '/work/hotel-app', supervisor: { nodeId: 'n2', runtime: 'codex', model: 'big', effort: 'high', permissionScope: 'device' } });
+  await assert.rejects(e.actions.set({ ...project, project: 'Lobby', device: 'Server' }, e.run), /folder/);
+  // Home knows the id of a repeated request. After a folder that could not be taken the next try has an id of its own.
+  await e.actions.set(project, e.run); const ids = () => e.requests.filter(([, path]) => path === '/api/projects').map(([, , b]) => b.requestId); assert.equal(new Set(ids()).size, 1);
+  e.db.put('folderPreparations', { id: `n2:${ids()[0]}`, status: 'cancelled' }); e.db.remove('projects', ids()[0]); await e.actions.set(project, e.run); assert.equal(new Set(ids()).size, 2);
   await assert.rejects(e.actions.set({ project: 'tms', create: true, device: 'Server', cli: 'claude', model: 'big' }, e.run), /tms/);
   await assert.rejects(e.actions.set({ project: 'New', create: true, device: 'Server', cli: 'claude' }, e.run), /model/); await assert.rejects(e.actions.set({ project: 'New', create: true, device: 'Server', cli: 'claude', model: 'huge' }, e.run), /big, small/);
   await assert.rejects(e.actions.set({ project: ' ', create: true, device: 'Server', cli: 'claude', model: 'big' }, e.run), /80/);
@@ -247,8 +250,12 @@ test('a new session takes its model and first words once its CLI has greeted', a
   // The same request of that turn finds the session; nothing is started or said twice.
   await e.actions.set({ session: 'Tidy the docs', create: true, device: 'Macbook', cli: 'claude' }, e.run); assert.equal(e.requests.filter(([, path]) => path.endsWith('/terminal')).length, 2);
   const own = await e.actions.set({ session: 'Look at TMS', create: true, device: 'Server', cli: 'codex', project: 'TMS' }, { id: 'r2' });
+  assert.notEqual((await e.actions.set({ session: 'Tidy the docs', create: true, device: 'Macbook', cli: 'codex' }, e.run)).cli, 'claude'); assert.equal(e.requests.filter(([, path, body]) => path.endsWith('/terminal') && body.title === 'Tidy the docs').length, 2, 'another CLI is another session');
+  // Asked again after the answer was lost: the model is set and the words are there, so nothing is refused or repeated.
+  const settings = e.requests.filter(([, path]) => path.endsWith('/settings')).length; await e.actions.set({ session: 'Tidy the docs', create: true, device: 'Macbook', cli: 'claude', model: 'big', effort: 'high' }, e.run); assert.equal(e.requests.filter(([, path]) => path.endsWith('/settings')).length, settings);
+  e.db.put('workers', { ...e.db.get('workers', 'n1'), runtimes: [{ type: 'claude', available: false, supported: true, reason: 'signed out', models: [] }, e.db.get('workers', 'n1').runtimes[1]] }); await assert.rejects(e.actions.set({ session: 'x', create: true, device: 'Server', cli: 'claude' }, e.run), /signed out.*codex/);
   assert.equal(own.folder, '/work/p1/native-sessions/Look at TMS'); assert.equal(own.message, undefined);
-  await assert.rejects(e.actions.set({ session: 'x', create: true, cli: 'claude' }, e.run), /device/); await assert.rejects(e.actions.set({ session: 'x', create: true, device: 'Server', cli: 'claude', model: 'huge' }, e.run), /big, small/);
+  await assert.rejects(e.actions.set({ session: 'x', create: true, cli: 'claude' }, e.run), /device/); await assert.rejects(e.actions.set({ session: 'x', create: true, device: 'Macbook', cli: 'claude', model: 'huge' }, e.run), /big, small/);
   await assert.rejects(e.actions.set({ session: 'x', project: 'TMS', title: 'y' }, e.run)); await assert.rejects(e.actions.set({ session: 'x', project: 'TMS', chat: 'TMS', create: true }, e.run));
 });
 
@@ -259,4 +266,11 @@ test('a CLI that does not start leaves nothing running, and one that takes long 
   const slow = env(), settle = slow.actions.settle; slow.actions.settle = async () => {};
   const late = await slow.actions.set(wish, slow.run); assert.equal(late.sent, false); assert.match(late.note, /first message/); assert.deepEqual(slow.sent, []);
   slow.actions.settle = settle; assert.equal((await slow.actions.set(wish, slow.run)).message.sent, true);
+  // A CLI that ends without a session: said so, and the next try starts a new one.
+  const lost = env(), end = lost.actions.settle; lost.actions.settle = async () => { for (const s of lost.db.list('terminalSessions')) lost.db.put('terminalSessions', { ...s, status: 'released' }); };
+  await assert.rejects(lost.actions.set({ ...wish, cli: 'codex' }, lost.run), /ended before/); lost.actions.settle = end;
+  assert.equal((await lost.actions.set({ ...wish, cli: 'codex' }, lost.run)).message.sent, true); assert.equal(lost.db.list('nativeCatalogEntries').length, 2);
+  // Asked twice at the same moment, it is made once.
+  const twice = env(), both = await Promise.all([twice.actions.set(wish, twice.run), twice.actions.set(wish, twice.run)]);
+  assert.equal(both[0].session, both[1].session); assert.equal(twice.db.list('terminalSessions').length, 1);
 });
