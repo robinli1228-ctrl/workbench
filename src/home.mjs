@@ -276,6 +276,19 @@ const flushNativeOutputs=()=>{nativeOutputTimer=null;
 const nativeOutput=session=>{nativeOutputs.add(session);if(!nativeOutputTimer){nativeOutputTimer=setTimeout(flushNativeOutputs,100);nativeOutputTimer.unref();}};
 // Token and context usage come with nearly every step and only feed counters: pages re-read for them at most every 5 seconds.
 const usageChanged=()=>{if(!usageTimer){usageTimer=setTimeout(change,5000);usageTimer.unref();}};
+// The assistant shows the user a chat or session. Every page of the owner hears it and one of them, the first to claim it, goes there:
+// a page in view (the one the assistant is open on before others), else one in the background.
+const pageOpens=new Map();
+async function openOnPage(place){
+  const id=randomUUID(),pages=()=>[...viewers].filter(r=>!r.guest);
+  const claimed=new Promise(resolve=>pageOpens.set(id,()=>resolve(true))),within=ms=>Promise.race([claimed,new Promise(resolve=>setTimeout(resolve,ms,false))]);
+  const tell=background=>{for(const r of pages())r.write(`event: open\ndata: ${JSON.stringify({id,background,...place})}\n\n`);};
+  try{
+    if(!pages().length)return false;
+    tell(false);if(await within(1500))return true;
+    tell(true);return await within(2500);
+  }finally{pageOpens.delete(id);}
+}
 const send = (ws, payload) => { if (ws?.readyState === 1) ws.send(JSON.stringify(payload)); };
 const online = id => sockets.get(id)?.readyState === 1&&!reconnectingNodes.has(id);
 const sourceSync=new SourceSyncHome({db,data,diagnostics:slowOperations,online,socket:id=>online(id)?sockets.get(id):null,change,rooms,query:workerQuery,watchUpload:(nodeId,req)=>mediaStreams.watchUpload(nodeId,req)});
@@ -338,7 +351,7 @@ async function pageRequest(method,path,input){
 }
 const assistantActions = new AssistantActions({db,api:pageRequest,findSession:findNativeSession,sessionModel:async entry=>(await readNativeSessionPage(entry))?.sessionConfiguration?.model||null,reports:assistantReports,assistant,
   post:(projectId,input)=>{const message=db.transaction(()=>rooms.post(projectId,input));scheduleChat();change();return message;},
-  postSession:({nodeId,runtime,sessionId},input)=>nativeTurns.post(nodeId,{runtime,sessionId,...input})});
+  postSession:({nodeId,runtime,sessionId},input)=>nativeTurns.post(nodeId,{runtime,sessionId,...input}),show:openOnPage,settle:nodeId=>reconcileTerminals(nodeId)});
 /** What the page may know of the assistant; the code to scan is read apart, only while it is shown. */
 const assistantView = () => { const {login:_login,...channel}=wechat.view();return {...assistant.view(),tell:assistantReports.tell(),wechat:channel}; };
 const tokenUsage = new TokenUsage(db,workerQuery,online,change);
@@ -1401,6 +1414,7 @@ const server = http.createServer(async (req, res) => {
         scheduleChat();return json(res,assistantView());
       }
       // Binding WeChat: the code to scan is shown only here and never part of the page state.
+      if (pathname === '/api/assistant/open' && req.method === 'POST') { const {id}=await body(req,2000),claim=pageOpens.get(id);pageOpens.delete(id);claim?.();return json(res,{yours:Boolean(claim)}); }
       if (pathname === '/api/assistant/wechat' && req.method === 'GET') return json(res,wechat.view());
       if (pathname === '/api/assistant/wechat' && req.method === 'POST') {
         const b=await body(req,2000),actions={bind:()=>wechat.beginLogin(),cancel:()=>wechat.cancelLogin(),code:()=>wechat.enterCode(b.code),unbind:()=>wechat.unbind()};
@@ -1552,7 +1566,7 @@ const server = http.createServer(async (req, res) => {
         }
         if (pathname === '/api/agent/setup/set') {
           if (!isAssistantRun(run)) throw new Error(tr('assistant.only'));
-          assistantReports.assertAsked(run);return json(res, await assistantActions.set(b.change));
+          assistantReports.assertAsked(run);return json(res, await assistantActions.set(b.change, run));
         }
         if (pathname === '/api/agent/setup/catalog' || pathname === '/api/agent/platform-history') {
           if (!isAssistantRun(run)) throw new Error(tr('assistant.only'));

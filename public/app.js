@@ -344,16 +344,29 @@ window.visualViewport?.addEventListener('resize', viewportHeight); window.addEve
 
 const remoteAccessUI=createRemoteAccessSettingsUI({root:document.querySelector('#remote-access-settings'),api});
 const notificationUI=createNotificationSettings({api});
-const desktopAttention=createDesktopAttention({api,openChat:async item=>{
+const desktopAttention=createDesktopAttention({api,openChat:showChat,openSession:showSession,sessionInView:()=>reading('sessions')?nativeSessionUI.current():null});
+async function showChat(item){
   // Chosen before the mode changes, or the chat shown last would count as read.
   selectProject(item.projectId,item.conversationId);
   if(nativeSessionUI.active())document.querySelector('button[data-mode="groups"]').click();
   closeSettings(); mobilePanel('chat'); render(); await refreshState({quiet:true});
-},openSession:async item=>{
+}
+async function showSession(item){
   // The sessions come first, or the group chat behind the settings or the drawer would count as read.
   const opened=nativeSessionUI.open(item); if(app.view==='settings')closeSettings();
   mobilePanel('chat'); await opened.catch(error=>setError(t(error.message)));
-},sessionInView:()=>reading('sessions')?nativeSessionUI.current():null});
+}
+/** The assistant shows the user a chat or session: every open page hears it, the first to claim it goes there. */
+async function openForAssistant({id,background,projectId,...place}){
+  if(document.documentElement.dataset.share||!background&&document.visibilityState!=='visible')return;
+  // The page the assistant is open on comes first: the user is most likely there.
+  if(!background&&!assistantPage.isOpen())await new Promise(resolve=>setTimeout(resolve,300));
+  if(!(await api('/api/assistant/open',{method:'POST',json:{id}})).yours)return;
+  if(!projectId)return showSession(place);
+  // A project or chat made a moment ago is not in this page's state yet.
+  if(!app.data.projects.some(p=>p.id===projectId))await refreshState({quiet:true});
+  await showChat({projectId,...place});
+}
 /** Whether the open chat or session is in front: not a background tab, the settings or another phone panel. */
 const reading=mode=>document.visibilityState==='visible'&&document.body.dataset.navigationMode===mode&&app.view!=='settings'&&!(drawers.isMobile()&&document.body.dataset.mobilePanel!=='chat');
 const reportChatRead=createChatReadReporter({api, snapshot:()=>{
@@ -2376,6 +2389,7 @@ const live = createLiveUpdates({
     if (event === 'native-output') { let sessions;try{sessions=JSON.parse(data).sessions;}catch{return;}if(Array.isArray(sessions))nativeSessionUI.output(sessions); }
     // A role's new output steps: only the runs on screen fetch their new events (live card, full-screen view, run details);
     // nothing else is re-read or redrawn, so typing is not held up by a page redraw on every step.
+    if (event === 'open') { let place;try{place=JSON.parse(data);}catch{return;}void openForAssistant(place).catch(error=>setError(error.message)); }
     if (event !== 'run-output') return;
     let runs=[];try{runs=JSON.parse(data).runs;}catch{return;}
     if(!Array.isArray(runs))return;

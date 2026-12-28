@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { tr } from './i18n.mjs';
 import { GroupConversations, conversationIdOf, conversationRole } from './group-conversations.mjs';
 import { DEVICE_ACCESS_LEVELS, deviceAccessFor, normalizeDeviceAccess } from './device-access.mjs';
@@ -21,8 +21,8 @@ const same = (a, b) => fold(a) === fold(b);
 const seg = encodeURIComponent;
 
 export class AssistantActions {
-  /** `api(method, path, body)` is a request of the page to this Home; `post` and `postSession` carry words with `relay`. */
-  constructor({ db, api, findSession, sessionModel = async () => null, post, postSession, reports, assistant, now = () => new Date() }) { Object.assign(this, { db, api, findSession, sessionModel, post, postSession, reports, assistant, now }); }
+  /** `api(method, path, body)` is a request of the page to this Home; `post` and `postSession` carry words with `relay`; `show(place)` has an open page go to a chat or session; `settle(nodeId)` asks a device whether its started CLIs have ended. */
+  constructor({ db, api, findSession, sessionModel = async () => null, post, postSession, show = async () => false, settle = async () => {}, startWait = 75000, reports, assistant, now = () => new Date() }) { Object.assign(this, { db, api, findSession, sessionModel, post, postSession, show, settle, startWait, reports, assistant, now }); }
 
   // --- Names -----------------------------------------------------------------------------------------------------------
   /** By id or name, else by a part of the name only one of them has; never by a part for what cannot be undone (`exact`). */
@@ -125,22 +125,104 @@ export class AssistantActions {
 
   // --- Settings --------------------------------------------------------------------------------------------------------
   /** wb setup set: one thing by name with the fields to change; answers with what each was and is. */
-  async set(input) {
+  async set(input, run) {
     if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error(tr('assistantActions.setUsage'));
     const { project, chat, role, timer, session, ...change } = input;
     if (!Object.keys(change).length) throw new Error(tr('assistantActions.setUsage'));
-    if ([role, timer, session].filter(value => value !== undefined).length > 1 || session !== undefined && (project !== undefined || chat !== undefined) || timer !== undefined && chat !== undefined) throw new Error(tr('assistantActions.oneTarget'));
+    // A new session may be kept in a project's folder.
+    if ([role, timer, session].filter(value => value !== undefined).length > 1 || session !== undefined && (project !== undefined && change.create !== true || chat !== undefined) || timer !== undefined && chat !== undefined) throw new Error(tr('assistantActions.oneTarget'));
+    if (['open', 'create'].some(key => change[key] !== undefined && change[key] !== true)) throw new Error(tr('assistantActions.setUsage'));
     for (const key of ['name', 'title', 'notes', 'instructions', 'responsibility', 'rule']) if (typeof change[key] === 'string') change[key] = await pageScript(change[key]);
     const allowed = names => { const extra = Object.keys(change).filter(key => !names.includes(key)); if (extra.length) throw new Error(tr('assistantActions.unknownField', { fields: extra.join(', '), names: names.join(', ') })); };
+    if (session !== undefined && change.create) { allowed(['create', 'device', 'cli', 'model', 'effort', 'folder', 'text', 'open']); return this.#createSession(run, await this.#title(session, 120), project === undefined ? null : this.#project(project), change); }
+    if (session !== undefined && change.open) { allowed(['open']); const entry = this.#session(session); return { session: entry.title || entry.sessionId, ...await this.#open(this.#sessionPlace(entry)) }; }
     if (session !== undefined) { allowed(['title', 'model', 'effort', 'fast', 'access']); return this.#setSession(this.#session(session), change); }
     if (project === undefined) { allowed(['rule', 'remove', 'tell']); return this.#setOwn(change); }
+    if (change.create && role === undefined && timer === undefined && chat === undefined) { allowed(['create', 'device', 'cli', 'model', 'effort', 'permission', 'folder', 'notes', 'text', 'open']); return this.#createProject(run, await this.#title(project, 80), change); }
     const owner = this.#project(project);
     if (role !== undefined && change.create) { allowed(['create', 'device', 'cli', 'model', 'effort', 'permission', 'instructions', 'responsibility']); return this.#createRole(owner, await pageScript(role), change); }
     if (role !== undefined) { allowed(['model', 'effort', 'fast', 'device', 'permission', 'enabled', 'name', 'instructions', 'responsibility', 'archive', 'inherit']); return this.#setRole(owner, chat, this.#role(owner, role, change.archive !== undefined), change); }
     if (timer !== undefined) { allowed(['enabled', 'delete', 'run']); return this.#setTimer(owner, timer, change); }
+    if (chat !== undefined && change.create) { allowed(['create', 'text', 'open']); return this.#createChat(run, owner, await this.#title(chat, 80), change); }
+    if (change.open) { allowed(['open']); const target = this.#chat(owner, chat); return { project: owner.name, chat: target.title, ...await this.#open({ projectId: owner.id, conversationId: target.id }) }; }
     if (chat !== undefined) { allowed(['title', 'notes', 'followup']); return this.#setChat(owner, this.#chat(owner, chat), change); }
     allowed(['name', 'notes', 'access', 'followup', 'concurrentWrites']); return this.#setProject(owner, change);
   }
+  // --- Opening and creating --------------------------------------------------------------------------------------------
+  async #open(place) { return await this.show(place) ? { opened: true } : { opened: false, note: 'no page of the user is open' }; }
+  #sessionPlace(entry) { return { nodeId: entry.nodeId, runtime: entry.runtime, sessionId: entry.sessionId || null, entryId: entry.id || null }; }
+  async #title(value, longest) {
+    const title = String(await pageScript(String(value ?? ''))).trim();
+    if (!title || title.length > longest) throw new Error(tr('assistantActions.titleUsage', { longest }));
+    return title;
+  }
+  /** What one turn makes under a name keeps its id: the same request again finds it instead of making a second one. */
+  #madeId(run, ...parts) { const hash = createHash('sha256').update([run.id, ...parts].join('\0')).digest('hex'); return [hash.slice(0, 8), hash.slice(8, 12), hash.slice(12, 16), hash.slice(16, 20), hash.slice(20, 32)].join('-'); }
+  /** The device and CLI for something new, with a model that device has. */
+  #cli({ device, cli, model, effort }, needsModel) {
+    if (!String(device ?? '').trim() || !String(cli ?? '').trim() || needsModel && !String(model ?? '').trim()) throw new Error(tr(needsModel ? 'assistantActions.createNeedsModel' : 'assistantActions.createNeeds'));
+    const worker = this.#device(device), models = this.#models(worker.id, cli);
+    if (model !== undefined && !models.some(m => m.id === model)) throw new Error(tr('assistantActions.unknownModel', { cli, device: worker.name || worker.id, model: String(model), names: models.map(m => m.id).join(', ') || '-' }));
+    return { worker, effort: model === undefined ? effort : this.#effort(worker.id, cli, model, { model, effort }, null) };
+  }
+  #unused(kind, items, name, label) { if (items.some(item => same(label(item), name))) throw new Error(tr('assistantActions.exists', { kind: tr(`assistantActions.${kind}`), name })); }
+  /** A project with its folder and its manager, whose first chat has the project's name. */
+  async #createProject(run, name, { cli, model, permission, folder, notes, text, open, ...change }) {
+    const { worker, effort } = this.#cli({ ...change, cli, model }, true), id = this.#madeId(run, 'project', name), projects = this.db.list('projects'), scopes = worker.capabilities?.permissionScopes?.[cli] || [];
+    if (!projects.some(p => p.id === id)) {
+      this.#unused('project', projects.filter(p => !p.systemConfig), name, p => p.name);
+      const folderName = [String(folder || '').split('/').filter(Boolean).at(-1), name].find(value => /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/.test(value || '') && !projects.some(p => p.folderName === value));
+      await this.api('POST', '/api/projects', { requestId: id, name, description: notes || '', ...(folderName ? { folderName } : {}), ...(folder ? { localRoot: folder } : {}),
+        supervisor: { nodeId: worker.id, runtime: cli, model, effort, permissionScope: permission || (scopes.includes('project') ? 'project' : scopes[0]) } });
+    }
+    return { created: true, project: name, folder: this.db.get('workspaces', `${id}:${worker.id}`)?.localRoot || null, ...await this.#begin(run, { projectId: id, conversationId: id }, text, open) };
+  }
+  async #createChat(run, project, title, { text, open }) {
+    const id = this.#madeId(run, 'chat', project.id, title);
+    if (!this.db.get('groupConversations', id)) {
+      this.#unused('chat', new GroupConversations(this.db).list(project.id), title, c => c.title);
+      await this.api('POST', `/api/projects/${seg(project.id)}/conversations`, { requestId: id, sourceConversationId: project.id, title });
+    }
+    return { created: true, project: project.name, chat: title, ...await this.#begin(run, { projectId: project.id, conversationId: id }, text, open) };
+  }
+  /** Shows the new chat and posts its first message. */
+  async #begin(run, place, text, open) {
+    const opened = open ? { opened: (await this.#open(place)).opened } : {};
+    return { ...opened, ...(text === undefined ? {} : { message: await this.#left(() => this.call(run, { project: place.projectId, chat: place.conversationId, text })) }) };
+  }
+  /** What was made stays made when its first message is refused. */
+  async #left(work) { try { return await work(); } catch (error) { return { sent: false, note: error.message }; } }
+  /**
+   * A session on the Sessions page, made as its dialog does: a folder, then the CLI started once without a window. That
+   * first turn is a greeting; only when it has ended does the session take its model and the first message.
+   */
+  async #createSession(run, title, project, { cli, model, folder, text, open, ...change }) {
+    const until = Date.now() + this.startWait, { worker, effort } = this.#cli({ ...change, cli, model }, false), id = this.#madeId(run, 'session', worker.id, title), base = `/api/native-sessions/${seg(worker.id)}`, made = () => this.db.get('nativeCatalogEntries', id);
+    if (!made() || made().status === 'draft') {
+      const operationId = randomUUID(), workspace = made()?.workspace || folder || (await this.api('POST', `${base}/default-folder`, project ? { projectId: project.id, name: title } : {})).path;
+      await this.api('POST', `${base}/terminal`, { operationId, entryId: id, runtime: cli, sessionId: null, title, workspace, allowAll: false, useLocalSshKey: true });
+      try { await this.api('POST', `${base}/terminal`, { action: 'start', operationId }); }
+      catch (error) { await this.api('POST', `${base}/terminal`, { action: 'release', operationId }).catch(() => {}); throw error; }
+    }
+    const opened = open ? { opened: (await this.#open(this.#sessionPlace(made()))).opened } : {}, wants = { ...(model === undefined ? {} : { model }), ...(effort === undefined || effort === null ? {} : { effort }) };
+    const answer = more => ({ created: true, session: made().sessionId || id, title, device: worker.name || worker.id, cli, folder: made().workspace, ...opened, ...more });
+    if (text === undefined && !Object.keys(wants).length) return answer();
+    if (!await this.#started(worker.id, id, until)) return answer({ sent: false, note: `its CLI is still starting; ${[Object.keys(wants).join(' and '), text !== undefined && 'the first message'].filter(Boolean).join(' and ')} not set yet: do it in a minute with this session id` });
+    if (Object.keys(wants).length) {
+      const failed = await this.#left(async () => { const set = await this.#setSession(this.#session(id), wants); return set.failed ? { sent: false, note: Object.entries(set.failed).map(pair => pair.join(': ')).join('; ') } : null; });
+      // The words wait for the model the user chose.
+      if (failed) return answer(failed);
+    }
+    return answer({ ...wants, ...(text === undefined ? {} : { message: await this.#left(() => this.call(run, { session: made().sessionId, text })) }) });
+  }
+  async #started(nodeId, id, until) {
+    for (;;) {
+      if (this.db.get('nativeCatalogEntries', id)?.sessionId && !this.db.list('terminalSessions').some(s => s.catalogEntryId === id && !['released', 'cancelled'].includes(s.status))) return true;
+      if (Date.now() >= until) return false;
+      await new Promise(resolve => setTimeout(resolve, 1000)); await this.settle(nodeId);
+    }
+  }
+
   /** Saves one after the other, as the page does. What is saved stays when a later one is refused, and the answer names both. */
   async #save(before, after, steps) {
     const failed = {}, given = steps.filter(([, work]) => work);

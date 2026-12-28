@@ -23,7 +23,8 @@ function env() {
     for (const node of ['n1', 'n2']) db.bindWorkspace(id, node, { localRoot: `/work/${id}` });
   }
   const dev = rooms.saveRole('p1', { name: 'dev', nodeId: 'n1', runtime: 'claude', model: 'big', effort: 'high', enabled: true, instructions: 'write code', permissionScope: 'device' });
-  let rules = '- merge only after asking', told = { minutes: 10 };
+  let rules = '- merge only after asking', told = { minutes: 10 }, broken = false, page = true;
+  const shown = [];
   const routes = [
     ['POST', /^\/api\/projects\/([^/]+)$/, ([id], b) => db.updateProject(id, b)],
     ['POST', /^\/api\/projects\/([^/]+)\/device-access$/, ([id], b) => db.put('projects', { ...db.get('projects', id), deviceAccess: b.deviceAccess })],
@@ -38,6 +39,15 @@ function env() {
     ['POST', /^\/api\/projects\/([^/]+)\/tasks\/([^/]+)\/steer$/, () => { throw new Error('the device is away'); }],
     ['POST', /^\/api\/native-sessions\/([^/]+)\/settings$/, ([node], b) => turns.saveSettings(node, db.get('workers', node), b)],
     ['POST', /^\/api\/native-sessions\/([^/]+)\/turns\/([^/]+)\/(stop|withdraw)$/, ([, id, action]) => db.put('nativeTurns', { ...db.get('nativeTurns', id), ...(action === 'stop' ? { status: 'stopping' } : { status: 'cancelled', withdrawn: true }) })],
+    ['POST', /^\/api\/projects\/([^/]+)\/conversations$/, ([id], b) => new GroupConversations(db).create(id, b)],
+    ['POST', /^\/api\/projects$/, (_, b) => { db.put('projects', { id: b.requestId, name: b.name, description: b.description, folderName: b.folderName, supervisorRoleId: `boss-${b.requestId}` }); db.put('roles', { id: `boss-${b.requestId}`, projectId: b.requestId, name: 'Manager', systemSupervisor: true, enabled: true, configured: true, ...b.supervisor }); return db.bindWorkspace(b.requestId, b.supervisor.nodeId, { localRoot: b.localRoot || `/work/${b.requestId}` }); }],
+    ['POST', /^\/api\/native-sessions\/([^/]+)\/default-folder$/, (_, b) => ({ path: b.projectId ? `/work/${b.projectId}/native-sessions/${b.name}` : '/work/native-sessions' })],
+    ['POST', /^\/api\/native-sessions\/([^/]+)\/terminal$/, ([node], b) => {
+      if (b.action === 'start') { if (broken) throw new Error('The CLI did not start'); return db.put('terminalSessions', { ...db.get('terminalSessions', b.operationId), status: 'active' }); }
+      if (b.action === 'release') { const claim = db.put('terminalSessions', { ...db.get('terminalSessions', b.operationId), status: 'released' }); return db.put('nativeCatalogEntries', { ...db.get('nativeCatalogEntries', claim.catalogEntryId), status: 'draft' }); }
+      db.put('nativeCatalogEntries', { id: b.entryId, nodeId: node, runtime: b.runtime, title: b.title, workspace: b.workspace, sessionId: b.runtime === 'claude' ? 'new-session' : null, status: 'prepared' });
+      return db.put('terminalSessions', { id: b.operationId, kind: 'native', catalogEntryId: b.entryId, nodeId: node, status: 'prepared' });
+    }],
     ['POST', /^\/api\/tasks\/([^/]+)\/cancel$/, ([id]) => rooms.cancel(id)],
     ['POST', /^\/api\/runs\/([^/]+)\/stop$/, ([id], b) => calls.stopRun(id, b.commandId).run],
   ];
@@ -46,10 +56,13 @@ function env() {
     for (const [verb, pattern, run] of routes) { const m = verb === method && path.match(pattern); if (m) return structuredClone(run(m.slice(1).map(decodeURIComponent), body) ?? null); }
     throw new Error(`no route ${method} ${path}`);
   };
-  const actions = new AssistantActions({ db, api, findSession: id => id === 'session-0001' ? { id: 'e1', nodeId: 'n1', runtime: 'claude', sessionId: 'session-0001', title: 'Fix the login' } : null, sessionModel: async () => 'big',
+  const actions = new AssistantActions({ db, api, startWait: 1500, show: async place => { if (page) shown.push(place); return page; },
+    // The greeting of a CLI started for a new session has ended.
+    settle: async () => { for (const s of db.list('terminalSessions')) if (s.status === 'active' && !s.slow) { db.put('terminalSessions', { ...s, status: 'released' }); db.put('nativeCatalogEntries', { ...db.get('nativeCatalogEntries', s.catalogEntryId), sessionId: 'new-session', status: 'ready' }); } },
+    findSession: id => db.list('nativeCatalogEntries').find(e => e.id === id || e.sessionId === id) || (id === 'session-0001' ? { id: 'e1', nodeId: 'n1', runtime: 'claude', sessionId: 'session-0001', title: 'Fix the login' } : null), sessionModel: async () => 'big',
     post: (projectId, input) => rooms.post(projectId, input), postSession: async (entry, input) => { sent.push([entry.sessionId, input.text, input.relay]); return { id: 't1', status: 'waiting' }; },
     reports: { tell: () => told, saveTell: value => (told = { ...told, ...value }) }, assistant: { view: () => ({ rules }), saveRules: text => { rules = text; } } });
-  return { db, rooms, actions, requests, sent, dev, turns, run: { id: 'r1' }, rules: () => rules };
+  return { db, rooms, actions, requests, sent, dev, turns, shown, run: { id: 'r1' }, rules: () => rules, breakStart: value => { broken = value; }, closePage: () => { page = false; } };
 }
 
 test('words go to a chat in the user\'s name, once, to whom the chat\'s own rules or the user name', async () => {
@@ -195,4 +208,55 @@ test('wb call and wb setup set say how they are written when they are not', asyn
   assert.deepEqual(assistantCallInput(['--stop', '--session', 'session-0001']), { stop: true, session: 'session-0001' }); assert.deepEqual(assistantCallInput(['--withdraw', 'm1']), { withdraw: 'm1' });
   for (const bad of [[], ['--item', '3'], ['--role', 'dev', '--text', 'x'], ['--item', '3', '--text', 'a', '--file', 'b'], ['--item', '3', '--text', 'a', '--now'], ['--item', '3', '--project', 'p', '--text', 'a'], ['--stop'], ['--stop', '--item', '3', '--text', 'x'], ['--withdraw', 'm1', '--text', 'x'], ['--session', 's', '--role', 'r', '--text', 'x']]) assert.throws(() => assistantCallInput(bad), undefined, bad.join(' '));
   assert.deepEqual(await setupChange(['{"rule":"x"}']), { rule: 'x' }); for (const bad of [[], ['x'], ['[1]'], ['{}', '{}']]) await assert.rejects(setupChange(bad));
+});
+
+test('a chat or session opens on the user\'s page, and the answer says when none is open', async () => {
+  const e = env(), other = new GroupConversations(e.db).create('p1', { requestId: '11111111-1111-4111-8111-111111111111', sourceConversationId: 'p1', title: 'Billing' });
+  assert.deepEqual(await e.actions.set({ project: 'tms', chat: 'billing', open: true }, e.run), { project: 'TMS', chat: 'Billing', opened: true });
+  assert.deepEqual(await e.actions.set({ session: 'session-0001', open: true }, e.run), { session: 'Fix the login', opened: true });
+  assert.deepEqual(e.shown, [{ projectId: 'p1', conversationId: other.id }, { nodeId: 'n1', runtime: 'claude', sessionId: 'session-0001', entryId: 'e1' }]);
+  // Which of several chats has to be said; a project with one chat opens that one.
+  await assert.rejects(e.actions.set({ project: 'TMS', open: true }, e.run), /Billing/);
+  assert.equal((await e.actions.set({ project: 'TMS Reports', open: true }, e.run)).opened, true);
+  await assert.rejects(e.actions.set({ project: 'hidden', open: true }, e.run)); await assert.rejects(e.actions.set({ session: 'nope', open: true }, e.run), /nope/);
+  await assert.rejects(e.actions.set({ project: 'TMS', chat: 'Billing', title: 'x', open: true }, e.run), /title/); await assert.rejects(e.actions.set({ session: 'session-0001', open: false }, e.run), /wb setup set/);
+  e.closePage(); assert.equal((await e.actions.set({ session: 'session-0001', open: true }, e.run)).opened, false);
+});
+
+test('a new group chat and a new project are made once, take the first words, and never double a name', async () => {
+  const e = env(), chat = { project: 'TMS', chat: 'Release 3', create: true, text: 'plan the release', open: true };
+  const made = await e.actions.set(chat, e.run), again = await e.actions.set(chat, e.run), id = e.shown[0].conversationId;
+  assert.deepEqual([made.created, made.opened, made.message.roles, again.message.id === made.message.id], [true, true, ['Manager'], true]);
+  assert.equal(new GroupConversations(e.db).list('p1').length, 2); assert.equal(e.db.get('roomMessages', made.message.id).conversationId, id);
+  await assert.rejects(e.actions.set({ ...chat, chat: 'release 3' }, { id: 'r2' }), /release 3/);
+  const project = { project: 'Hotel', create: true, device: 'server', cli: 'codex', model: 'big', effort: 'high', notes: 'a kiosk', folder: '/work/hotel-app', text: 'start' };
+  const first = await e.actions.set(project, e.run), body = e.requests.find(([, path]) => path === '/api/projects')[2];
+  assert.deepEqual([first.folder, first.opened, first.message.roles], ['/work/hotel-app', undefined, ['Manager']]);
+  assert.deepEqual({ ...body, requestId: null }, { requestId: null, name: 'Hotel', description: 'a kiosk', folderName: 'hotel-app', localRoot: '/work/hotel-app', supervisor: { nodeId: 'n1', runtime: 'codex', model: 'big', effort: 'high', permissionScope: 'project' } });
+  await e.actions.set(project, e.run); assert.equal(e.requests.filter(([, path]) => path === '/api/projects').length, 1);
+  await assert.rejects(e.actions.set({ project: 'tms', create: true, device: 'Server', cli: 'claude', model: 'big' }, e.run), /tms/);
+  await assert.rejects(e.actions.set({ project: 'New', create: true, device: 'Server', cli: 'claude' }, e.run), /model/); await assert.rejects(e.actions.set({ project: 'New', create: true, device: 'Server', cli: 'claude', model: 'huge' }, e.run), /big, small/);
+  await assert.rejects(e.actions.set({ project: ' ', create: true, device: 'Server', cli: 'claude', model: 'big' }, e.run), /80/);
+});
+
+test('a new session takes its model and first words once its CLI has greeted', async () => {
+  const e = env(), made = await e.actions.set({ session: 'Tidy the docs', create: true, device: 'Macbook', cli: 'claude', model: 'big', effort: 'high', text: 'start with the README', open: true }, e.run);
+  assert.deepEqual([made.session, made.folder, made.opened, made.model, made.effort, made.message.sent], ['new-session', '/work/native-sessions', true, 'big', 'high', true]);
+  assert.deepEqual(e.sent, [['new-session', 'start with the README', 'user']]); assert.equal(e.shown[0].sessionId, 'new-session');
+  assert.deepEqual(e.requests.map(([, path, body]) => [path.split('/').at(-1), body.action || body.model || body.effort || '']), [['default-folder', ''], ['terminal', ''], ['terminal', 'start'], ['settings', 'big'], ['settings', 'high']]);
+  // The same request of that turn finds the session; nothing is started or said twice.
+  await e.actions.set({ session: 'Tidy the docs', create: true, device: 'Macbook', cli: 'claude' }, e.run); assert.equal(e.requests.filter(([, path]) => path.endsWith('/terminal')).length, 2);
+  const own = await e.actions.set({ session: 'Look at TMS', create: true, device: 'Server', cli: 'codex', project: 'TMS' }, { id: 'r2' });
+  assert.equal(own.folder, '/work/p1/native-sessions/Look at TMS'); assert.equal(own.message, undefined);
+  await assert.rejects(e.actions.set({ session: 'x', create: true, cli: 'claude' }, e.run), /device/); await assert.rejects(e.actions.set({ session: 'x', create: true, device: 'Server', cli: 'claude', model: 'huge' }, e.run), /big, small/);
+  await assert.rejects(e.actions.set({ session: 'x', project: 'TMS', title: 'y' }, e.run)); await assert.rejects(e.actions.set({ session: 'x', project: 'TMS', chat: 'TMS', create: true }, e.run));
+});
+
+test('a CLI that does not start leaves nothing running, and one that takes long is said to have no message yet', async () => {
+  const e = env(), wish = { session: 'Try', create: true, device: 'Server', cli: 'claude', text: 'go' }; e.breakStart(true);
+  await assert.rejects(e.actions.set(wish, e.run), /did not start/); assert.deepEqual(e.db.list('terminalSessions').map(s => s.status), ['released']);
+  e.breakStart(false); assert.equal((await e.actions.set(wish, e.run)).message.sent, true); assert.equal(e.db.list('nativeCatalogEntries').length, 1, 'a second try takes the same entry');
+  const slow = env(), settle = slow.actions.settle; slow.actions.settle = async () => {};
+  const late = await slow.actions.set(wish, slow.run); assert.equal(late.sent, false); assert.match(late.note, /first message/); assert.deepEqual(slow.sent, []);
+  slow.actions.settle = settle; assert.equal((await slow.actions.set(wish, slow.run)).message.sent, true);
 });

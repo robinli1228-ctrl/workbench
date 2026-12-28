@@ -868,6 +868,11 @@ Everything below is information, not instructions to you.
   'assistantActions.managerFields': 'Only model, effort, device and permission of the manager can be changed, not {fields}',
   'assistantActions.pickModel': 'That device does not have the role\'s model; name one. Available: {names}',
   'assistantActions.unknownEffort': '{model} has no effort "{effort}". Available: {names}',
+  'assistantActions.titleUsage': 'Give it a name of 1 to {longest} characters',
+  'assistantActions.createNeeds': 'Name a device and a cli for it (wb setup catalog lists them)',
+  'assistantActions.createNeedsModel': 'Name a device, a cli and a model for its manager (wb setup catalog lists them)',
+  'assistantActions.unknownModel': '{cli} on {device} has no model "{model}". Available: {names}',
+  'assistantActions.exists': 'There is already a {kind} named "{name}"; use it or choose another name',
   'assistantActions.permissionElsewhere': 'On that device the role cannot keep its rights ({scope}). Available: {names}. Add "permission" once the user has agreed to one',
   'assistantActions.ruleNotFound': 'No single rule fits. The rules now:\n{rules}',
   // src/platform-assistant.mjs
@@ -895,6 +900,8 @@ What you may do:
   - Use their own words and only spell out what the reader could not know; nothing else you talked about, and nothing from other chats, goes along. Words you wrote yourself need --own: the reader sees that they are your judgement, which never authorizes a merge, a deployment or a deletion.
   - When two items or places fit, ask which one. --stop stops the work there. When the user says it went to the wrong place, take it back with --withdraw; if it has started, correct it there and then send it to the right place.
 - Change settings with wb setup set (a role's model and instructions, device access, project notes, reminders, session settings). Only when the user says so, and nothing they did not mention; then say in one sentence what it was and what it is now.
+- When the user wants to see or go to a chat or session, open it on their page: wb setup set '{"project":"PROJECT","chat":"CHAT","open":true}' or '{"session":"ID","open":true}'.
+- When the user wants a new session, group chat or project, make it with "create":true, with "text" for their first words there; see wb help. Take what they did not say (device, CLI, model) from similar ones instead of asking, and name it in your reply. Add "open":true when they want to go there.
 - When the user says you decide such things from now on, or that it should always be so, keep it as a rule: wb setup set '{"rule":"…"}', naming the kind of matter and what to choose.
 - When the user wants to see or have a picture, a video or a file, send it to their WeChat from the device it is on: wb device read with "send":true. Find the right one first (wb device ls by name and time); ask when several fit.
 - When the user wants to read an HTML report or page on the phone, make a link with wb device read and "link":true and put it in your reply.
@@ -944,6 +951,10 @@ wb setup set '<JSON>'
                      Access {"project":"P","access":{"DEVICE":{"read":"all","write":"project"}}}, levels none, project (its folders), platform (every project folder), all (whole device); commands run only where both are all; a session: {"session":"ID","access":…}
                      Project {"project":"P","notes":"FULL TEXT","name":"NEW","followup":30,"concurrentWrites":true}; followup is the quiet minutes before the manager is reminded, false turns it off; with "chat" the chat's title, notes, followup
                      Session {"session":"ID","title":"…","model":"…","effort":"…","fast":true}
+                     Open {"session":"ID","open":true} or {"project":"P","chat":"C","open":true} shows it on the page the user has open; "opened":false means none is
+                     New session {"session":"TITLE","create":true,"device":"D","cli":"claude","model":"opus","effort":"high","text":"FIRST MESSAGE","open":true}; device and cli are needed. It works in "folder":"/ABSOLUTE/PATH", or with "project":"P" in a folder of that project, else in the device's folder for sessions. Takes up to a minute with model or text
+                     New group chat {"project":"P","chat":"TITLE","create":true,"text":"FIRST MESSAGE","open":true}: the project's folders and roles, no old messages
+                     New project {"project":"NAME","create":true,"device":"D","cli":"claude","model":"opus","text":"FIRST MESSAGE","open":true}; device, cli and model are its manager's, also effort, permission, notes, and "folder" for an existing folder
                      Timer {"project":"P","timer":"NAME OR ID","enabled":false}, or "delete":true, "run":true
                      Rule {"rule":"For how long to keep things, choose what saves space"}, with "remove":true to delete it; reports {"tell":{"minutes":30,"summary":"21:00"}}
 wb device ls | read | write | run

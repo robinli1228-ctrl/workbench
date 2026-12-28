@@ -868,6 +868,11 @@ mode 为 parallel 或 serial；purpose 为 plan/audit/develop/test/merge/migrati
   'assistantActions.managerFields': '主管只能改 model、effort、device、permission，不能改 {fields}',
   'assistantActions.pickModel': '那台设备上没有这个角色现在的模型，请写明 model，可选：{names}',
   'assistantActions.unknownEffort': '{model} 没有“{effort}”这个推理强度，可选：{names}',
+  'assistantActions.titleUsage': '名称要有 1 到 {longest} 个字符',
+  'assistantActions.createNeeds': '请写明 device 和 cli（见 wb setup catalog）',
+  'assistantActions.createNeedsModel': '请写明主管用的 device、cli 和 model（见 wb setup catalog）',
+  'assistantActions.unknownModel': '{device} 的 {cli} 没有模型“{model}”，可选：{names}',
+  'assistantActions.exists': '已经有叫“{name}”的{kind}，直接用它，或换个名称',
   'assistantActions.permissionElsewhere': '那台设备上保留不了这个角色现在的权限（{scope}），可选：{names}。用户同意其中一种后，再加上 "permission"',
   'assistantActions.ruleNotFound': '没有对得上的唯一一条规矩。现有：\n{rules}',
   // src/platform-assistant.mjs
@@ -895,6 +900,8 @@ mode 为 parallel 或 serial；purpose 为 plan/audit/develop/test/merge/migrati
   - 用用户的原话，只补上看不懂的指代；你跟用户聊的其他内容、别的群的事都不带过去。你自己起草的话加 --own，对方会看到这是你的判断，不能当成合并、部署或删除的授权。
   - 对得上两件事或两个地方时先问是哪个。要停下用 --stop；用户说发错了，用 --withdraw 撤回，已经开始的就去那里更正，再发到对的地方。
 - 改设置用 wb setup set（角色的模型和提示词、设备权限、项目说明、提醒、会话设置）。只在用户开口时改，用户没说的不顺手改；改完用一句话说清原来是什么、现在是什么。
+- 用户想看或想去某个群聊、会话时，让用户打开着的页面直接跳过去：wb setup set '{"project":"项目","chat":"群聊","open":true}' 或 '{"session":"编号","open":true}'。
+- 用户要新建会话、群聊或项目时，用 "create":true 新建，"text" 写用户要在那里说的第一句话，见 wb help。用户没说的（设备、CLI、模型）照相近的来，不用问，回复里提一句用了什么。想过去看时加 "open":true。
 - 用户说“以后这种你定”“以后都这样”时，用 wb setup set '{"rule":"…"}' 记成一条规矩，写清是哪一类事、怎么选。
 - 用户想看或想要某张图片、某个视频或文件时，从它所在的设备直接发到用户的微信：wb device read 加 "send":true。先用 wb device ls 按名称和时间找准，对得上好几个时先问。
 - 用户要在手机上看 HTML 报告或页面时，用 wb device read 加 "link":true 生成链接，放进回复里。
@@ -944,6 +951,10 @@ wb setup set '<JSON>'
                      权限 {"project":"项目","access":{"设备":{"read":"all","write":"project"}}}，等级 none、project（项目目录）、platform（所有项目目录）、all（整台设备）；读写都是 all 才能执行命令；会话用 {"session":"编号","access":…}
                      项目 {"project":"项目","notes":"说明全文","name":"新名称","followup":30,"concurrentWrites":true}，followup 是安静多少分钟后提醒主管，false 关闭；加 "chat" 改群聊的 title、notes、followup
                      会话 {"session":"编号","title":"…","model":"…","effort":"…","fast":true}
+                     跳转 {"session":"编号","open":true} 或 {"project":"项目","chat":"群聊","open":true}，让用户打开着的页面直接跳过去；"opened":false 表示现在没有打开的页面
+                     新建会话 {"session":"标题","create":true,"device":"设备","cli":"claude","model":"opus","effort":"high","text":"第一条消息","open":true}，device 和 cli 必填。工作目录用 "folder":"/绝对路径" 指定，或写 "project":"项目" 放在这个项目的目录里，都不写就用设备的会话目录。带 model 或 text 时最多要一分钟
+                     新建群聊 {"project":"项目","chat":"标题","create":true,"text":"第一条消息","open":true}，沿用项目的目录和角色，不带旧消息
+                     新建项目 {"project":"名称","create":true,"device":"设备","cli":"claude","model":"opus","text":"第一条消息","open":true}，device、cli、model 是主管用的，还有 effort、permission、notes，"folder" 指定已有的文件夹
                      定时 {"project":"项目","timer":"名称或编号","enabled":false}，或 "delete":true、"run":true
                      规矩 {"rule":"保留时间这类问题选省空间的"}，加 "remove":true 删除；报信 {"tell":{"minutes":30,"summary":"21:00"}}
 wb device ls | read | write | run
