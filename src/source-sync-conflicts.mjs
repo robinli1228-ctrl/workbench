@@ -2,6 +2,9 @@ import {contentHash,validateEntry,syncError} from './source-sync-manifest.mjs';
 import {terminal} from './store.mjs';
 import {tr} from './i18n.mjs';
 
+// Closed conflicts and those waiting for the user no longer need a legacy repair result.
+const ignoresRun=new Set(['resolved','cancelled','resolved_pending_sync','verifying','needs_input']);
+
 /** A device choice means its project folder; isolated outputs cannot stand in for missing folder evidence. */
 export const deviceSides=c=>{const seen=new Map();for(const s of [...c.sides,...c.receiving||[]])if(!s.sourceRunId&&!seen.has(s.nodeId))seen.set(s.nodeId,s);return [...seen.values()];};
 export const conflictHashes=c=>({base:c.base?.hash??null,sides:c.sides.map(s=>s.entry?.hash??null)});
@@ -29,13 +32,17 @@ export class SourceSyncConflicts {
     // Once per Home start: repair, peer and supervisor-assignment tasks posted before conflicts stopped going to models.
     if(!this.retiredTasksCancelled){this.retiredTasksCancelled=true;
       for(const task of this.db.list('tasks').filter(t=>(t.sourceConflictId||t.sourceConflictPeerId||t.sourceConflictAssignmentRequestId)&&!t.currentRunId&&!['done','completed','succeeded','failed','cancelled'].includes(t.status)))this.db.put('tasks',{...task,status:'cancelled'});}
-    for(const conflict of this.db.list('sourceSyncConflicts').filter(c=>c.status==='open'&&c.detection!=='metadata')){
+    const conflicts=this.db.list('sourceSyncConflicts');
+    for(const conflict of conflicts.filter(c=>c.status==='open'&&c.detection!=='metadata')){
       const config=this.db.get('sourceSyncConfigs',conflict.projectId);if(!config?.enabled||config.generation!==conflict.syncGeneration)continue;
       if(this.db.activeRuns().some(r=>r.sourceConflictId===conflict.id))continue;
       if(conflict.evidencePending){this.sync.refreshEvidence?.(conflict);continue;}
       this.db.put('sourceSyncConflicts',{...conflict,status:'needs_input',reason:'user_choice'});
     }
-    for(const run of this.db.conflictRuns().filter(r=>terminal.has(r.status)))this.finish(run.id);
+    // Legacy runs carry full context. Read them only for conflicts that can still use their results.
+    for(const conflict of conflicts)if(!ignoresRun.has(conflict.status)){
+      for(const run of this.db.conflictRuns(conflict.id))if(terminal.has(run.status))this.finish(run.id);
+    }
   }
   /** Hand the conflict to the user; no model is asked to resolve it. */
   escalate(c,reason){return this.db.put('sourceSyncConflicts',{...c,status:'needs_input',reason});}
@@ -56,7 +63,7 @@ export class SourceSyncConflicts {
   });}
   finish(runId){
     const run=this.db.get('runs',runId),c=run?.sourceConflictId&&this.db.get('sourceSyncConflicts',run.sourceConflictId);
-    if(!c||!this.owns(run,c)||!terminal.has(run.status)||c.handledRunIds?.includes(runId)||['resolved','cancelled','resolved_pending_sync','verifying','needs_input'].includes(c.status))return;
+    if(!c||!this.owns(run,c)||!terminal.has(run.status)||c.handledRunIds?.includes(runId)||ignoresRun.has(c.status))return;
     const request=run.requestId?this.db.get('coordinationRequests',run.requestId):this.db.list('coordinationRequests').find(r=>r.taskId===run.taskId);
     if(request&&(request.status==='waiting_call'||request.continuationRequestId))return;
     const updated={...c,handledRunIds:[...c.handledRunIds||[],runId]};

@@ -24,6 +24,7 @@ import {ChangeLists,scopeRequest,CHANGE_LIST_LIMIT} from './source-sync-changes.
 
 const CHANGE_BATCH_DONE=new Set(['completed','partial_conflict','blocked','cancelled','preview_ready','evidence_ready']);
 const RESEND_MS=5000;
+const ACTIVE_CAPTURE_MS=60000;
 
 const json=(res,value,status=200)=>{res.writeHead(status,{'Content-Type':'application/json','Cache-Control':'no-store'});res.end(JSON.stringify(value));};
 const matches=(a,b)=>typeof a==='string'&&Buffer.byteLength(a)===Buffer.byteLength(b)&&timingSafeEqual(Buffer.from(a),Buffer.from(b));
@@ -65,6 +66,7 @@ function receiptEnvelope(commandId,result){
 /** The existing Home listener transports content; scoped transfer credentials never enter model input. */
 export class SourceSyncHome {
   recentSends=new Map();
+  acceptedCaptures=new Map();
   captureChecks=new Map();
   constructor({db,data,online,socket,change,rooms,query,now=Date.now,watchUpload=null,diagnostics=null}){Object.assign(this,{db,online,socket,change,watchUpload,diagnostics});this.clock=now;this.watchSockets=new Map();this.sync=new SourceSync({db,online,change,now});
     // A failed cleanup is logged and retried at the next start; it must not keep Home from starting.
@@ -176,9 +178,15 @@ export class SourceSyncHome {
     let ids;await phase('schedule',()=>{ids=this.sync.scheduleIds();});
     const now=Date.now();
     for(const [id,sent] of this.recentSends)if(now-sent>=RESEND_MS)this.recentSends.delete(id);
+    // Defer only acknowledged background captures on this connection. Reconnect, cancellation and failure release the delay.
+    const pending=new Set(ids);
+    for(const [id,ack] of this.acceptedCaptures){
+      if(!pending.has(id)||now-ack.at>=ACTIVE_CAPTURE_MS||this.socket(ack.nodeId)!==ack.socket||
+        this.db.get('sourceSyncBatches',ack.batchId)?.status!=='capturing')this.acceptedCaptures.delete(id);
+    }
     await phase('dispatch',async()=>{for(const id of ids){
       const wait=checkpoint();if(wait)await wait;
-      if(this.recentSends.has(id))continue;
+      if(this.recentSends.has(id)||this.acceptedCaptures.has(id))continue;
       const c=this.sync.dispatchCandidate(id);if(!c)continue;
       const socket=this.socket(c.nodeId);if(!socket?.workerReady||socket.readyState!==1||['stalled','restart_pending'].includes(socket.fsHealth?.state))continue;
       if(c.lastSentAt&&Date.now()-Date.parse(c.lastSentAt)<RESEND_MS){this.recentSends.set(id,Date.parse(c.lastSentAt));continue;}
@@ -323,11 +331,23 @@ export class SourceSyncHome {
     const check=async()=>{
       // Repeated paths may share bytes. A receipt must verify every distinct size claim for the same hash.
       const unique=new Map(entries(bundle).map(e=>[receipt?`${e.hash}:${e.size}`:e.hash,e]));
-      const missing=[];
-      for(const entry of unique.values())if(!await this.storage.has(command.projectId,entry)){
-        if(receipt)throw syncError('blob_missing');
-        missing.push(entry);
+      // Check small files in groups. Read large files individually and preserve the order of missing entries.
+      const missing=[],group=[];
+      const flush=async()=>{
+        const present=await Promise.all(group.map(entry=>this.storage.has(command.projectId,entry)));
+        for(let i=0;i<group.length;i++)if(!present[i]){
+          if(receipt)throw syncError('blob_missing');
+          missing.push(group[i]);
+        }
+        group.length=0;
+      };
+      for(const entry of unique.values()){
+        const large=entry.size>256*1024;
+        if(large&&group.length)await flush();
+        group.push(entry);
+        if(large||group.length===4)await flush();
       }
+      if(group.length)await flush();
       return missing;
     };
     const pending=check().finally(()=>this.captureChecks.delete(key));
@@ -344,9 +364,14 @@ export class SourceSyncHome {
     const c=this.db.get('sourceSyncCommands',message.commandId);if(!c||c.nodeId!==nodeId)throw syncError('receipt_owner_mismatch');
     const uploaded=c.action!=='capture'?this.db.get('sourceSyncUploadReceipts',c.id):null;
     if(message.type==='source_sync_command_ack'){
-      this.db.put('sourceSyncCommands',{...c,ackedAt:new Date().toISOString()});
+      const socket=this.socket(nodeId);
+      if(socket&&c.action==='capture'&&!c.result&&this.db.get('sourceSyncBatches',c.batchId)?.actor?.kind==='watcher'){
+        this.acceptedCaptures.set(c.id,{socket,nodeId,batchId:c.batchId,at:Date.now()});
+      }
+      if(!c.ackedAt)this.db.put('sourceSyncCommands',{...c,ackedAt:new Date().toISOString()});
       if(!uploaded||['read','stage'].includes(c.action))return;
     }else if(message.type!=='source_sync_receipt')return;
+    this.acceptedCaptures.delete(c.id);
     if(message.result?.receiptId&&message.result.receiptId!==c.id)throw syncError('receipt_owner_mismatch');
     // A timed-out upload response cannot invalidate saved evidence. The ordinary receipt validator still decides completion.
     let result=['read','stage'].includes(c.action)&&!message.result?.receiptId?message.result:uploaded?.result||message.result;
@@ -357,6 +382,9 @@ export class SourceSyncHome {
     if(result?.captureId){const upload=this.db.get('sourceSyncUploads',c.id),bundle=upload?.bundle;if(!bundle)throw syncError('manifest_missing');
       if(result.captureId!==c.id||c.action!=='capture')throw syncError('receipt_owner_mismatch');
       if(!bundle.manifest.metadataOnly&&!c.result&&!retiring(this.db.get('sourceSyncBatches',c.batchId)))await this.checkCapture(c,bundle,upload.fingerprint,true);
+      // Another waiter on the same verification may already have committed this exact receipt.
+      const ack=ackKey&&this.db.get('sourceSyncReceiptAcks',ackKey);
+      if(ack?.nodeId===nodeId){this.socket(nodeId)?.send(JSON.stringify(ack.ack));return;}
       result={status:'completed',...bundle};
     }
     if(!['completed','partial_conflict','cancelled','blocked'].includes(result?.status)){
@@ -553,7 +581,7 @@ export class SourceSyncClient {
     const observationBusy=projectId=>{const at=Date.now();if(at-loadAt>=1000){loaded=new Set((activeRuns?.()||[]).filter(r=>!['succeeded','failed','interrupted'].includes(r.status)).map(r=>r.projectId));loadAt=at;terminals.clear();}
       if(!terminals.has(projectId))terminals.set(projectId,Boolean(takeoverState?.(projectId)));return loaded.size>0||terminals.get(projectId);};
     this.worker=new SourceSyncWorker({db,blobRoot:this.blobRoot,resolveBinding,activeRuns,takeoverState,paused,observationBusy});
-    this.watch=new SourceSyncWatch({db,send,resolveBinding,busy:observationBusy,blocked:projectId=>Boolean(db.get('sourceSyncReservations',projectId))});
+    this.watch=new SourceSyncWatch({db,send,resolveBinding,recursive:process.platform==='darwin',busy:observationBusy,blocked:projectId=>Boolean(db.get('sourceSyncReservations',projectId))});
     this.changeLists=new ChangeLists({db});
   }
   /**
