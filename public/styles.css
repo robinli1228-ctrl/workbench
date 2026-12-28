@@ -1297,14 +1297,14 @@ body[data-workspace-view="settings"] #settings-usage-panel .settings-panel-headi
 .timer-job-tools { display: flex; flex: none; align-items: center; gap: 16px; }
 .timer-job-summary { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 10px 0 8px; color: var(--muted); font-size: 12px; }
 .timer-job-schedule { padding: 3px 8px; border-radius: 6px; background: #f0f1fc; color: var(--accent); font-weight: 600; overflow-wrap: anywhere; }
+.timer-job-text { display: block; width: 100%; min-height: 0; margin: 0 0 8px; padding: 0; border: 0; background: none; color: var(--text-body); font: inherit; font-size: 13px; line-height: 1.6; text-align: left; cursor: pointer; }
+.timer-job-text > span { display: block; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+.timer-job-text[aria-expanded="false"] > span { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .timer-job-meta { margin: 4px 0; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
 .timer-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
 .timer-actions button { min-height: 34px; padding: 5px 11px; }
 .timer-job-head .timer-actions { margin: 0; flex-wrap: nowrap; gap: 6px; }
 .timer-actions .danger-text { color: #a3443d; }
-.timer-edit-dialog { width: min(700px, calc(100vw - 28px)); overflow: auto; }
-.timer-edit-form { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-.timer-edit-form > * { min-width: 0; }
 .device-panel-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
 .device-panel-heading > div { min-width: 0; }
 .device-panel-heading > button { flex: 0 0 auto; }
@@ -1409,10 +1409,8 @@ body:has(#platform-prompts-dialog[open]) .settings-page { overflow: hidden; }
   .device-panel-heading > button { min-width: auto; padding-inline: 10px; }
   .settings-panel .device-list { grid-template-columns: minmax(0, 1fr); }
   .project-timer-link, .timer-toolbar, .timer-overview { align-items: stretch; flex-direction: column; }
-  .timer-toolbar > button { width: 100%; }
   .timer-job-card { padding: 14px; }
   .timer-job-head { align-items: flex-start; font-size: 14px; }
-  .timer-edit-form { grid-template-columns: minmax(0, 1fr); }
 }
 
 /* The queue is one line by default and no longer covers the chat with a large overlay; its height is capped when expanded. */

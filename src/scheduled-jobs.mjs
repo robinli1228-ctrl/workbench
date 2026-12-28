@@ -4,6 +4,7 @@ import {conversationIdOf,resolveConversationId,assertConversationRecord,conversa
 import { tr } from './i18n.mjs';
 import { terminal } from './store.mjs';
 import { quotaFailure, quotaResetAt } from './cli-availability.mjs';
+import { ASSISTANT_PROJECT_ID } from './assistant-matters.mjs';
 import { CONDITION_LIMITS, CONDITION_UNTIL, conditionOutcome, fullDeviceRole } from './timer-check.mjs';
 
 const SYSTEM_TIME_ZONE = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
@@ -349,8 +350,9 @@ export class ScheduledJobs {
     });
     const message = this.rooms.post(job.projectId, {
       clientMessageId: messageId, conversationId:conversationIdOf(job), // Reminders say who set them; supervisor patrols keep their own wording. The message limit still applies after labelling.
-      // A repeating reminder names its id and how to stop it, so the role can close it without looking it up.
-      text: (job.jobType === 'monitor' || job.schedule?.type === 'when' ? text || job.description : tr(job.schedule.type === 'once' ? 'scheduledJobs.reminderText' : 'scheduledJobs.reminderTextRepeating', { name: job.name, id: job.id, text: text || job.description })).slice(0, 12000), targetRoleId: role.id, scheduledJobId: job.id
+      // A repeating reminder names its id and how to stop it, so the role can close it without looking it up. The assistant's
+      // tasks are the user's: they stay until the user says otherwise.
+      text: (job.jobType === 'monitor' || job.schedule?.type === 'when' ? text || job.description : tr(job.schedule.type === 'once' ? 'scheduledJobs.reminderText' : job.projectId === ASSISTANT_PROJECT_ID ? 'scheduledJobs.assistantText' : 'scheduledJobs.reminderTextRepeating', { name: job.name, id: job.id, text: text || job.description })).slice(0, 12000), targetRoleId: role.id, scheduledJobId: job.id
     });
     if(extra.followupMessageIds?.length)for(const taskId of message.taskIds||[]){const task=this.db.get('tasks',taskId);this.db.put('tasks',{...task,followupMessageIds:extra.followupMessageIds});}
     return this.db.put('scheduledOccurrences', { ...occurrence, taskIds: message.taskIds || [], status: 'queued' });

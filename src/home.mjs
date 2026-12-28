@@ -1583,7 +1583,7 @@ const server = http.createServer(async (req, res) => {
           if (!isAssistantRun(run)) throw new Error(tr('assistant.only'));
           const {runId:_run,...input}=b;
           if(input.item!==undefined)return json(res, await assistantReports.relay(run, input));
-          assistantReports.assertAsked(run);return json(res, await assistantActions.call(run, input));
+          assistantReports.assertAsked(run);return json(res, input.wechat===true ? await assistantReports.tellUser(run, input.text) : await assistantActions.call(run, input));
         }
         if (pathname === '/api/agent/setup/set') {
           if (!isAssistantRun(run)) throw new Error(tr('assistant.only'));

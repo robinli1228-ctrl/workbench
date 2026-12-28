@@ -28,9 +28,9 @@ function sessionOptions(args) {
   return values;
 }
 
-/** wb call for the assistant: words for a numbered item, a chat or a session, a stop there, or a message taken back. */
+/** wb call for the assistant: words for a numbered item, a chat, a session or the user's WeChat, a stop there, or a message taken back. */
 export function assistantCallInput(args) {
-  const values={},flags={'--own':'own','--now':'now','--stop':'stop'},fields={'--item':'item','--project':'project','--chat':'chat','--role':'role','--session':'session','--text':'text','--file':'file','--withdraw':'withdraw'};
+  const values={},flags={'--own':'own','--now':'now','--stop':'stop','--wechat':'wechat'},fields={'--item':'item','--project':'project','--chat':'chat','--role':'role','--session':'session','--text':'text','--file':'file','--withdraw':'withdraw'};
   const usage=()=>new Error(tr('assistantReports.relayUsage'));
   for(let i=0;i<args.length;i++){
     if(flags[args[i]]){values[flags[args[i]]]=true;continue;}
@@ -38,8 +38,8 @@ export function assistantCallInput(args) {
     if(!key||args[i+1]===undefined||values[key]!==undefined)throw usage();
     values[key]=args[++i];
   }
-  const targets=['item','project','session','withdraw'].filter(key=>values[key]!==undefined),words=(values.text!==undefined)+(values.file!==undefined);
-  if(targets.length!==1||values.project===undefined&&(values.chat!==undefined||values.role!==undefined)||words!==(values.stop||values.withdraw?0:1)||(values.stop||values.withdraw)&&(values.own||values.now)||values.item!==undefined&&values.now||values.stop&&values.withdraw)throw usage();
+  const targets=['item','project','session','withdraw','wechat'].filter(key=>values[key]!==undefined),words=(values.text!==undefined)+(values.file!==undefined);
+  if(targets.length!==1||values.project===undefined&&(values.chat!==undefined||values.role!==undefined)||words!==(values.stop||values.withdraw?0:1)||(values.stop||values.withdraw)&&(values.own||values.now)||values.item!==undefined&&values.now||values.stop&&values.withdraw||values.wechat&&(values.stop||values.own||values.now))throw usage();
   return values;
 }
 /** wb setup set '<JSON>' (or --file PATH). */

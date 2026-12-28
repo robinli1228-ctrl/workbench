@@ -211,8 +211,6 @@ test('what a restart of Home cut off is told once', async t => {
   // The assistant's next turn is told what it could not know: only what came after its last one.
   const at = n => new Date(Date.UTC(2026, 11, 26, 8, n)).toISOString(), notice = (n, text) => ({ about: FILE_NOTICE, text, createdAt: at(n) });
   const lines = fileLines([notice(1, 'known'), { text: 'chat', createdAt: at(6) }, notice(7, 'x.mp4 did not\nget through')], { finishedAt: at(5) }); assert.match(lines, /x\.mp4 did not \| get through/); assert.doesNotMatch(lines, /known|chat/); assert.equal(fileLines([notice(1, 'known')], { finishedAt: at(5) }), null);
-  h.db.put('roomMessages', { id: 'm1', projectId: ASSISTANT_PROJECT_ID, conversationId: ASSISTANT_PROJECT_ID, sender: 'agent', text: 'question', createdAt: at(1) }); h.db.put('roomMessages', { id: 'm2', projectId: ASSISTANT_PROJECT_ID, conversationId: ASSISTANT_PROJECT_ID, sender: 'agent', about: FILE_NOTICE, text: 'file', createdAt: at(2) });
-  const last = options => h.db.latestConversationMessageId(ASSISTANT_PROJECT_ID, ASSISTANT_PROJECT_ID, { visibleOnly: true, ...options }); assert.deepEqual([last(), last({ except: FILE_NOTICE })], ['m2', 'm1']);
 });
 
 test('wb device read takes "send" from the assistant only, and needs a Worker that can', async () => {

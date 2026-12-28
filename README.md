@@ -67,6 +67,8 @@ The assistant sits above both lists. In one conversation it looks up every group
 
 Connect WeChat there by scanning a code, and the same conversation continues on your phone. The assistant then tells you what matters by itself: questions that wait for you (answer with a letter such as `4A`), failures nobody picked up, long work that is finished, and one daily summary of the rest. Say something about a numbered item, or name a chat or session, and it passes your words on; tell it to stop work or to change a setting, such as a role's model or a project's device access, and it does. Rules you give it ("you decide these from now on") let it answer such questions for you. Ask for a picture, a video or a file on any of your devices and it arrives in the chat, sent straight from that device; for an HTML report it can give you a link that opens on the phone without signing in and ends after 15 days.
 
+Give it scheduled tasks too, as many as you like, by just telling it ("every morning at 8, look up …, write to me only if …"); it sets them up and changes them when you say so. It decides by what you asked whether something is worth a WeChat message, and says nothing otherwise. The Scheduled Jobs page shows every task with its prompt, time and last result, and lets you pause or delete it.
+
 ### Collaborate in a project group chat
 
 Keep requirements, assignments, discussion, and final results together. Use direct mentions, manager coordination, role consultations, or whole-task transfers to decide who works next.

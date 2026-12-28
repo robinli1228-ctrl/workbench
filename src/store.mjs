@@ -11,7 +11,7 @@ import { projectTerminalLock, terminalOwnsProject } from './terminal-resume.mjs'
 import { RoleSessions,taskConversationId } from './role-sessions.mjs';
 import {ConversationTasks} from './conversation-tasks.mjs';
 import { buildRunContext, contextMessages, turnOrigin, turnReferences } from './run-context.mjs';
-import { FILE_NOTICE, fileLines, matterLines } from './assistant-matters.mjs';
+import { FILE_NOTICE, fileLines, matterLines, timedLine } from './assistant-matters.mjs';
 import { steeringWaitReason,settleGroupSupplement,settleMergedTasks } from './role-steering.mjs';
 import {RoleDiscussions} from './role-discussions.mjs';
 import { tr } from './i18n.mjs';
@@ -239,8 +239,8 @@ export class Store {
    * Organizer idle checks need an insertion-ordered cursor, not every conversation's message bodies; visibleOnly skips
    * platform-internal messages, finalReply keeps only a role turn's final reply (`result-<run>`).
    */
-  latestConversationMessageId(projectId,conversationId,{visibleOnly=false,finalReply=false,except=null}={}) {
-    return this.db.prepare(`SELECT id FROM records INDEXED BY records_organizer_room WHERE ${organizerRoom}${visibleOnly?" AND COALESCE(json_extract(data,'$.visibility'),'')!='internal'":''}${finalReply?" AND id LIKE 'result-%' AND json_extract(data,'$.sender')='agent'":''}${except?" AND COALESCE(json_extract(data,'$.about'),'')!=?":''} ORDER BY rowid DESC LIMIT 1`).get(projectId,conversationId,...(except?[except]:[]))?.id||null;
+  latestConversationMessageId(projectId,conversationId,{visibleOnly=false,finalReply=false}={}) {
+    return this.db.prepare(`SELECT id FROM records INDEXED BY records_organizer_room WHERE ${organizerRoom}${visibleOnly?" AND COALESCE(json_extract(data,'$.visibility'),'')!='internal'":''}${finalReply?" AND id LIKE 'result-%' AND json_extract(data,'$.sender')='agent'":''} ORDER BY rowid DESC LIMIT 1`).get(projectId,conversationId)?.id||null;
   }
   /**
    * One chat's messages in order, derived summaries left out, without reading the project's other chats. `from` starts at
@@ -671,7 +671,7 @@ export class Store {
           messages,deliveries:task.deliveryId?[this.get('deliveries',task.deliveryId)].filter(Boolean):[],
           references:turnReferences({task,source,quote})});
         run.contextPacket.origin=turnOrigin(this,task,request);
-        if(task.roleSnapshot?.platformAssistant&&source?.sender==='human')run.contextPacket.matters=[matterLines(this),fileLines(view.conversationMessages(...chat,{about:FILE_NOTICE}),roleSession?.lastRunId?this.get('runs',roleSession.lastRunId):null)].filter(Boolean).join('\n\n')||null;
+        if(task.roleSnapshot?.platformAssistant&&source?.sender==='human')run.contextPacket.matters=[timedLine(this,source),matterLines(this),fileLines(view.conversationMessages(...chat,{about:FILE_NOTICE}),roleSession?.lastRunId?this.get('runs',roleSession.lastRunId):null)].filter(Boolean).join('\n\n')||null;
         run.contextVersion=run.contextPacket.context.version;
         run.promptRevision=task.roleSnapshot?.revision||null;
       }
