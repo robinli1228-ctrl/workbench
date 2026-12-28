@@ -3436,7 +3436,7 @@ button.primary, button.secondary, button.danger { min-height: 34px; padding: 0 1
 body :is(dialog, #project-form-panel, #settings-page) select:not([multiple]):not([size]) { height: 36px; min-height: 36px; line-height: 34px; padding-left: 12px; }
 :is(dialog, #project-form-panel) :is(input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"])):not(.wb-select-search) { height: 36px; padding-inline: 12px; border-radius: 8px; font-size: 13px; }
 #settings-page :is(input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"])):not(dialog *) { height: 36px; padding-inline: 12px; }
-/* Compact places: side-panel model/effort, the session list filters, toolbars. */
+/* Compact places: side-panel model/effort, toolbars. */
 body :is(.native-setting, .run-toolbar) select:not([multiple]):not([size]) { height: 28px; min-height: 28px; padding: 0 24px 0 8px; font-size: 12px; line-height: 26px; border-radius: 8px; background-position: right 7px center; background-size: 12px 12px; }
 /* The popup list matches: 34px options, a 32px search field, a lighter frame. */
 .wb-select-menu[popover] { padding: 4px; border-radius: 8px; }

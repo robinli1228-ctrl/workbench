@@ -10,7 +10,7 @@ import {simplifiedCliOutput} from './output-language.js';
 import {agentIconEl,machineIconEl,workerKind,setActionIcon,closeIcon,UI_ICON,quotaForRole,roleNameQuota} from './role-icons.js';
 import {usableBucket,parseQuotaResetDate} from './quota-state.js';
 import {createListOrder} from './list-order.js';
-import {groupNativeSessions,readNativeSessionPages} from './native-session-groups.js';
+import {groupNativeSessions,readNativeSessionPages,sessionLineage} from './native-session-groups.js';
 import {createSideAsk} from './native-side-ask.js';
 import {fastButton,fastNote,fastOption,fastShown} from './fast-replies.js';
 import {createNativeAgentSwitchUI} from './native-agent-switch.js';
@@ -270,9 +270,9 @@ export function createNativeSessionUI({api,documentPreview,getData,onModeChange,
  gear.addEventListener('click',()=>{if(selected)openSessionSettings(selected);});gear.hidden=true;(document.querySelector('#toggle-inspector')||document.querySelector('#connection-note'))?.before(gear);
  const note=el('p','workspace-note');list.before(note);note.classList.add('native-session-note');
  // {nodeId, runtime, sessionId} of a session opened from elsewhere that the list does not have (a group-chat role's, a
- // taken-over one): it stays in the list while it is open.
+ // taken-over one). Its rows carry `visit` and stay in the list while it is open.
  let visit=null;
- const listed=item=>Boolean(share)||item.origin==='dialog';
+ const listed=item=>Boolean(share)||item.origin==='dialog',visiting=item=>Boolean(visit)&&item.visit===visit.sessionId;
  let selected=null,items=[],version=0,detailVersion=0,lastCatalog='',loading=false,pendingRefresh=false,listCopyRead=false,fromListCopy=false,listCopySaved='',modeValue=(()=>{try{const saved=sessionStorage.getItem('agent-workbench.navigation-mode');return saved==='groups'||saved==='sessions'?saved:'sessions';}catch{return 'sessions';}})(),lastRefresh=0,listSignature='',detailSignature='',detailMeta='';
  const active=()=>modeValue==='sessions';
  const endpoint=nodeId=>`/api/native-sessions/${encodeURIComponent(nodeId)}`;
@@ -462,7 +462,6 @@ export function createNativeSessionUI({api,documentPreview,getData,onModeChange,
   finally{switching.delete(id);await onStateRefresh().catch(()=>{});void load({quiet:true});if(selected)renderSessionControls(selected);}
  }
  function options(select,values){const old=select.value;select.replaceChildren(...values.map(([value,label])=>{const o=el('option','',label);o.value=value;return o;}));if(values.some(([v])=>v===old))select.value=old;}
- // First visit shows dialog-created sessions; options() preserves any explicit choice on later refreshes.
  /** Whether the devices or their CLIs changed since the last look. */
  function rosterChanged(){const signature=JSON.stringify((getData().workers||[]).map(w=>[w.id,w.name,w.online,w.nodeKind,w.runtimes?.map(r=>[r.type,r.available,r.supported])]));if(signature===lastCatalog)return false;lastCatalog=signature;return true;}
  /** Keep the selected name in the shared header, including after state refreshes and selection resets. */
@@ -473,7 +472,7 @@ export function createNativeSessionUI({api,documentPreview,getData,onModeChange,
   sidePanels.overview.replaceChildren(el('p','native-side-hint',t('Select a native session to view its details.')));
   selectSideTab(sideTab);
  }
- /** Reuse role-card device identities; cloud numbering follows the full roster, not the filtered session list. */
+ /** Reuse role-card device identities; cloud numbering follows the full roster, not the session list. */
  function renderList(){
   if(listOrder.active())return;
   const activity=getData().sidebarExecutions||[];
@@ -511,19 +510,22 @@ export function createNativeSessionUI({api,documentPreview,getData,onModeChange,
  /** Fetch at most two device catalogues at a time; one unavailable device must not hide the others. */
  /** A visible reload of the list shows the top bar; quiet background refreshes do not. */
  function load(options={}){return options.quiet?loadList(options):trackLoading(loadList(options));}
+ const owned=item=>['dialog','managed','takeover'].includes(item.origin);
+ /** The list from what the catalogues gave: each row once, newest first, without rows of a visit that has ended. */
+ const ordered=values=>[...new Map(values.filter(item=>owned(item)&&(!item.visit||visiting(item))).map(item=>[key(item),item])).values()].sort((a,b)=>String(b.modifiedAt||b.createdAt||'').localeCompare(String(a.modifiedAt||a.createdAt||''))||key(a).localeCompare(key(b)));
+ /** The rows of one catalogue answer; for a visit only that session with its older parts. */
+ function catalogRows(values,{nodeId,visit:wanted=null}){const rows=(values||[]).map(item=>({...item,nodeId}));return wanted?sessionLineage(rows,wanted).map(item=>listed(item)?item:{...item,visit:wanted}):rows;}
  async function loadList({quiet=false}={}){if(!active())return;if(quiet&&loading){pendingRefresh=true;return;}pendingRefresh=false;const ticket=++version;loading=true;lastRefresh=Date.now();if(!quiet)note.textContent=t('Loading native sessions…');
   // The list has the sessions created here. A share link's session may be a group-chat role's or a taken-over one: its page reads every kind.
   const shown=(getData().workers||[]).flatMap(w=>Object.keys(names).filter(runtime=>!share||w.runtimes?.some(r=>r.type===runtime&&r.available&&r.supported!==false)).flatMap(runtime=>(share?['all','group']:['created']).map(scope=>({nodeId:w.id,runtime,scope}))));
-  const jobs=[...(visit?['all','group'].map(scope=>({...visit,scope})):[]),...shown],results=[],errors=[],failedJobs=[];let partial=false,index=0;
+  const jobs=[...(visit?['all','group'].map(scope=>({nodeId:visit.nodeId,runtime:visit.runtime,scope,visit:visit.sessionId})):[]),...shown],results=[],errors=[],failedJobs=[];let partial=false,index=0;
   // Publish complete catalogue snapshots as they arrive; a slow peer cannot block selecting already-read history.
-  const owned=item=>['dialog','managed','takeover'].includes(item.origin);
-  const matchesJob=(item,job)=>item.nodeId===job.nodeId&&item.runtime===job.runtime&&(!job.sessionId||nativeId(item)===job.sessionId)&&(job.scope==='group'?item.origin==='managed':job.scope==='created'?item.origin==='dialog':item.origin!=='managed');
+  const matchesJob=(item,job)=>item.nodeId===job.nodeId&&item.runtime===job.runtime&&(job.visit?item.visit===job.visit:job.scope==='group'?item.origin==='managed':job.scope==='created'?item.origin==='dialog':item.origin!=='managed');
   const copyName=`sessions:${share?'all':'created'}:all`;
-  const rowsOf=(items,job)=>(items||[]).map(item=>({...item,nodeId:job.nodeId})).filter(item=>!job.sessionId||nativeId(item)===job.sessionId);
   // The first list of this page: the one saved in this browser is drawn at once, and the remembered session opens from
   // its own saved copy, before any device has answered. The devices' lists then replace it as usual.
   if(!items.length&&!listCopyRead){listCopyRead=true;const saved=await bootRead(copyName);if(ticket!==version||!active())return;if(Array.isArray(saved)&&!items.length){items=saved;fromListCopy=true;}}
-  const previous=items.filter(item=>owned(item)&&jobs.some(job=>matchesJob(item,job))),ordered=values=>[...new Map(values.filter(owned).map(item=>[key(item),item])).values()].sort((a,b)=>String(b.modifiedAt||b.createdAt||'').localeCompare(String(a.modifiedAt||a.createdAt||''))||key(a).localeCompare(key(b)));
+  const previous=items.filter(item=>owned(item)&&jobs.some(job=>matchesJob(item,job)));
   items=ordered(previous);if(selected&&!jobs.some(job=>matchesJob(selected,job)))resetDetail();renderList();
   const updateLineage=()=>{if(!selected)return;const group=groupNativeSessions(items).find(g=>[g.latest,...g.history].some(row=>key(row)===key(selected)));if(group){const chain=[group.latest,...group.history];timeline.setOlder(selected,chain.slice(chain.findIndex(row=>key(row)===key(selected))+1));}};
   // Like the group chat: reopen the session viewed last in this tab; only a settled list with nothing remembered falls
@@ -531,7 +533,7 @@ export function createNativeSessionUI({api,documentPreview,getData,onModeChange,
   const autoSelect=(settled=false)=>{if(selected||dialog.open||!items.length||ticket!==version)return;
    let wanted=null;try{wanted=sessionStorage.getItem(SELECTION_KEY);}catch{}
    // A share link shows only its own session, never the top row in its place.
-   const next=visit?items.find(item=>nativeId(item)===visit.sessionId):(wanted&&items.find(item=>key(item)===wanted))||(settled&&!share?listOrder.ordered(groupNativeSessions(items),group=>group.id.startsWith('conversation:')?group.id:key(group.latest))[0]?.latest:null);
+   const next=(wanted&&items.find(item=>key(item)===wanted))||(settled&&!share?listOrder.ordered(groupNativeSessions(items),group=>group.id.startsWith('conversation:')?group.id:key(group.latest))[0]?.latest:null);
    if(next)void read(next);};
   if(fromListCopy){fromListCopy=false;autoSelect();}
   // 首次先显示 Home 保存的目录；不等待远端，也不把预览当成新鲜的历史核验。
@@ -539,14 +541,14 @@ export function createNativeSessionUI({api,documentPreview,getData,onModeChange,
    await Promise.all(jobs.map(async job=>{try{
     const result=await api(`${endpoint(job.nodeId)}?${new URLSearchParams({runtime:job.runtime,scope:job.scope,cached:'1'})}`);
     if(ticket!==version||!active()||result.cached!==true)return;
-    previous.push(...rowsOf(result.items,job));items=ordered(previous);updateLineage();renderList();
+    previous.push(...catalogRows(result.items,job));items=ordered(previous);updateLineage();renderList();
    }catch{/* Worker refresh below reports authoritative errors; existing rows stay visible. */}}));
    if(ticket!==version||!active())return;
   }
-  await Promise.all(Array.from({length:Math.min(2,jobs.length)},async()=>{while(index<jobs.length&&ticket===version&&active()){const job=jobs[index++];try{const result=await readNativeSessionPages((offset,revision)=>api(`${endpoint(job.nodeId)}?${new URLSearchParams({runtime:job.runtime,scope:job.scope,offset:String(offset),revision})}`),()=>ticket===version&&active());if(ticket!==version||!active())return;results.push(...rowsOf(result.items,job));partial||=result.partial;items=ordered([...previous,...results]);updateLineage();renderList();autoSelect();}catch(e){failedJobs.push(job);errors.push(`${workerName(job.nodeId)}: ${t(e.message)}`);}}}));
+  await Promise.all(Array.from({length:Math.min(2,jobs.length)},async()=>{while(index<jobs.length&&ticket===version&&active()){const job=jobs[index++];try{const result=await readNativeSessionPages((offset,revision)=>api(`${endpoint(job.nodeId)}?${new URLSearchParams({runtime:job.runtime,scope:job.scope,offset:String(offset),revision})}`),()=>ticket===version&&active());if(ticket!==version||!active())return;results.push(...catalogRows(result.items,job));partial||=result.partial;items=ordered([...previous,...results]);updateLineage();renderList();autoSelect();}catch(e){failedJobs.push(job);errors.push(`${workerName(job.nodeId)}: ${t(e.message)}`);}}}));
   if(ticket!==version||!active())return;loading=false;
   results.push(...items.filter(item=>owned(item)&&failedJobs.some(job=>matchesJob(item,job))&&!results.some(r=>key(r)===key(item))));
-  items=ordered(results);
+  items=ordered(results);if(visit&&!items.some(visiting))visit=null;
   // A complete list is what the next opening starts from; an unchanged one is not written again.
   if(!errors.length&&!partial){const copy=items.filter(listed).slice(0,400),signature=`${copyName}\n${JSON.stringify(copy.map(item=>[key(item),item.modifiedAt,item.title,item.status]))}`;
    if(signature!==listCopySaved){listCopySaved=signature;void bootWrite(copyName,copy);}}
@@ -667,7 +669,7 @@ export function createNativeSessionUI({api,documentPreview,getData,onModeChange,
  /** Opening a session's history shows the top bar; quiet re-reads of the one on screen do not. */
  function read(item,options={}){return options.quiet?readDetail(item,options):trackLoading(readDetail(item,options));}
  async function readDetail(item,{quiet=false}={}){
-  if(visit&&!quiet&&nativeId(item)!==visit.sessionId){visit=null;items=items.filter(listed);}
+  if(visit&&!quiet&&!visiting(item)){visit=null;items=items.filter(listed);}
   if(item.conversationBinding){const group=groupNativeSessions(items).find(g=>g.id===`conversation:${item.conversationBinding.id}`);if(group)item=group.latest;}
   const ticket=++detailVersion;historyLoading={key:key(item),sessionId:nativeId(item),ticket};selected=item;try{sessionStorage.setItem(SELECTION_KEY,key(item));}catch{}rememberPlace();renderTitle();renderList();
   const group=groupNativeSessions(items).find(g=>[g.latest,...g.history].some(row=>key(row)===key(item))),chain=group?[group.latest,...group.history]:[item];
@@ -1674,14 +1676,26 @@ const hasProcess=turn=>{const rows=processRows(turn);return rows.some(r=>r.kind=
   const find=()=>items.find(item=>item.nodeId===nodeId&&item.runtime===runtime&&(sessionId?nativeId(item)===sessionId:item.entryId===entryId)),until=async done=>{while(loading&&!done())await new Promise(resolve=>setTimeout(resolve,100));};
   // What the person picks while this waits stays.
   const at=()=>selected&&key(selected),before=at(),moved=()=>before&&at()&&at()!==before;
-  // The list shown does not have it: ask its device for it at once instead of waiting for every other one.
   if(!find())await until(()=>items.length);
-  const mine=find()?null:{nodeId,runtime,sessionId};
-  if(mine){visit=sessionId?mine:null;void load();}
-  await until(()=>find()||moved());
-  if(!active()||moved()||mine&&sessionId&&visit!==mine)return;
-  if(!find()){visit=null;throw Error('Session is not registered with Workbench');}
-  await read(find());
+  // The list does not have it: what is open stays until its own device, or Home's saved copy, has named it.
+  let rows=[];
+  if(!find()&&sessionId)rows=await lookUp({nodeId,runtime,sessionId});
+  else if(!find()){void load();await until(()=>find()||moved());}
+  if(!active()||moved())return;
+  if(!find()&&rows.length){visit={nodeId,runtime,sessionId};items=ordered([...items,...rows]);}
+  if(!find())throw Error('Session is not registered with Workbench');
+  const opened=read(find());
+  // A list read already running started without it.
+  if(rows.length)void load();
+  await opened;
+ }
+ /** One session with its older parts, from the catalogues of its device; Home's saved copy answers first. */
+ async function lookUp({nodeId,runtime,sessionId}){
+  const url=(scope,more)=>`${endpoint(nodeId)}?${new URLSearchParams({runtime,scope,...more})}`;let failed=null;
+  const read=async list=>(await Promise.all(['all','group'].map(async scope=>{try{return catalogRows((await list(scope)).items,{nodeId,visit:sessionId});}catch(error){failed=error;return [];}}))).flat();
+  const saved=getData().capabilities?.nativeCatalogCache===1?await read(scope=>api(url(scope,{cached:'1'}))):[];if(saved.length)return saved;
+  failed=null;const rows=await read(scope=>readNativeSessionPages((offset,revision)=>api(url(scope,{offset:String(offset),revision}))));
+  if(!rows.length&&failed)throw failed;return rows;
  }
  mode.addEventListener('keydown',event=>{const index=event.key==='ArrowLeft'||event.key==='Home'?0:event.key==='ArrowRight'||event.key==='End'?1:null;if(index===null)return;event.preventDefault();switches[index].focus();selectMode(switches[index].dataset.mode);});
  const refresh=()=>{takeover.changed();if(active()&&!document.hidden&&!dialog.open&&document.body.dataset.workspaceView!=='settings')void load({quiet:true});};
