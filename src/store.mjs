@@ -60,7 +60,8 @@ export class Store {
     this.file=file;
     if (file !== ':memory:') mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
     this.db = new DatabaseSync(file);
-    this.db.exec(`PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000;
+    // Sorts stay in memory: by default SQLite writes the full rows of every larger sorted read to a temporary file.
+    this.db.exec(`PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000; PRAGMA temp_store=MEMORY;
       CREATE TABLE IF NOT EXISTS records(kind TEXT NOT NULL,id TEXT NOT NULL,data TEXT NOT NULL,PRIMARY KEY(kind,id));
       CREATE TABLE IF NOT EXISTS events(id TEXT PRIMARY KEY,run_id TEXT NOT NULL,seq INTEGER NOT NULL,data TEXT NOT NULL);
       CREATE INDEX IF NOT EXISTS records_metadata_blobs ON records(json_extract(data,'$.projectId'),json_extract(data,'$.namespace')) WHERE kind='sourceSyncBlobs';
@@ -87,6 +88,7 @@ export class Store {
       CREATE INDEX IF NOT EXISTS conversation_task_scope ON records(json_extract(data,'$.projectId'),json_extract(data,'$.conversationId'),json_extract(data,'$.status')) WHERE kind='conversationTasks';
       CREATE INDEX IF NOT EXISTS records_organizer_room ON records(${roomProject},${roomConversation}) WHERE ${organizerSource};
       CREATE INDEX IF NOT EXISTS records_summary_jobs ON records(json_extract(data,'$.status'),json_extract(data,'$.projectId'),json_extract(data,'$.conversationId')) WHERE kind='summaryJobs';
+      CREATE INDEX IF NOT EXISTS records_kind ON records(kind);
       CREATE INDEX IF NOT EXISTS records_kind_project ON records(kind,json_extract(data,'$.projectId'));
       CREATE INDEX IF NOT EXISTS records_source_command_batch ON records(json_extract(data,'$.projectId'),json_extract(data,'$.batchId')) WHERE kind='sourceSyncCommands';
       CREATE INDEX IF NOT EXISTS records_source_command_pending ON records(json_extract(data,'$.projectId'),json_extract(data,'$.nodeId')) WHERE kind='sourceSyncCommands' AND ${pendingSourceCommand};
