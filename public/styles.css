@@ -3429,7 +3429,7 @@ button.primary, button.secondary, button.danger { min-height: 34px; padding: 0 1
 /* Dialogs, the project form and the settings page: inputs and selects share 36px. */
 body :is(dialog, #project-form-panel, #settings-page) select:not([multiple]):not([size]) { height: 36px; min-height: 36px; line-height: 34px; padding-left: 12px; }
 :is(dialog, #project-form-panel) :is(input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"])):not(.wb-select-search) { height: 36px; padding-inline: 12px; border-radius: 8px; font-size: 13px; }
-#settings-page :is(input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"])):not(dialog *) { height: 36px; padding-inline: 12px; }
+#settings-page :is(input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"])):not(dialog *) { height: 36px; padding-inline: 12px; font-size: 13px; }
 /* Compact places: side-panel model/effort, toolbars. */
 body :is(.native-setting, .run-toolbar) select:not([multiple]):not([size]) { height: 28px; min-height: 28px; padding: 0 24px 0 8px; font-size: 12px; line-height: 26px; border-radius: 8px; background-position: right 7px center; background-size: 12px 12px; }
 /* The popup list matches: 34px options, a 32px search field, a lighter frame. */
@@ -3443,7 +3443,7 @@ body :is(.native-setting, .run-toolbar) select:not([multiple]):not([size]) { hei
   body select:not([multiple]):not([size]) { height: 40px; min-height: 40px; line-height: 38px; font-size: 16px; }
   body :is(dialog, #project-form-panel, #settings-page) select:not([multiple]):not([size]) { height: 40px; min-height: 40px; line-height: 38px; }
   :is(dialog, #project-form-panel) :is(input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"])):not(.wb-select-search) { height: 40px; }
-  #settings-page :is(input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"])):not(dialog *) { height: 40px; }
+  #settings-page :is(input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"])):not(dialog *) { height: 40px; font-size: 16px; }
   body :is(.native-setting, .run-toolbar) select:not([multiple]):not([size]) { height: 34px; min-height: 34px; line-height: 32px; font-size: 14px; }
   .wb-select-option { min-height: 40px; }
 }
@@ -4224,7 +4224,7 @@ dialog.media-lightbox .media-nav-next { right: 10px; }
 #settings-page .settings-row-main > small { display: block; margin-top: 2px; overflow: hidden; color: #7a8191; font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
 #settings-page .settings-row-icon { display: inline-grid; flex: none; place-items: center; width: 20px; height: 20px; color: #7a8191; }
 #settings-page .settings-row-icon svg { width: 20px; height: 20px; }
-#settings-page .settings-row > select { flex: none; width: 220px; }
+#settings-page .settings-row > select { flex: none; width: var(--row-control); }
 #settings-page .settings-list-note { margin: 0; padding: 10px 20px 14px; border-top: 1px solid #eef0f4; color: var(--text-muted); font-size: 12px; line-height: 1.6; }
 #settings-page .platform-memory-filter { display: flex; gap: 8px; padding: 0 20px 12px; }
 #settings-page .platform-memory-filter input { flex: 1 1 auto; min-width: 0; }
@@ -4287,6 +4287,8 @@ dialog.media-lightbox .media-nav-next { right: 10px; }
 @media (max-width: 700px) {
   #settings-page .settings-row { flex-wrap: wrap; gap: 6px 12px; }
   #settings-page .settings-row-label { flex-basis: 100%; }
+  /* A long label wraps beside its switch or button instead of pushing it to the line below. */
+  #settings-page .settings-row-label:has(+ .settings-row-value:empty) { flex: 1 1 0; }
   #settings-page .settings-row > select { width: 100%; }
 }
 #settings-page .settings-list-preview { padding: 12px 20px 14px; border-top: 1px solid #eef0f4; }
@@ -4314,7 +4316,7 @@ dialog.media-lightbox .media-nav-next { right: 10px; }
 #settings-page .settings-switch { flex: 0 0 36px; width: 36px; min-width: 36px; height: 20px; }
 #settings-page .settings-switch input[type="checkbox"] { width: 100%; height: 100%; }
 #settings-page .settings-row-value .connection-note { margin: 0; padding: 0; color: inherit; font-size: 14px; line-height: 1.5; background: none; border: 0; }
-#settings-page .settings-row-label:has(+ .settings-row-value:empty) { flex: 1 1 auto; }
+@media (min-width: 701px) { #settings-page .settings-row-label:has(+ .settings-row-value:empty) { flex: 1 1 auto; } }
 #settings-page .settings-row-label + .settings-row-value:empty { display: none; }
 #settings-page .settings-list-note:empty { display: none; }
 #settings-page :is(#project-panel-sync, #project-panel-history) > .settings-block { width: 100%; max-width: none; box-sizing: border-box; }
@@ -4822,9 +4824,15 @@ body[data-workspace-view="settings"] #native-session-content { display: none; }
 :is(.form-actions, .native-session-actions, .native-picker-actions, .dialog-actions) { gap: 8px; }
 :is(.form-actions, .native-session-actions, .native-picker-actions, .dialog-actions) > :is(.primary, .danger) { order: 1; }
 
-/* Settings rows: the control sits at the right edge, a text field like a switch. */
+/* Settings rows: the control sits at the right edge, a text field like a switch; every field and choice has the same width,
+   so that they line up on the left as well. What a text field does not need is the label's. */
+#settings-page { --row-control: 280px; }
+@media (min-width: 701px) {
+  #settings-page .settings-row:not(.assistant-wechat-login) > .settings-row-label:has(+ .settings-row-value > input) { flex: 1 1 auto; }
+  #settings-page .settings-row:not(.assistant-wechat-login) > .settings-row-value:has(> input) { flex: 0 0 var(--row-control); }
+}
 #settings-page .settings-row-value:has(> input) { flex-wrap: wrap; justify-content: flex-end; overflow: visible; }
-#settings-page .settings-row-value > input { flex: 0 1 280px; }
+#settings-page .settings-row-value > input { flex: 0 1 var(--row-control); }
 #settings-page .settings-row-value:has(> .settings-segmented) { justify-content: flex-end; }
 #settings-page .settings-row-value > .settings-chip + button { margin-left: auto; }
 @media (max-width: 700px) {
@@ -4989,7 +4997,7 @@ body[data-assistant][data-navigation-mode="groups"] :is(#add-role-sidebar, #conn
 #settings-page .assistant-wechat-login .settings-row-value { justify-content: flex-start; }
 #assistant-wechat-qr { width: 188px; height: 188px; padding: 8px; border: 1px solid #e6e8ef; border-radius: 12px; background: #fff; }
 #assistant-wechat-qr.is-scanned { opacity: .35; }
-#settings-page #assistant-wechat-code { flex: none; width: 220px; letter-spacing: .12em; }
+#settings-page #assistant-wechat-code { flex: none; width: var(--row-control); letter-spacing: .12em; }
 /* The user's words passed on by the assistant: a small headset after the name. */
 .chat-relay { display: inline-flex; margin-left: 5px; vertical-align: -2px; color: #4f5bce; }
 .chat-relay svg { width: 14px; height: 14px; stroke-width: 2.2; }
