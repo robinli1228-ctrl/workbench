@@ -5,7 +5,7 @@ import { DEVICE_ACCESS_LEVELS, deviceAccessFor, normalizeDeviceAccess } from './
 import OpenCC from 'opencc-js';
 import { roleResponsibility } from './role-definition.mjs';
 import { nativeTurnRows } from './native-turns.mjs';
-import { originOf, pageScript, relayId } from './assistant-matters.mjs';
+import { originOf, pageScript, relayId, timerView } from './assistant-matters.mjs';
 
 /**
  * What the assistant does for the user in other chats and sessions, and the settings it changes when the user says so.
@@ -130,7 +130,7 @@ export class AssistantActions {
     const { project, chat, role, timer, session, ...change } = input;
     if (!Object.keys(change).length) throw new Error(tr('assistantActions.setUsage'));
     // A new session may be kept in a project's folder.
-    if ([role, timer, session].filter(value => value !== undefined).length > 1 || session !== undefined && (project !== undefined && change.create !== true || chat !== undefined) || timer !== undefined && chat !== undefined) throw new Error(tr('assistantActions.oneTarget'));
+    if ([role, timer, session].filter(value => value !== undefined).length > 1 || session !== undefined && (project !== undefined && change.create !== true || chat !== undefined) || timer !== undefined && chat !== undefined && change.create !== true) throw new Error(tr('assistantActions.oneTarget'));
     if (['open', 'create'].some(key => change[key] !== undefined && change[key] !== true)) throw new Error(tr('assistantActions.setUsage'));
     for (const key of ['name', 'title', 'notes', 'instructions', 'responsibility', 'rule']) if (typeof change[key] === 'string') change[key] = await pageScript(change[key]);
     const allowed = names => { const extra = Object.keys(change).filter(key => !names.includes(key)); if (extra.length) throw new Error(tr('assistantActions.unknownField', { fields: extra.join(', '), names: names.join(', ') })); };
@@ -142,7 +142,11 @@ export class AssistantActions {
     const owner = this.#project(project);
     if (role !== undefined && change.create) { allowed(['create', 'device', 'cli', 'model', 'effort', 'permission', 'instructions', 'responsibility']); return this.#createRole(owner, await pageScript(role), change); }
     if (role !== undefined) { allowed(['model', 'effort', 'fast', 'device', 'permission', 'enabled', 'name', 'instructions', 'responsibility', 'archive', 'inherit']); return this.#setRole(owner, chat, this.#role(owner, role, change.archive !== undefined), change); }
-    if (timer !== undefined) { allowed(['enabled', 'delete', 'run']); return this.#setTimer(owner, timer, change); }
+    if (timer !== undefined) {
+      const words = ['for', 'text', 'type', 'time', 'timezone', 'weekday', 'intervalMinutes', 'onceAt'];
+      if (change.create) { allowed(['create', ...words]); return this.#createTimer(owner, chat, await this.#title(timer, 80), change); }
+      allowed(['name', ...words, 'enabled', 'delete', 'run']); return this.#setTimer(owner, timer, change);
+    }
     if (chat !== undefined && change.create) { allowed(['create', 'text', 'open']); return this.#createChat(run, owner, await this.#title(chat, 80), change); }
     if (change.open) { allowed(['open']); const target = this.#chat(owner, chat); return { project: owner.name, chat: target.title, ...await this.#open({ projectId: owner.id, conversationId: target.id }) }; }
     if (chat !== undefined) { allowed(['title', 'notes', 'followup']); return this.#setChat(owner, this.#chat(owner, chat), change); }
@@ -349,7 +353,22 @@ export class AssistantActions {
     const role = this.db.listProject('roles', project.id).find(r => !r.archivedAt && r.name === String(name).trim());
     return { project: project.name, created: role ? this.#roleView(role) : name };
   }
+  /** A scheduled job for a role of the project, its manager unless the user named another. */
+  async #createTimer(project, chatName, name, { create: _create, for: role, text, ...schedule }) {
+    const chat = this.#chat(project, chatName), jobs = () => this.db.listProject('scheduledJobs', project.id).filter(j => conversationIdOf(j) === chat.id);
+    this.#unused('timer', jobs(), name, j => j.name);
+    await this.api('POST', `/api/projects/${seg(project.id)}/scheduled-jobs`, { conversationId: chat.id, name, description: await pageScript(text), roleId: role === undefined ? project.supervisorRoleId : this.#role(project, role).id, schedule });
+    return { project: project.name, chat: chat.title, created: timerView(this.db, jobs().find(j => j.name === name)) };
+  }
+  async #changeTimer(project, job, { name = job.name, for: role, text, ...schedule }) {
+    const before = timerView(this.db, job);
+    await this.api('POST', `/api/projects/${seg(project.id)}/scheduled-jobs`, { id: job.id, revision: job.revision, conversationId: conversationIdOf(job), name, description: text === undefined ? job.description : await pageScript(text),
+      roleId: role === undefined ? job.roleId : this.#role(project, role).id, jobType: job.jobType, schedule: { ...job.schedule, ...schedule } });
+    return { project: project.name, timer: job.name, ...this.#changes(before, timerView(this.db, this.db.get('scheduledJobs', job.id))) };
+  }
   async #setTimer(project, id, change) {
+    const orders = ['enabled', 'delete', 'run'].filter(key => change[key] !== undefined);
+    if (!orders.length) return this.#changeTimer(project, this.#one('timer', this.db.listProject('scheduledJobs', project.id), id, j => j.name || j.id), change);
     if (Object.keys(change).length !== 1) throw new Error(tr('assistantActions.setUsage'));
     const { enabled, delete: remove, run } = change, job = this.#one('timer', this.db.listProject('scheduledJobs', project.id), id, j => j.name || j.id, remove !== undefined), base = `/api/projects/${seg(project.id)}/scheduled-jobs/${seg(job.id)}`, target = { conversationId: conversationIdOf(job), revision: job.revision };
     if (remove === true) { await this.api('POST', `${base}/delete`, target); return { project: project.name, timer: job.name || job.id, deleted: true }; }

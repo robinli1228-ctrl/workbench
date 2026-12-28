@@ -29,6 +29,27 @@ export function continuedRun(db, message) {
   const job = db.get('scheduledJobs', message.scheduledJobId);
   return (job || db.listProject('scheduledOccurrences', message.projectId).find(item => item.messageId === message.id))?.autoContinue?.runId || null;
 }
+/** What a scheduled task answers when there is nothing worth a message, in either Chinese script or English. */
+export const nothingToTell = text => /^[\s*_`"'\u201c\u300c]*(?:[\u65e0\u7121]\u9700\u901a\u77e5|nothing to tell)[\s*_`"'\u201d\u300d.!\u3002\uff01]*$/i.test(String(text || ''));
+/** A scheduled job as the assistant names it: what is asked of whom, and when. */
+export function timerView(db, { projectId, conversationId, name, roleId, description, jobType, schedule: { anchorAt: _anchor, nodeId: _node, cwd: _cwd, ...schedule } = {}, enabled, nextRunAt }) {
+  return { name, chat: conversationId && conversationId !== projectId ? db.get('groupConversations', conversationId)?.title : undefined, for: db.get('roles', roleId)?.name || null, text: description || '',
+    ...(jobType === 'monitor' ? { progressCheck: true } : {}), ...schedule, enabled: enabled !== false, nextRunAt: nextRunAt || null };
+}
+/** The turns of a scheduled task that `run` belongs to, itself first: a quota pause splits one into several. Null for any other turn. */
+export function timedRuns(db, run) {
+  const ids = [];
+  for (let item = run; item && !ids.includes(item.id); ) {
+    ids.push(item.id);
+    const source = db.get('roomMessages', item.sourceMessageId || ''); if (!source?.scheduledJobId) return null;
+    const before = continuedRun(db, source); if (!before) return ids;
+    item = db.get('runs', before);
+  }
+  return null;
+}
+/** Whether the user added words of their own to one of these turns while it ran. */
+export const joinedByUser = (db, projectId, ids) => db.listProject('tasks', projectId).some(task => ids.includes(task.mergedIntoRunId) && !task.scheduledJobId);
+
 /** The instruction of the user a turn goes back to, through the platform's own links; null for work nobody asked for here. */
 export function originOf(db, record) {
   const pending = [record], seen = new Set();
@@ -48,6 +69,9 @@ export function originOf(db, record) {
   }
   return null;
 }
+
+/** What becomes of the reply when a scheduled task started the turn. */
+export const timedLine = (db, source) => timedRuns(db, { id: null, sourceMessageId: source.id }) ? tr('assistantReports.timed') : null;
 
 /** What became of files since the assistant's last turn ended: it was told of none of it, and the user may mean one. */
 export function fileLines(messages, lastRun) {

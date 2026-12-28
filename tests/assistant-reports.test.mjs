@@ -6,9 +6,10 @@ import { Store } from '../src/store.mjs';
 import { Rooms } from '../src/rooms.mjs';
 import { NativeTurnsHome } from '../src/native-turns.mjs';
 import { PlatformAssistant } from '../src/platform-assistant.mjs';
-import { ASSISTANT_PROJECT_ID, ASSISTANT_ROLE_ID, matterLines, originOf } from '../src/assistant-matters.mjs';
+import { ASSISTANT_PROJECT_ID, ASSISTANT_ROLE_ID, matterLines, originOf, timedLine } from '../src/assistant-matters.mjs';
 import { AssistantReports, mark, parseChoices, wechatText } from '../src/assistant-reports.mjs';
 import { RoleSteering } from '../src/role-steering.mjs';
+import { ScheduledJobs } from '../src/scheduled-jobs.mjs';
 import { PushNotifications } from '../src/push-notifications.mjs';
 import { assistantCallInput } from '../src/wb-cli.mjs';
 
@@ -511,4 +512,71 @@ test('phone notifications leave to the assistant what it tells, and only while W
   for (const bad of [{ minutes: 7 }, { summary: '25:00' }, { answers: 1 }, { other: true }]) assert.throws(() => e.reports.saveTell(bad));
   assert.deepEqual(e.reports.saveTell({ minutes: 0, summary: '' }), { answers: false, failures: true, minutes: 0, summary: '' });
   assert.equal(mark(20) + mark(21), '\u2473(21)');
+});
+
+test('a scheduled task reaches WeChat when there is something to tell, and says nothing otherwise', async () => {
+  const e = await env(), timed = (text, extra = {}) => e.ask(ASSISTANT_PROJECT_ID, text, { scheduledJobId: 'mail', ...extra });
+  await e.pass(3);
+  e.reply(timed('look at the mail'), 'Anna asks for the contract by noon'); await e.pass(3);
+  assert.deepEqual(e.sent.map(item => item.text), ['Anna asks for the contract by noon']);
+  for (const nothing of ['\u65e0\u9700\u901a\u77e5', '\u7121\u9700\u901a\u77e5\u3002', '**\u65e0\u9700\u901a\u77e5**', 'Nothing to tell.']) {
+    const run = e.reply(timed('look at the mail'), nothing); await e.pass(3); assert.equal(e.sent.length, 1, nothing);
+    e.bound = false; assert.equal(e.reports.covers({ kind: 'reply', projectId: ASSISTANT_PROJECT_ID, run }), true, 'no phone notification either'); e.bound = true;
+  }
+  // Only the bare answer is silent, only for a scheduled task, and a failure is always told.
+  e.reply(timed('look at the mail'), '\u65e0\u9700\u901a\u77e5\u8d22\u52a1\uff0c\u5df2\u7ecf\u4ed8\u6b3e'); await e.pass(3); assert.equal(e.sent.length, 2);
+  e.reply(e.ask(ASSISTANT_PROJECT_ID, 'what do you answer then?', { via: 'wechat' }), 'Nothing to tell'); await e.pass(3); assert.equal(e.sent.length, 3);
+  e.reply(timed('look at the mail'), 'Nothing to tell', { status: 'failed' }); await e.pass(3); assert.equal(e.sent.length, 4);
+  // Words the user added to the turn are answered by its reply.
+  const joined = timed('look at the mail'), added = e.ask(ASSISTANT_PROJECT_ID, 'and the weather?', { via: 'wechat' });
+  e.db.put('tasks', { ...e.db.get('tasks', added.taskIds[0]), status: 'completed', mergedIntoRunId: 'joined' });
+  e.reply(joined, 'Nothing to tell', { runId: 'joined' }); await e.pass(3); assert.equal(e.sent.length, 5);
+  // Continued after a quota pause it is the same task still; words added before the pause are owed an answer after it.
+  const go = (id, runId) => { e.db.put('scheduledOccurrences', { id: `o-${id}`, projectId: ASSISTANT_PROJECT_ID, messageId: id, autoContinue: { runId } }); return timed('go on', { clientMessageId: id, scheduledJobId: 'gone' }); };
+  e.reply(timed('look at the mail'), 'quota', { status: 'failed', runId: 'paused' }); await e.pass(3); const before = e.sent.length;
+  const on = go('timer-on-1', 'paused'); assert.match(timedLine(e.db, on), /Nothing to tell/);
+  e.reply(on, 'Nothing to tell'); await e.pass(3); assert.equal(e.sent.length, before);
+  e.reply(go('timer-on-2', 'joined'), 'Nothing to tell'); await e.pass(3); assert.equal(e.sent.length, before + 1);
+  e.reply(e.ask(ASSISTANT_PROJECT_ID, 'the weather?', { via: 'wechat' }), 'quota', { status: 'failed', runId: 'asked' }); await e.pass(3);
+  const answer = go('timer-on-3', 'asked'); assert.equal(timedLine(e.db, answer), null); e.reply(answer, 'Nothing to tell'); await e.pass(3); assert.equal(e.sent.length, before + 3, 'what the user asked is answered in any case');
+});
+
+test('a bare letter still answers the last question when a scheduled task found nothing meanwhile', async () => {
+  const task = async (reply, seconds) => {
+    const e = await env(); e.card('q1', 'p1', [keep]); await e.pass(3); await e.pass(9); assert.equal(e.sent.length, 1);
+    const message = e.ask(ASSISTANT_PROJECT_ID, 'look at the mail', { scheduledJobId: 'mail' }); if (reply) { e.clock += seconds * 1000; e.reply(message, reply); await e.pass(3); }
+    await e.say('B'); return e.answered.length;
+  };
+  assert.equal(await task(null), 1, 'the task runs'); assert.equal(await task('Nothing to tell', 5), 1, 'it was silent'); assert.equal(await task('Shall I take A or B?', 5), 0, 'it said something of its own');
+});
+
+test('a reply that comes before the first scan is not lost', async () => {
+  const e = await env(); e.db.remove('assistantReports', 'state');
+  const reports = new AssistantReports({ db: e.db, rooms: e.rooms, channel: e.channel, online: () => true, log: { error(...text) { throw new Error(text.join(' ')); } } });
+  e.reply(e.ask(ASSISTANT_PROJECT_ID, 'hi', { via: 'wechat' }), 'Hello'); reports.tick(); await reports.sending;
+  assert.deepEqual(e.sent.map(item => item.text), ['Hello']);
+});
+
+test('the assistant sends a WeChat message by itself, and its last reply goes out as well unless it says there is nothing more', async () => {
+  const e = await env(), message = e.ask(ASSISTANT_PROJECT_ID, 'watch the order', { scheduledJobId: 'order' }), run = { id: 'watch', sourceMessageId: message.id };
+  assert.deepEqual(await e.reports.tellUser(run, '**Paid** at 9:12'), { sent: true }); assert.equal(e.sent.at(-1).text, 'Paid at 9:12');
+  assert.deepEqual(await e.reports.tellUser(run, '**Paid** at 9:12'), { sent: true }); assert.equal(e.sent.length, 1, 'the same words once more are the message sent already');
+  assert.equal(e.db.get('roomMessages', e.sent[0].ref).text, '**Paid** at 9:12', 'the conversation keeps it');
+  e.reply(message, 'It ships tomorrow', { runId: 'watch' }); await e.pass(3); assert.equal(e.sent.at(-1).text, 'It ships tomorrow');
+  const next = e.ask(ASSISTANT_PROJECT_ID, 'watch the order', { scheduledJobId: 'order' }); await e.reports.tellUser({ id: 'again', sourceMessageId: next.id }, 'Shipped'); e.reply(next, 'Nothing to tell', { runId: 'again' }); await e.pass(3); assert.deepEqual(e.sent.slice(2).map(item => item.text), ['Shipped']);
+  // Refused: the phone shows it, and it goes out again when the user writes.
+  e.deliver = false; const refused = await e.reports.tellUser({ id: 'later' }, 'Delivered'); assert.equal(refused.sent, false); assert.match(refused.note, /do not send it again/); assert.equal(e.notified.at(-1).text, 'Delivered');
+  e.deliver = true; await e.say('hello'); assert.equal(e.sent.at(-1).text, 'Delivered');
+  await assert.rejects(e.reports.tellUser({ id: 'x' }, '  '), /Usage/); e.bound = false; await assert.rejects(e.reports.tellUser({ id: 'x' }, 'hi'), /not connected/);
+  assert.deepEqual(assistantCallInput(['--wechat', '--text', 'hi']), { wechat: true, text: 'hi' });
+  for (const bad of [['--wechat'], ['--wechat', '--project', 'TMS', '--text', 'x'], ['--wechat', '--own', '--text', 'x'], ['--wechat', '--stop']]) assert.throws(() => assistantCallInput(bad));
+});
+
+test('a turn a scheduled task started knows it, and the task is not offered for deletion', async () => {
+  const e = await env(), jobs = new ScheduledJobs(e.db, e.rooms, { clock: () => new Date() });
+  const job = jobs.save(ASSISTANT_PROJECT_ID, { name: 'Mail', description: 'Tell me about mail that needs an answer', roleId: ASSISTANT_ROLE_ID, schedule: { type: 'daily', time: '08:00', timezone: 'UTC' } });
+  jobs.runNow(ASSISTANT_PROJECT_ID, job.id);
+  const message = e.db.list('roomMessages').find(m => m.scheduledJobId === job.id);
+  assert.equal(message.text, 'Scheduled task "Mail": Tell me about mail that needs an answer');
+  assert.match(timedLine(e.db, message), /Nothing to tell/); assert.equal(timedLine(e.db, e.ask(ASSISTANT_PROJECT_ID, 'hi')), null);
 });

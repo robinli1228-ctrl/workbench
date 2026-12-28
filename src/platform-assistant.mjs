@@ -8,7 +8,7 @@ import { roleResponsibility } from './role-definition.mjs';
 import { deviceAccessFor } from './device-access.mjs';
 import { History, searchScope } from './history.mjs';
 import { tr } from './i18n.mjs';
-import { ASSISTANT_PROJECT_ID, ASSISTANT_ROLE_ID } from './assistant-matters.mjs';
+import { ASSISTANT_PROJECT_ID, ASSISTANT_ROLE_ID, timerView } from './assistant-matters.mjs';
 
 /**
  * The assistant: one role above all projects that looks things up for the user and advises, in one conversation pinned on
@@ -195,7 +195,7 @@ export class PlatformAssistant {
       access: this.db.list('workers').map(w => ({ device: w.name || w.id, ...deviceAccessFor(project, w.id) })),
       allowConcurrentWrites: project.allowConcurrentWrites === true,
       chats: this.#chats(project.id).map(c => { const notes = conversationNotes(this.db, project.id, c.id); return { title: c.title, id: c.id, ...(notes.inherit ? {} : { notes: notes.description }) }; }),
-      timers: this.db.listProject('scheduledJobs', project.id).map(j => ({ id: j.id, name: j.name || one(j.text, 60), enabled: j.enabled !== false, nextRunAt: j.nextRunAt || null })) };
+      timers: this.db.listProject('scheduledJobs', project.id).map(j => ({ id: j.id, ...timerView(this.db, j) })) };
   }
   #deviceDetail(worker) {
     return { name: worker.name || worker.id, id: worker.id, online: this.online(worker.id), system: worker.platform || null, version: worker.version || worker.softwareVersion?.commit || null, workspaceRoot: worker.workspaceRoot || null, clis: this.#clis(worker),

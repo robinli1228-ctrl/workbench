@@ -5,7 +5,7 @@ import { cliUnavailable } from './cli-availability.mjs';
 import { reservedTerminalSlots } from './device-capacity.mjs';
 import { plainLine } from './push-notifications.mjs';
 import { ATTACHMENT_COUNT } from './attachments.mjs';
-import { ASSISTANT_PROJECT_ID, ASSISTANT_ROLE_ID, FILE_NOTICE, MATTERS, continuedRun, originOf, pageScript, relayId } from './assistant-matters.mjs';
+import { ASSISTANT_PROJECT_ID, ASSISTANT_ROLE_ID, FILE_NOTICE, MATTERS, continuedRun, joinedByUser, nothingToTell, originOf, pageScript, relayId, timedRuns } from './assistant-matters.mjs';
 
 /**
  * What the assistant tells the user without being asked, and how an answer finds its way back.
@@ -77,6 +77,8 @@ export class AssistantReports {
     change = () => {}, schedule = () => {}, now = () => new Date(), log = console }) {
     Object.assign(this, { db, rooms, channel, online, watched, notify, sessionTitle, sessionQuestions, answers, sendToSession, stopItem, rules, saveMedia, change, schedule, now, log });
     this.origins = new Map(); this.sending = null; this.items = null; this.broken = false;
+    // From the first moment on: a reply that comes before the first tick is news too.
+    if (!db.get(STATE, 'state')) db.put(STATE, this.#state());
   }
 
   // --- Settings and state ----------------------------------------------------------------------------------------------
@@ -334,7 +336,28 @@ export class AssistantReports {
       }
       // Told in the fixed form already when the turn took too long.
       if (items.length) state.outbox.push({ id: m.id, kind: 'reply' });
-    } else if (this.#toWechat(run)) state.outbox.push({ id: m.id, kind: 'reply' });
+    } else if (this.#toWechat(run) && !this.#unsaid(run)) state.outbox.push({ id: m.id, kind: 'reply' });
+  }
+  /** The reply of a scheduled task that stays on the page: nothing was worth a message. What the user wrote into the turn gets its answer all the same. */
+  #unsaid(run) {
+    if (run?.status !== 'succeeded' || !nothingToTell(run.result)) return false;
+    const ids = timedRuns(this.db, run); return Boolean(ids) && !joinedByUser(this.db, run.projectId, ids);
+  }
+  /** What the assistant said after an item was told. Files that arrived, a scheduled task that began and one that found nothing are none of it. */
+  #saidSince(m) {
+    return this.db.conversationMessages(ASSISTANT_PROJECT_ID, ASSISTANT_PROJECT_ID, { from: m.noticeId }).filter(item => item.id !== m.noticeId && item.visibility !== 'internal' && item.about !== FILE_NOTICE
+      && !item.scheduledJobId && !(item.id === `result-${item.runId}` && this.#unsaid(this.db.get('runs', item.runId))));
+  }
+  /** wb call --wechat: words of the assistant for the user's phone, at once and from any turn; its conversation keeps them. */
+  async tellUser(run, text) {
+    const words = await pageScript(String(text || '').trim()); if (!words || words.length > 12000) throw new Error(tr('assistantReports.relayUsage'));
+    if (!this.active()) throw new Error(tr('assistantReports.unbound'));
+    const id = relayId(this.db, [run.id, 'wechat', words]);
+    if (!this.db.get('roomMessages', id)) { const state = this.#state(); this.#say(state, id, words, 'reply'); this.db.put(STATE, state); this.change(); }
+    // One more pass when a send was already on its way as this one was added.
+    await this.#send(); if (this.#state().outbox.some(item => item.id === id && !item.failed)) await this.#send();
+    const left = this.#state().outbox.find(item => item.id === id);
+    return left ? { sent: false, note: tr('assistantReports.notTaken') } : { sent: true };
   }
   /** Asked in WeChat, or by a timer the user set in this conversation: not what was asked on the page. */
   #toWechat(run) {
@@ -353,6 +376,7 @@ export class AssistantReports {
   }
   /** Whether the phone notifications leave an event to the assistant. */
   covers({ kind, projectId, run }) {
+    if (projectId === ASSISTANT_PROJECT_ID && run && kind === 'reply' && this.#unsaid(run)) return true;
     if (!this.active() || this.broken) return false;
     const tell = this.tell();
     if (projectId === ASSISTANT_PROJECT_ID) return Boolean(run && this.#toWechat(run)) || kind === 'answer' && tell.answers;
@@ -479,9 +503,7 @@ export class AssistantReports {
         // A bare letter answers the only open question, and only while that is the last thing the assistant said.
         if (quote) return null;
         targets = questions.filter(m => m.status === 'waiting');
-        // A file that arrived meanwhile is nothing the assistant said.
-        const last = this.db.latestConversationMessageId(ASSISTANT_PROJECT_ID, ASSISTANT_PROJECT_ID, { visibleOnly: true, except: FILE_NOTICE }), said = this.db.get('roomMessages', last || '')?.createdAt || '';
-        if (!targets.some(m => seen(m) && (m.noticeId === last || isOwn(m) && said <= m.toldAt))) return null;
+        if (!targets.some(m => seen(m) && !this.#saidSince(m).some(item => !isOwn(m) || item.createdAt > m.toldAt))) return null;
       }
       const open = targets.filter(m => m.status === 'waiting');
       if (open.length > 1) { said.push(tr('assistantReports.which', { marks: open.map(m => `${mark(m.number)} ${m.where}`).join('\n'), example: `${open[0].number}${letters[0]}` })); continue; }

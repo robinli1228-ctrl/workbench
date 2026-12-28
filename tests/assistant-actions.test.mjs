@@ -11,6 +11,7 @@ import { ProactiveFollowup } from '../src/proactive-followup.mjs';
 import { AssistantActions } from '../src/assistant-actions.mjs';
 import { assistantCallInput, setupChange } from '../src/wb-cli.mjs';
 import { turnOrigin } from '../src/run-context.mjs';
+import { ScheduledJobs } from '../src/scheduled-jobs.mjs';
 import { setLanguage } from '../src/i18n.mjs';
 
 function env() {
@@ -48,6 +49,8 @@ function env() {
       db.put('nativeCatalogEntries', { id: b.entryId, nodeId: node, runtime: b.runtime, title: b.title, workspace: b.workspace, sessionId: b.runtime === 'claude' ? 'new-session' : null, status: 'prepared' });
       return db.put('terminalSessions', { id: b.operationId, kind: 'native', catalogEntryId: b.entryId, nodeId: node, status: 'prepared' });
     }],
+    ['POST', /^\/api\/projects\/([^/]+)\/scheduled-jobs$/, ([id], b) => new ScheduledJobs(db, rooms).save(id, b)],
+    ['POST', /^\/api\/projects\/([^/]+)\/scheduled-jobs\/([^/]+)\/toggle$/, ([id, job], b) => new ScheduledJobs(db, rooms).pause(id, job, b.enabled, b.revision)],
     ['POST', /^\/api\/tasks\/([^/]+)\/cancel$/, ([id]) => rooms.cancel(id)],
     ['POST', /^\/api\/runs\/([^/]+)\/stop$/, ([id], b) => calls.stopRun(id, b.commandId).run],
   ];
@@ -158,6 +161,20 @@ test('a setting names one thing, and what cannot be undone names it in full', as
   await assert.rejects(e.actions.set({ project: 'TMS', timer: 'nightly', enabled: false }), /\(j1\).*\(j2\)/); await assert.rejects(e.actions.set({ project: 'TMS', timer: 'Night', delete: true }), /Nightly/);
   await assert.rejects(e.actions.set({ project: 'TMS', timer: 'j1', delete: true, enabled: false }), /Usage/);
   await assert.rejects(e.actions.set({ ...role, cli: 'codex' }), /cli/);
+});
+
+test('a scheduled job of a project is made and changed in words, with only what changes', async () => {
+  const e = env(), job = () => e.db.listProject('scheduledJobs', 'p1')[0];
+  const made = await e.actions.set({ project: 'TMS', timer: 'Nightly', create: true, for: 'dev', text: 'Run the tests and name what fails', type: 'daily', time: '02:30', timezone: 'UTC' });
+  assert.deepEqual([made.chat, made.created.for, made.created.text, made.created.type, made.created.time], ['TMS', 'dev', 'Run the tests and name what fails', 'daily', '02:30']); assert.ok(made.created.nextRunAt);
+  await assert.rejects(e.actions.set({ project: 'TMS', timer: 'nightly', create: true, text: 'x', type: 'interval', intervalMinutes: 30 }), /Nightly|nightly/); assert.equal(e.db.listProject('scheduledJobs', 'p1').length, 1);
+  const moved = await e.actions.set({ project: 'TMS', timer: 'Nightly', time: '03:00' }); assert.deepEqual(moved.changed.time, { from: '02:30', to: '03:00' }); assert.deepEqual(Object.keys(moved.changed).sort(), ['nextRunAt', 'time']);
+  await e.actions.set({ project: 'TMS', timer: 'Nightly', name: 'Tests', for: 'manager', type: 'interval', intervalMinutes: 60 }); assert.deepEqual([job().name, job().roleId, job().schedule.type, job().description], ['Tests', 'boss-p1', 'interval', 'Run the tests and name what fails']);
+  assert.deepEqual((await e.actions.set({ project: 'TMS', timer: 'Tests', enabled: false })).changed, { enabled: { from: true, to: false } });
+  await e.actions.set({ project: 'TMS', timer: 'Tests', text: 'Only the login tests' }); assert.equal(job().enabled, false, 'a paused one stays paused');
+  await e.actions.set({ project: 'TMS', timer: 'Report', create: true, text: 'Say what is open', type: 'once', onceAt: '2099-01-01T09:00:00Z' }); assert.equal(e.db.listProject('scheduledJobs', 'p1').find(j => j.name === 'Report').roleId, 'boss-p1', 'the manager unless the user named a role');
+  for (const bad of [{ timer: 'Tests', create: true, enabled: false }, { timer: 'Tests', time: '09:00', delete: true }, { timer: 'New', create: true, type: 'daily', time: '09:00' }, { timer: 'New', create: true, text: 'x' }, { timer: 'New', create: true, text: 'x', type: 'when', command: 'true' }]) await assert.rejects(e.actions.set({ project: 'TMS', ...bad }));
+  assert.equal(e.db.listProject('scheduledJobs', 'p1').length, 2);
 });
 
 test('model, effort and rights are checked before a role is saved; its instructions do not need its device', async () => {
