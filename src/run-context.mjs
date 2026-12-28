@@ -12,6 +12,20 @@ function excerpt(message,limit) {
     readCommand:`wb history read ${message.id}`,attachments:(message.attachments||[]).map(a=>({id:a.id,name:a.name}))};
 }
 
+/** What came after the organizer's last covered message, without the message that started this turn. */
+const pendingMessages=(messages,covered,sourceMessageId)=>messages.slice((covered?messages.findIndex(message=>message.id===covered):-1)+1).filter(message=>message.id!==sourceMessageId);
+/** The pending messages a turn may quote: the most recent human requests take priority, and a large backlog is browsed through the directory tool. */
+const quotable=pending=>[...pending.filter(m=>m.sender==='human').reverse(),...pending.filter(m=>m.sender!=='human').reverse()].slice(0,100);
+
+/**
+ * A chat's messages for a turn's context. Every message counts, but only the text of those the turn may quote is needed,
+ * so the rest stay as listed (id and sender): a long chat's whole text took longer to read than the turn to start.
+ */
+export function contextMessages(listed,{covered=null,sourceMessageId=null},read) {
+  const quoted=new Set(quotable(pendingMessages(listed,covered,sourceMessageId)).map(message=>message.id));
+  return listed.map(message=>quoted.has(message.id)?read(message.id):message);
+}
+
 /** Pin this turn's instruction and the organizer version; only material with a clear source enters the prompt. */
 export function buildRunContext({run,task,role={},environment={},conversation=null,messages=[],deliveries=[],references=[],completion=null,previousRun=null,organizer=null,receipts=null,conversationTask=null}) {
   const instruction=String(task?.prompt||'');
@@ -23,12 +37,11 @@ export function buildRunContext({run,task,role={},environment={},conversation=nu
   }
   if(conversation?.coveredThroughMessageId && !messages.some(m=>m.id===conversation.coveredThroughMessageId))conversation=null;
   const covered=conversation?.coveredThroughMessageId;
-  const index=covered?messages.findIndex(message=>message.id===covered):-1;
-  const pending=messages.slice(index+1).filter(message=>message.id!==run.sourceMessageId);
+  const pending=pendingMessages(messages,covered,run.sourceMessageId);
   let budget=12000;
   const limits=new Map();
-  // The most recent human requests take priority; a large backlog is browsed through the existing paginated directory tool so the command cannot exceed the WebSocket payload limit.
-  for(const message of [...pending.filter(m=>m.sender==='human').reverse(),...pending.filter(m=>m.sender!=='human').reverse()].slice(0,100)) {
+  // Bounded, so the command cannot exceed the WebSocket payload limit.
+  for(const message of quotable(pending)) {
     const length=Math.min(String(message.text||'').length,1000,budget);limits.set(message.id,length);budget-=length;
   }
   const uncovered=pending.filter(message=>limits.has(message.id)).map(message=>excerpt(message,limits.get(message.id)||0));

@@ -343,7 +343,7 @@ export class RoleCalls {
       if(request.sourceSyncBatchId||request.waitingReason==='review_isolation')continue;
       const delivery=request.deliveryId?this.db.get('deliveries',request.deliveryId):null;
       if(delivery&&!['blocked','cancelled'].includes(delivery.status))continue;
-      if(this.db.list('coordinationRequests').some(c=>c.parentRequestId===request.id&&!callTerminal.has(c.status)))continue;
+      if(this.db.childRequests([request.id]).some(c=>!callTerminal.has(c.status)))continue;
       // The caller learns why, not just that it was cancelled.
       this.cancel(request.id,{reason:tr('roleCalls.deliveryExpired')});
       this.db.put('coordinationRequests',{...this.db.get('coordinationRequests',request.id),cancelReason:'delivery_expired',result:tr('roleCalls.deliveryExpired')});

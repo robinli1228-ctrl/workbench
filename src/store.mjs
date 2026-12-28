@@ -10,8 +10,8 @@ import { projectRepositories,assertProjectReady } from './project-space.mjs';
 import { projectTerminalLock, terminalOwnsProject } from './terminal-resume.mjs';
 import { RoleSessions,taskConversationId } from './role-sessions.mjs';
 import {ConversationTasks} from './conversation-tasks.mjs';
-import { buildRunContext, turnOrigin, turnReferences } from './run-context.mjs';
-import { fileLines, matterLines } from './assistant-matters.mjs';
+import { buildRunContext, contextMessages, turnOrigin, turnReferences } from './run-context.mjs';
+import { FILE_NOTICE, fileLines, matterLines } from './assistant-matters.mjs';
 import { steeringWaitReason,settleGroupSupplement,settleMergedTasks } from './role-steering.mjs';
 import {RoleDiscussions} from './role-discussions.mjs';
 import { tr } from './i18n.mjs';
@@ -36,6 +36,7 @@ const pendingMetadataCleanup = "json_extract(data,'$.detection')='metadata' AND 
 const chatTask = "json_extract(data,'$.origin')='chat' AND json_extract(data,'$.status') IN ('ready','in_progress')";
 const schedulableRequest = "json_extract(data,'$.status') IN ('queued','waiting_call','waiting_delivery')";
 const pendingCallResult = "json_extract(data,'$.status') IN ('running','queued')";
+const discussionWait = "(json_extract(data,'$.status')='waiting_discussion' OR json_extract(data,'$.discussionWait') IS NOT NULL)";
 // Runs whose native driver could still exist. Left out: finished turns whose own driver is recorded as exited with nothing left to
 // track, the same rule as needsGroupCheck in cli-session-recovery.mjs. Anything incomplete or unusual stays in.
 const openDriver = `COALESCE(json_extract(data,'$.status') IN ('succeeded','failed','interrupted') AND json_extract(data,'$.driverState')='exited'
@@ -60,7 +61,8 @@ export class Store {
     this.file=file;
     if (file !== ':memory:') mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
     this.db = new DatabaseSync(file);
-    this.db.exec(`PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000;
+    // Sorts stay in memory: by default SQLite writes the full rows of every larger sorted read to a temporary file.
+    this.db.exec(`PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000; PRAGMA temp_store=MEMORY;
       CREATE TABLE IF NOT EXISTS records(kind TEXT NOT NULL,id TEXT NOT NULL,data TEXT NOT NULL,PRIMARY KEY(kind,id));
       CREATE TABLE IF NOT EXISTS events(id TEXT PRIMARY KEY,run_id TEXT NOT NULL,seq INTEGER NOT NULL,data TEXT NOT NULL);
       CREATE INDEX IF NOT EXISTS records_metadata_blobs ON records(json_extract(data,'$.projectId'),json_extract(data,'$.namespace')) WHERE kind='sourceSyncBlobs';
@@ -87,6 +89,7 @@ export class Store {
       CREATE INDEX IF NOT EXISTS conversation_task_scope ON records(json_extract(data,'$.projectId'),json_extract(data,'$.conversationId'),json_extract(data,'$.status')) WHERE kind='conversationTasks';
       CREATE INDEX IF NOT EXISTS records_organizer_room ON records(${roomProject},${roomConversation}) WHERE ${organizerSource};
       CREATE INDEX IF NOT EXISTS records_summary_jobs ON records(json_extract(data,'$.status'),json_extract(data,'$.projectId'),json_extract(data,'$.conversationId')) WHERE kind='summaryJobs';
+      CREATE INDEX IF NOT EXISTS records_kind ON records(kind);
       CREATE INDEX IF NOT EXISTS records_kind_project ON records(kind,json_extract(data,'$.projectId'));
       CREATE INDEX IF NOT EXISTS records_source_command_batch ON records(json_extract(data,'$.projectId'),json_extract(data,'$.batchId')) WHERE kind='sourceSyncCommands';
       CREATE INDEX IF NOT EXISTS records_source_command_pending ON records(json_extract(data,'$.projectId'),json_extract(data,'$.nodeId')) WHERE kind='sourceSyncCommands' AND ${pendingSourceCommand};
@@ -100,6 +103,10 @@ export class Store {
       CREATE INDEX IF NOT EXISTS records_role_steering ON records(json_extract(data,'$.projectId'),json_extract(data,'$.roleId')) WHERE kind='tasks' AND json_extract(data,'$.steering') IS NOT NULL;
       CREATE INDEX IF NOT EXISTS records_schedulable_requests ON records(id) WHERE kind='coordinationRequests' AND ${schedulableRequest};
       CREATE INDEX IF NOT EXISTS records_call_source_status ON records(json_extract(data,'$.sourceMessageId'),json_extract(data,'$.status')) WHERE kind='coordinationRequests';
+      CREATE INDEX IF NOT EXISTS records_request_parent ON records(json_extract(data,'$.parentRequestId')) WHERE kind='coordinationRequests';
+      CREATE INDEX IF NOT EXISTS records_task_merged ON records(json_extract(data,'$.mergedIntoRunId')) WHERE kind='tasks' AND json_extract(data,'$.mergedIntoRunId') IS NOT NULL;
+      CREATE INDEX IF NOT EXISTS records_task_supplement ON records(json_extract(data,'$.supplementing.runId')) WHERE kind='tasks' AND json_extract(data,'$.supplementing.runId') IS NOT NULL;
+      CREATE INDEX IF NOT EXISTS records_discussion_waits ON records(id) WHERE kind='tasks' AND ${discussionWait};
       CREATE INDEX IF NOT EXISTS records_pending_call_results ON records(id) WHERE kind='coordinationRequests' AND ${pendingCallResult};
       CREATE INDEX IF NOT EXISTS records_conflict_runs ON records(json_extract(data,'$.sourceConflictId')) WHERE kind='runs' AND json_extract(data,'$.sourceConflictId') IS NOT NULL;
       CREATE INDEX IF NOT EXISTS records_unresolved_recoveries ON records(id) WHERE kind='cliRecoveries' AND ${unresolvedRecovery};
@@ -110,6 +117,7 @@ export class Store {
       CREATE INDEX IF NOT EXISTS records_native_driver_read ON records(json_extract(data,'$.projectId'),json_extract(data,'$.roleId'),json_extract(data,'$.nativeSession.id')) WHERE kind='runs';
       CREATE INDEX IF NOT EXISTS records_open_drivers ON records(json_extract(data,'$.projectId'),json_extract(data,'$.roleId'),json_extract(data,'$.nativeSession.id')) WHERE kind='runs' AND ${openDriver};`);
   }
+  has(kind,id) {return Boolean(this.db.prepare('SELECT 1 FROM records WHERE kind=? AND id=?').get(kind,id));}
   get(kind, id) { const r = this.db.prepare('SELECT data FROM records WHERE kind=? AND id=?').get(kind, id); return r ? this.decodeRecord(kind,r.data) : null; }
   /** Run input archives remain ordinary mutable records to callers, with bodies decoded only on access. */
   decodeRecord(kind,data) { const value=JSON.parse(data);return kind==='runs'?decodeRunInput(value):value; }
@@ -197,9 +205,9 @@ export class Store {
   openRunAlerts() {
     return this.db.prepare("SELECT data FROM records WHERE kind='runAlerts' AND json_extract(data,'$.status')='open' ORDER BY rowid").all().map(r=>JSON.parse(r.data));
   }
-  /** Tasks whose role is waiting for a formal discussion answer; scanned in SQL, not by parsing every task. */
+  /** Tasks whose role is waiting for a formal discussion answer; from their own index, never by reading every task. */
   tasksWaitingForDiscussion() {
-    return this.db.prepare(`SELECT data FROM records WHERE kind='tasks' AND (json_extract(data,'$.status')='waiting_discussion' OR json_extract(data,'$.discussionWait') IS NOT NULL) ORDER BY rowid`).all().map(r=>JSON.parse(r.data)).filter(t=>t.status!=='cancelled'&&t.status!=='completed'&&t.status!=='failed');
+    return this.db.prepare(`SELECT data FROM records INDEXED BY records_discussion_waits WHERE kind='tasks' AND ${discussionWait} ORDER BY rowid`).all().map(r=>JSON.parse(r.data)).filter(t=>t.status!=='cancelled'&&t.status!=='completed'&&t.status!=='failed');
   }
   chatTasks(statuses=['ready','in_progress']) {
     return this.db.prepare(`SELECT data FROM records INDEXED BY records_chat_tasks WHERE kind='tasks' AND ${chatTask} ORDER BY rowid`).all().map(r=>JSON.parse(r.data)).filter(t=>statuses.includes(t.status));
@@ -207,6 +215,10 @@ export class Store {
   /** Steering checks read only this role's barriers, with fresh records rather than cached scheduling state. */
   roleSteeringTasks(projectId,roleId) {
     return this.db.prepare("SELECT data FROM records INDEXED BY records_role_steering WHERE kind='tasks' AND json_extract(data,'$.steering') IS NOT NULL AND json_extract(data,'$.projectId')=? AND json_extract(data,'$.roleId')=? ORDER BY rowid").all(projectId,roleId).map(r=>JSON.parse(r.data));
+  }
+  /** The calls made from these calls, in the order they were made. */
+  childRequests(parentIds) {
+    return this.db.prepare("SELECT data FROM records INDEXED BY records_request_parent WHERE kind='coordinationRequests' AND json_extract(data,'$.parentRequestId') IN (SELECT value FROM json_each(?)) ORDER BY rowid").all(JSON.stringify([...parentIds])).map(r=>JSON.parse(r.data));
   }
   /** Keep linked waits for history and settlement. Only the tail of a continuation needs a timer. */
   schedulableRequests({currentOnly=false}={}) {
@@ -229,6 +241,20 @@ export class Store {
    */
   latestConversationMessageId(projectId,conversationId,{visibleOnly=false,finalReply=false,except=null}={}) {
     return this.db.prepare(`SELECT id FROM records INDEXED BY records_organizer_room WHERE ${organizerRoom}${visibleOnly?" AND COALESCE(json_extract(data,'$.visibility'),'')!='internal'":''}${finalReply?" AND id LIKE 'result-%' AND json_extract(data,'$.sender')='agent'":''}${except?" AND COALESCE(json_extract(data,'$.about'),'')!=?":''} ORDER BY rowid DESC LIMIT 1`).get(projectId,conversationId,...(except?[except]:[]))?.id||null;
+  }
+  /**
+   * One chat's messages in order, derived summaries left out, without reading the project's other chats. `from` starts at
+   * that message (at the first one when the chat does not have it); `about` keeps only messages with that mark.
+   */
+  conversationMessages(projectId,conversationId,{from=null,about=null}={}) {
+    const start=from?this.organizerMessagePosition(projectId,conversationId,from)??0:0;
+    return this.db.prepare(`SELECT data FROM records INDEXED BY records_organizer_room WHERE ${organizerRoom} AND rowid>=?${about?" AND json_extract(data,'$.about')=?":''} ORDER BY rowid`)
+      .all(projectId,conversationId,start,...(about?[about]:[])).map(r=>JSON.parse(r.data));
+  }
+  /** The same messages by id and sender alone: the text of a long chat is most of the cost of reading it. */
+  listConversation(projectId,conversationId,{from=null}={}) {
+    return this.db.prepare(`SELECT id,json_extract(data,'$.sender') AS sender FROM records INDEXED BY records_organizer_room WHERE ${organizerRoom} AND rowid>=? ORDER BY rowid`)
+      .all(projectId,conversationId,from?this.organizerMessagePosition(projectId,conversationId,from)??0:0).map(({id,sender})=>({id,sender}));
   }
   /** Compare message cursors in insertion order; reject IDs from another room and derived summaries. */
   organizerMessagePosition(projectId,conversationId,id) {
@@ -628,7 +654,11 @@ export class Store {
         if(run.reviewGuarded&&this.get('workers',nodeId)?.capabilities?.sessionQueue!==2)throw new Error(tr('store.reviewWorkerUpgradeRequired'));
         const context=view.get('conversationContexts',`${task.projectId}:${task.conversationId||task.projectId}`);
         const source=task.sourceMessageId?view.get('roomMessages',task.sourceMessageId):null;
-        const messages=view.listProject('roomMessages',task.projectId).filter(message=>(message.conversationId||message.projectId)===(task.conversationId||task.projectId) && message.kind!=='summary');
+        // What the organizer already summarised is not read again. A follow-up shows the latest messages, summarised or not,
+        // and a reviewer's turn needs every record to tell what it may see.
+        const chat=[task.projectId,task.conversationId||task.projectId],covered=run.backgroundFollowup?null:context?.coveredThroughMessageId;
+        const messages=run.backgroundFollowup||run.reviewGuarded?view.conversationMessages(...chat,{from:covered})
+          :contextMessages(this.listConversation(...chat,{from:covered}),{covered,sourceMessageId:run.sourceMessageId},id=>this.get('roomMessages',id));
         const quote=task.quoteMessageId?view.get('roomMessages',task.quoteMessageId):null;
         const request=task.requestId?this.get('coordinationRequests',task.requestId):null;
         // Results that reached this role since its last accepted turn travel with this input, never as a separate task.
@@ -641,7 +671,7 @@ export class Store {
           messages,deliveries:task.deliveryId?[this.get('deliveries',task.deliveryId)].filter(Boolean):[],
           references:turnReferences({task,source,quote})});
         run.contextPacket.origin=turnOrigin(this,task,request);
-        if(task.roleSnapshot?.platformAssistant&&source?.sender==='human')run.contextPacket.matters=[matterLines(this),fileLines(messages,roleSession?.lastRunId?this.get('runs',roleSession.lastRunId):null)].filter(Boolean).join('\n\n')||null;
+        if(task.roleSnapshot?.platformAssistant&&source?.sender==='human')run.contextPacket.matters=[matterLines(this),fileLines(view.conversationMessages(...chat,{about:FILE_NOTICE}),roleSession?.lastRunId?this.get('runs',roleSession.lastRunId):null)].filter(Boolean).join('\n\n')||null;
         run.contextVersion=run.contextPacket.context.version;
         run.promptRevision=task.roleSnapshot?.revision||null;
       }

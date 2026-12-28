@@ -273,6 +273,7 @@ export function reviewView(db, { projectId, roleId }) {
       if (prop === 'get') return (kind, id) => filter(kind, target.get(kind, id));
       if (prop === 'list') return kind => target.list(kind).map(r => filter(kind, r)).filter(Boolean);
       if (prop === 'listProject') return (kind, pid) => target.listProject(kind, pid).map(r => filter(kind, r)).filter(Boolean);
+      if (prop === 'conversationMessages') return (...args) => target.conversationMessages(...args).map(r => filter('roomMessages', r)).filter(Boolean);
       if (prop === 'reviewGuarded') return true;
       if (['put', 'remove', 'transaction'].includes(prop)) return () => { throw new Error(tr('collabSessions.readOnlyView')); };
       const value = Reflect.get(target, prop, target);

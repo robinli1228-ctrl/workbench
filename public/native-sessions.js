@@ -507,7 +507,13 @@ export function createNativeSessionUI({api,documentPreview,getData,onModeChange,
   }
   list.scrollTop=scroll;
  }
- /** Fetch at most two device catalogues at a time; one unavailable device must not hide the others. */
+ /** What one catalogue holds. A device's own sessions come as one list per CLI; a CLI that failed is named, the others stay. */
+ async function readCatalog(job,isCurrent){
+  if(job.runtime!=='all')return readNativeSessionPages((offset,revision)=>api(`${endpoint(job.nodeId)}?${new URLSearchParams({runtime:job.runtime,scope:job.scope,offset:String(offset),revision})}`),isCurrent);
+  const {runtimes}=await api(`${endpoint(job.nodeId)}?${new URLSearchParams({runtime:'all',scope:job.scope})}`),lists=Object.entries(runtimes);
+  return {items:lists.flatMap(([,list])=>list.items||[]),partial:lists.some(([,list])=>list.partial===true),failures:lists.filter(([,list])=>list.error).map(([runtime,list])=>({runtime,message:list.error}))};
+ }
+ /** Fetch at most three catalogues at a time; one unavailable device must not hide the others. */
  /** A visible reload of the list shows the top bar; quiet background refreshes do not. */
  function load(options={}){return options.quiet?loadList(options):trackLoading(loadList(options));}
  const owned=item=>['dialog','managed','takeover'].includes(item.origin);
@@ -517,10 +523,11 @@ export function createNativeSessionUI({api,documentPreview,getData,onModeChange,
  function catalogRows(values,{nodeId,visit:wanted=null}){const rows=(values||[]).map(item=>({...item,nodeId}));return wanted?sessionLineage(rows,wanted).map(item=>listed(item)?item:{...item,visit:wanted}):rows;}
  async function loadList({quiet=false}={}){if(!active())return;if(quiet&&loading){pendingRefresh=true;return;}pendingRefresh=false;const ticket=++version;loading=true;lastRefresh=Date.now();if(!quiet)note.textContent=t('Loading native sessions…');
   // The list has the sessions created here. A share link's session may be a group-chat role's or a taken-over one: its page reads every kind.
-  const shown=(getData().workers||[]).flatMap(w=>Object.keys(names).filter(runtime=>!share||w.runtimes?.some(r=>r.type===runtime&&r.available&&r.supported!==false)).flatMap(runtime=>(share?['all','group']:['created']).map(scope=>({nodeId:w.id,runtime,scope}))));
+  // Those come one device at a time with every CLI in one answer: a distant device then costs one round trip per refresh.
+  const shown=(getData().workers||[]).flatMap(w=>share?Object.keys(names).filter(runtime=>w.runtimes?.some(r=>r.type===runtime&&r.available&&r.supported!==false)).flatMap(runtime=>['all','group'].map(scope=>({nodeId:w.id,runtime,scope}))):[{nodeId:w.id,runtime:'all',scope:'created'}]);
   const jobs=[...(visit?['all','group'].map(scope=>({nodeId:visit.nodeId,runtime:visit.runtime,scope,visit:visit.sessionId})):[]),...shown],results=[],errors=[],failedJobs=[];let partial=false,index=0;
   // Publish complete catalogue snapshots as they arrive; a slow peer cannot block selecting already-read history.
-  const matchesJob=(item,job)=>item.nodeId===job.nodeId&&item.runtime===job.runtime&&(job.visit?item.visit===job.visit:job.scope==='group'?item.origin==='managed':job.scope==='created'?item.origin==='dialog':item.origin!=='managed');
+  const matchesJob=(item,job)=>item.nodeId===job.nodeId&&(job.runtime==='all'||item.runtime===job.runtime)&&(job.visit?item.visit===job.visit:job.scope==='group'?item.origin==='managed':job.scope==='created'?item.origin==='dialog':item.origin!=='managed');
   const copyName=`sessions:${share?'all':'created'}:all`;
   // The first list of this page: the one saved in this browser is drawn at once, and the remembered session opens from
   // its own saved copy, before any device has answered. The devices' lists then replace it as usual.
@@ -540,12 +547,13 @@ export function createNativeSessionUI({api,documentPreview,getData,onModeChange,
   if((!quiet||!previous.length)&&getData().capabilities?.nativeCatalogCache===1){
    await Promise.all(jobs.map(async job=>{try{
     const result=await api(`${endpoint(job.nodeId)}?${new URLSearchParams({runtime:job.runtime,scope:job.scope,cached:'1'})}`);
-    if(ticket!==version||!active()||result.cached!==true)return;
-    previous.push(...catalogRows(result.items,job));items=ordered(previous);updateLineage();renderList();
+    if(ticket!==version||!active())return;
+    for(const list of result.runtimes?Object.values(result.runtimes):[result])if(list.cached===true)previous.push(...catalogRows(list.items,job));
+    items=ordered(previous);updateLineage();renderList();
    }catch{/* Worker refresh below reports authoritative errors; existing rows stay visible. */}}));
    if(ticket!==version||!active())return;
   }
-  await Promise.all(Array.from({length:Math.min(2,jobs.length)},async()=>{while(index<jobs.length&&ticket===version&&active()){const job=jobs[index++];try{const result=await readNativeSessionPages((offset,revision)=>api(`${endpoint(job.nodeId)}?${new URLSearchParams({runtime:job.runtime,scope:job.scope,offset:String(offset),revision})}`),()=>ticket===version&&active());if(ticket!==version||!active())return;results.push(...catalogRows(result.items,job));partial||=result.partial;items=ordered([...previous,...results]);updateLineage();renderList();autoSelect();}catch(e){failedJobs.push(job);errors.push(`${workerName(job.nodeId)}: ${t(e.message)}`);}}}));
+  await Promise.all(Array.from({length:Math.min(3,jobs.length)},async()=>{while(index<jobs.length&&ticket===version&&active()){const job=jobs[index++];try{const result=await readCatalog(job,()=>ticket===version&&active());if(ticket!==version||!active())return;results.push(...catalogRows(result.items,job));partial||=result.partial;for(const failure of result.failures||[]){failedJobs.push({...job,runtime:failure.runtime});errors.push(`${workerName(job.nodeId)}: ${t(failure.message)}`);}items=ordered([...previous,...results]);updateLineage();renderList();autoSelect();}catch(e){failedJobs.push(job);errors.push(`${workerName(job.nodeId)}: ${t(e.message)}`);}}}));
   if(ticket!==version||!active())return;loading=false;
   results.push(...items.filter(item=>owned(item)&&failedJobs.some(job=>matchesJob(item,job))&&!results.some(r=>key(r)===key(item))));
   items=ordered(results);if(visit&&!items.some(visiting))visit=null;
@@ -1699,7 +1707,9 @@ const hasProcess=turn=>{const rows=processRows(turn);return rows.some(r=>r.kind=
  }
  mode.addEventListener('keydown',event=>{const index=event.key==='ArrowLeft'||event.key==='Home'?0:event.key==='ArrowRight'||event.key==='End'?1:null;if(index===null)return;event.preventDefault();switches[index].focus();selectMode(switches[index].dataset.mode);});
  const refresh=()=>{takeover.changed();if(active()&&!document.hidden&&!dialog.open&&document.body.dataset.workspaceView!=='settings')void load({quiet:true});};
- window.addEventListener('focus',refresh);document.addEventListener('visibilitychange',refresh);
+ // Coming back to the page fires both events at once; the second must not ask every device again.
+ let returnedAt=0;const returned=()=>{if(!document.hidden){if(Date.now()-returnedAt<1000)return;returnedAt=Date.now();}refresh();};
+ window.addEventListener('focus',returned);document.addEventListener('visibilitychange',returned);
  // Only the visible Sessions page polls; returning from iTerm also refreshes immediately.
  setInterval(()=>{if(Date.now()-lastRefresh>=30000)refresh();},30000);
  list.hidden=note.hidden=content.hidden=side.hidden=true;

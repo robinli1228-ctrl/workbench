@@ -59,9 +59,12 @@ export function validateEntry(entry) {
   return entry;
 }
 
+const sameEntry=(a,b)=>a===null||b===null?a===b:a.hash===b.hash&&a.size===b.size&&a.executable===b.executable;
 export function entryEqual(a,b) {
-  validateEntry(a);validateEntry(b);
-  return a===null||b===null?a===b:a.hash===b.hash&&a.size===b.size&&a.executable===b.executable;
+  validateEntry(a);
+  // The same three values as a valid entry are valid too.
+  if(a&&b&&sameEntry(a,b))return true;
+  validateEntry(b);return sameEntry(a,b);
 }
 
 /** Link unique same-content add/delete pairs while retaining per-file, non-atomic receipts. */
@@ -76,26 +79,55 @@ export function linkSourceMoves(changes){
 
 /** Proven absence is null; an unknown baseline must never masquerade as an absent file. */
 export function compareEntry(base,local,incoming) {
-  validateEntry(base);validateEntry(local);validateEntry(incoming);
-  if(entryEqual(local,incoming))return 'equal';
-  if(entryEqual(local,base))return 'apply';
-  if(entryEqual(incoming,base))return 'retain';
+  validateEntry(base);
+  if(!base||!local||!sameEntry(base,local))validateEntry(local);
+  if(!base||!incoming||!sameEntry(base,incoming))validateEntry(incoming);
+  if(sameEntry(local,incoming))return 'equal';
+  if(sameEntry(local,base))return 'apply';
+  if(sameEntry(incoming,base))return 'retain';
   return 'conflict';
+}
+
+/**
+ * The alias of each path already accepted under a policy. One sync checks the same few file lists about ten times and the
+ * next sync checks them again; whether a path is allowed depends on nothing but the path and the policy.
+ */
+const ACCEPTED_PATHS=50000,accepted=new Map();
+let acceptedCount=0;
+function acceptedAliases(policy) {
+  const key=JSON.stringify(policy);let known=accepted.get(key);
+  if(!known)accepted.set(key,known=new Map());
+  return path=>{
+    let alias=known.get(path);if(alias!==undefined)return alias;
+    validateSourcePath(path,policy);alias=path.normalize('NFC').toLowerCase();
+    if(acceptedCount>=ACCEPTED_PATHS){accepted.clear();acceptedCount=0;accepted.set(key,known=new Map());}
+    known.set(path,alias===path?path:alias);acceptedCount++;return alias;
+  };
+}
+
+/** Every path and entry is valid, and no path aliases another or lies below a file. Returns the paths in digest order. */
+export function checkManifest(entries,policy={}) {
+  if(!entries||typeof entries!=='object'||Array.isArray(entries))throw syncError('invalid_manifest');
+  const paths=Object.keys(entries).sort(),aliasOf=acceptedAliases(policy);
+  const aliases=new Set(),live=[];
+  for(const path of paths) {
+    const alias=aliasOf(path);validateEntry(entries[path]);
+    if(aliases.has(alias))throw syncError('path_collision',path);
+    aliases.add(alias);if(entries[path]!==null)live.push(alias);
+  }
+  const files=new Set(live),folders=new Set();
+  // A folder found free of collisions had its own parents checked with it.
+  for(const path of live)for(let end=path.lastIndexOf('/');end>0;end=path.lastIndexOf('/',end-1)){
+    const folder=path.slice(0,end);if(folders.has(folder))break;
+    if(files.has(folder))throw syncError('path_collision',path);
+    folders.add(folder);
+  }
+  return paths;
 }
 
 /** Sorting is bytewise, not locale dependent; path aliases and file/parent collisions are rejected. */
 export function manifestDigest(entries,policy={}) {
-  if(!entries||typeof entries!=='object'||Array.isArray(entries))throw syncError('invalid_manifest');
-  const paths=Object.keys(entries).sort();
-  const aliases=new Set(),live=[];
-  for(const path of paths) {
-    validateSourcePath(path,policy);validateEntry(entries[path]);
-    const alias=path.normalize('NFC').toLowerCase();
-    if(aliases.has(alias))throw syncError('path_collision',path);
-    aliases.add(alias);if(entries[path]!==null)live.push(alias);
-  }
-  const files=new Set(live);
-  for(const path of live){const parts=path.split('/');parts.pop();while(parts.length){if(files.has(parts.join('/')))throw syncError('path_collision',path);parts.pop();}}
+  const paths=checkManifest(entries,policy);
   return contentHash(JSON.stringify(paths.map(path=>{const e=entries[path];return [path,e===null?null:[e.hash,e.size,e.executable]];})));
 }
 
