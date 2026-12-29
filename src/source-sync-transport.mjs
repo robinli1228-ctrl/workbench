@@ -580,8 +580,9 @@ export class SourceSyncClient {
     let loadAt=-Infinity,loaded=new Set();const terminals=new Map();
     const observationBusy=projectId=>{const at=Date.now();if(at-loadAt>=1000){loaded=new Set((activeRuns?.()||[]).filter(r=>!['succeeded','failed','interrupted'].includes(r.status)).map(r=>r.projectId));loadAt=at;terminals.clear();}
       if(!terminals.has(projectId))terminals.set(projectId,Boolean(takeoverState?.(projectId)));return loaded.size>0||terminals.get(projectId);};
-    this.worker=new SourceSyncWorker({db,blobRoot:this.blobRoot,resolveBinding,activeRuns,takeoverState,paused,observationBusy});
     this.watch=new SourceSyncWatch({db,send,resolveBinding,recursive:process.platform==='darwin',busy:observationBusy,blocked:projectId=>Boolean(db.get('sourceSyncReservations',projectId))});
+    this.worker=new SourceSyncWorker({db,blobRoot:this.blobRoot,resolveBinding,activeRuns,takeoverState,paused,observationBusy,
+      transferObservation:scope=>this.watch.transferObservation(scope)});
     this.changeLists=new ChangeLists({db});
   }
   /**

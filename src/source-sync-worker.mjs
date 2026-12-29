@@ -107,8 +107,9 @@ export async function applySourceChanges({command,root,changes,db,blobRoot,cance
 
 /** Local reservations fence managed launches, even if Home reconnects with stale scheduling state. */
 export class SourceSyncWorker {
-  constructor({db,resolveBinding,blobRoot,activeRuns=()=>[],takeoverState=()=>false,paused=()=>false,observationBusy=()=>false}) {
-    Object.assign(this,{db,resolveBinding,blobRoot,activeRuns,takeoverState,paused,observationBusy});this.running=new Set();
+  constructor({db,resolveBinding,blobRoot,activeRuns=()=>[],takeoverState=()=>false,paused=()=>false,observationBusy=()=>false,transferObservation=()=>null}) {
+    Object.assign(this,{db,resolveBinding,blobRoot,activeRuns,takeoverState,paused,observationBusy,transferObservation});this.running=new Set();
+    this.verifiedBlobs=new Map();
   }
   canStart(projectId) {return !this.db.get('sourceSyncReservations',projectId);}
   async execute(command) {
@@ -150,7 +151,10 @@ export class SourceSyncWorker {
         const options={root:binding.root,repositoryId:command.repositoryId,generation:command.generation,blobRoot,detection:command.detection,preview:command.preview,expectedHead:command.baseCommit,scopePolicy:command.scopePolicy||{},baselineEntries:command.baselineEntries,boundedTransfers:command.boundedTransfers===true};
         if(command.scopeKind==='directory'){
           // Path order, so Home can rebuild this manifest from a delta byte for byte (see manifestDelta).
-          const manifest=await captureDirectorySnapshot({...options,background:true,busy:()=>this.observationBusy(command.projectId)});if(command.detection!=='metadata')manifest.entries=sortedEntries(manifest.entries);const base={...manifest,entries:{},digest:command.detection==='metadata'?metadataDigest({},options.scopePolicy):manifestDigest({},options.scopePolicy),excluded:[]};result={status:'completed',base,manifest};
+          const manifest=await captureDirectorySnapshot({...options,background:true,busy:()=>this.observationBusy(command.projectId),
+            transferObservation:()=>this.transferObservation(command),verifiedBlobs:this.verifiedBlobs});
+          if(command.detection!=='metadata')manifest.entries=sortedEntries(manifest.entries);
+          const base={...manifest,entries:{},digest:command.detection==='metadata'?metadataDigest({},options.scopePolicy):manifestDigest({},options.scopePolicy),excluded:[]};result={status:'completed',base,manifest};
         }else{const base=await captureGitBase(options),manifest=await captureSourceSnapshot({...options,base});result={status:'completed',base,manifest};}
       }else if(command.detection==='metadata'&&command.action==='read')result=await readMetadataFiles(command,binding.root,blobRoot);
       else if(command.detection==='metadata'&&command.action==='stage'){const original=this.db.get('sourceSyncCommands',command.readCommandId);if(original?.command?.batchId!==command.batchId||original.result?.status!=='completed')throw syncError('command_changed');const savedFiles=new Map(original.result.files.map(f=>[f.path,f]));const files=command.paths.map(p=>savedFiles.get(p.path));if(files.some(f=>!f))throw syncError('invalid_command');result={status:'completed',files};await confirmMetadataRead(command,binding.root,result);}

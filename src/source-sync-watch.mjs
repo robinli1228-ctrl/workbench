@@ -35,6 +35,13 @@ export class SourceSyncWatch {
   }
   /** Unknown/structural events require traversal; known file changes retain their exact paths. */
   hint(id,path=null){const t=this.clock(),prior=this.hints.get(id),paths=prior?.paths||new Set();if(path)paths.add(path);this.hints.set(id,{first:prior?.first??t,last:t,paths,unknown:Boolean(prior?.unknown||!path)});}
+  /** A transfer may consult only a current, fully watched scope. Pending hints and failed scans need fresh reads. */
+  transferObservation(scope){
+    const id=key(scope),last=this.fullChecked.get(id);
+    if(this.closed||this.scanning===id||this.degraded.get(id)!==false||this.hints.has(id)||this.failures.has(id)
+      ||last===undefined||this.clock()-last>=this.cadence(id).fullHash)return null;
+    return this.observations.get(id);
+  }
   /** Cache lifetime is process/config/listener-bound, not a durable authority on file content. */
   invalidate(id){this.observations.delete(id);this.fullChecked.delete(id);this.epochs.set(id,(this.epochs.get(id)||0)+1);}
   /** macOS can watch a whole root with one handle. Other platforms retain per-directory watches. */
@@ -78,7 +85,7 @@ export class SourceSyncWatch {
       if(periodic&&periodicScans&&pauseSpent<this.scopePause.max){const requested=this.busy(scope.projectId)?this.scopePause.busy:this.scopePause.idle,wait=Math.min(requested,this.scopePause.max-pauseSpent);if(wait>0){await this.pause(wait);pauseSpent+=wait;}if(!current())continue;}
       // Events that arrive during the bounded inter-scope pause are covered by the scan about to start. Later events
       // remain in the map and trigger another observation, so the pacing gap cannot lose a change.
-      this.hints.delete(id);
+      this.hints.delete(id);this.scanning=id;
       try{
         const binding=await this.resolveBinding(scope),old=this.db.get('sourceSyncWatchStates',id);
         const observation={...this.observations.get(id),fullHash,metrics:{}};
@@ -101,6 +108,7 @@ export class SourceSyncWatch {
         // A persistent failure (a link that stays, a folder that stays unreadable) retries at 30 s, 1 min, 2 min … 10 min, not every 30 s.
         // The observation cache stays: a failed scan never publishes into it, so the next success still reuses unchanged files.
         const failures=(this.failures.get(id)||0)+1;this.failures.set(id,failures);this.retryAt.set(id,this.clock()+Math.min(RETRY_BASE_MS*2**(failures-1),RETRY_MAX_MS));const state={id,projectId:scope.projectId,repositoryId:scope.repositoryId,generation:scope.generation,status:'blocked',error:e.code||'scan_failed',...(e.limit?{limit:e.limit}:{}),checkedAt:new Date().toISOString()};this.db.put('sourceSyncWatchStates',{...this.db.get('sourceSyncWatchStates',id),...state});this.send({type:'source_sync_watch_status',...state});}
+      finally{this.scanning=null;}
     }this.flush();}finally{this.running=false;}
   }
   flush(){for(const notice of this.db.list('sourceSyncWatchNotices')){const sent=this.sent.get(notice.noticeId);if(sent!==undefined&&this.clock()-sent<5000)continue;this.send({type:'source_sync_dirty',...notice});this.sent.set(notice.noticeId,this.clock());}}
