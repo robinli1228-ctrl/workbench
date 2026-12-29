@@ -602,8 +602,19 @@ body[data-navigation-mode="sessions"] #node-sidebar > :not(#native-session-sideb
 .markdown-body li { margin: 3px 0; padding-left: 2px; }
 .markdown-body blockquote { margin: 9px 0; padding: 7px 10px; border-left: 3px solid var(--accent-line); color: var(--text-muted); background: var(--surface-chat); }
 .markdown-body code { padding: 1px 4px; border-radius: 4px; color: var(--text-body); background: #eef0f4; font: 12px/1.55 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; overflow-wrap: anywhere; word-break: break-word; }
-.markdown-body .markdown-code-block { max-width: 100%; margin: 10px 0; padding: 10px 12px; overflow: auto; border: 1px solid var(--line); border-radius: 8px; background: #f7f9fb; }
-.markdown-body .markdown-code-block code { padding: 0; color: var(--text-body); background: transparent; white-space: pre; }
+.markdown-code-wrap { position: relative; isolation: isolate; min-width: 0; max-width: 100%; margin: 10px 0; }
+.markdown-body .markdown-code-block { max-width: 100%; margin: 0; padding: 10px 12px; overflow: auto; border: 1px solid var(--line); border-radius: 8px; background: #f7f9fb; }
+/* The free space at the end of the lines keeps the copy button off the text when a long line is scrolled to its end. */
+.markdown-body .markdown-code-block code { display: inline-block; box-sizing: border-box; min-width: 100%; padding: 0 32px 0 0; color: var(--text-body); background: transparent; white-space: pre; }
+/* Copies this block only. It shows while the pointer is on the block, and always where there is no hover. */
+:is(html, #wb-control-weight) body .markdown-code-copy { position: absolute; top: 6.5px; right: 6.5px; display: grid; place-items: center; width: 28px; min-width: 28px; height: 28px; min-height: 28px; padding: 6px;
+  z-index: 1; border: 0; border-radius: 7px; color: var(--muted); background: transparent; box-shadow: none; opacity: 0; transition: opacity .15s, color .15s; }
+/* The block's own colour under the button, fading out to the left: a long line ends there instead of showing on both sides. */
+.markdown-code-copy::before { content: ""; position: absolute; z-index: -1; inset: 0 -5.5px 0 -16px; border-radius: 0 7px 7px 0; background: linear-gradient(to right, rgb(247 249 251 / 0%), #f7f9fb 16px); }
+.markdown-code-wrap .markdown-code-copy svg { width: 16px; height: 16px; }
+:is(html, #wb-control-weight) body :is(.markdown-code-wrap:hover .markdown-code-copy, .markdown-code-copy:is(:focus-visible, [data-copy-state="copied"])) { opacity: 1; }
+:is(html, #wb-control-weight) body .markdown-code-copy:hover { color: var(--accent); }
+@media (hover: none) { :is(html, #wb-control-weight) body .markdown-code-copy { opacity: 1; } }
 .markdown-body a { color: var(--accent-dark); text-decoration: underline; text-underline-offset: 2px; }
 .markdown-body hr { height: 1px; margin: 13px 0; border: 0; background: var(--line); }
 .markdown-table-wrap { width: 100%; min-width: 0; max-width: 100%; margin: 10px 0; overflow-x: auto; border: 1px solid var(--line); border-radius: 8px; box-sizing: border-box; }

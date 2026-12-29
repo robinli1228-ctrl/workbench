@@ -1,4 +1,4 @@
-const CACHE = 'agent-workbench-static-v273-raised-bars';
+const CACHE = 'agent-workbench-static-v280-integrated';
 const STATIC = [
   '/render-budget.js', '/device-transport.js',
   '/native-side-ask.js', '/group-side-ask.js', '/source-sync-audit.js',

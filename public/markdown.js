@@ -1,4 +1,5 @@
 import {t} from './i18n.js';
+import {copyText,setActionIcon} from './role-icons.js';
 
 /** 只展开派工附件的已知封装；不替换普通代码中的转义字符，也不改写存储原文。 */
 export function renderMessageMarkdown(source) {
@@ -58,7 +59,11 @@ export function renderMarkdown(source) {
       const code = element('code');
       if (fence[1]) code.className = `language-${fence[1]}`;
       code.textContent = content.join('\n');
-      pre.append(code); root.append(pre); continue;
+      // The copy button stands beside the scrolling block, so it stays in place when a long line is scrolled.
+      const wrap = element('div', 'markdown-code-wrap'), copy = setActionIcon(element('button', 'icon-button markdown-code-copy'), 'copy', t('Copy'));
+      copy.type = 'button';
+      copy.addEventListener('click', event => { event.stopPropagation(); void copyText(copy, code.textContent).catch(() => {}); });
+      pre.append(code); wrap.append(pre, copy); root.append(wrap); continue;
     }
 
     const heading = line.match(/^\s*(#{1,6})\s+(.+?)\s*#*\s*$/);
