@@ -76,6 +76,7 @@ import { AssistantReports } from './assistant-reports.mjs';
 import { AssistantActions } from './assistant-actions.mjs';
 import { PlatformAssistant, isAssistantRun, namesAssistant, withoutAssistant, ASSISTANT_PROJECT_ID, ASSISTANT_ROLE_ID } from './platform-assistant.mjs';
 import { TokenUsage, createTokenUsageBackgroundCollector } from './token-usage.mjs';
+import { AiOverview } from './ai-overview.mjs';
 import { Attachments, AttachmentTransfers } from './attachments.mjs';
 import { ExecutionPlans, schedulingRules } from './execution-plans.mjs';
 import { History } from './history.mjs';
@@ -355,6 +356,7 @@ const assistantActions = new AssistantActions({db,api:pageRequest,findSession:fi
 /** What the page may know of the assistant; the code to scan is read apart, only while it is shown. */
 const assistantView = () => { const {login:_login,...channel}=wechat.view();return {...assistant.view(),tell:assistantReports.tell(),wechat:channel}; };
 const tokenUsage = new TokenUsage(db,workerQuery,online,change);
+const aiOverview = new AiOverview({db,online,query:workerQuery});
 const usageRetry=createTokenUsageBackgroundCollector({collect:nodeId=>tokenUsage.collect(nodeId),online,getState:nodeId=>db.get('tokenUsageStates',nodeId)});
 const collectUsage = nodeId => { if(db.get('workers',nodeId)?.capabilities?.tokenUsage===1) void usageRetry.run(nodeId); };
 
@@ -778,7 +780,7 @@ function pageFileMap() {
   files['/create-folder.js']='create-folder.js';
   files['/list-order.js']='list-order.js';files['/select-controls.js']='select-controls.js';files['/model-usage.js']='model-usage.js';
   files['/mention-input.js']='mention-input.js';
-  files['/context-usage.js']='context-usage.js';
+  files['/context-usage.js']='context-usage.js';files['/ai-overview.js']='ai-overview.js';files['/ai-robots.js']='ai-robots.js';
   files['/vendor/opencc-t2cn.js']='vendor/opencc-t2cn.js';
   files['/load-bar.js']='load-bar.js';
   files['/locales/zh.js']='locales/zh.js';
@@ -1417,6 +1419,8 @@ const server = http.createServer(async (req, res) => {
       if (pathname === '/api/notifications/desktop/ack' && req.method === 'POST') { const items=pushNotifications.acknowledgeDesktop((await body(req,8000)).ids); change(); return json(res,items); }
       if (pathname === '/api/notifications/subscription' && req.method === 'POST') return json(res,pushNotifications.subscription());
       if (pathname === '/api/notifications/presence' && req.method === 'POST') { const b=await body(req,2000);return json(res,pushNotifications.presence(b.clientId,b)); }
+      // The phone's AI overview; read only while it is open, nothing is kept up to date for it.
+      if (pathname === '/api/ai-overview' && req.method === 'GET') return res.guest?json(res,{error:'Not available to guests'},403):json(res,await aiOverview.read());
       if (pathname === '/api/token-usage' && req.method === 'GET') {
         const nodeIds=(url.searchParams.get('nodeIds')||'').split(',').filter(Boolean);
         return json(res,tokenUsage.report({from:url.searchParams.get('from'),to:url.searchParams.get('to'),nodeIds}));

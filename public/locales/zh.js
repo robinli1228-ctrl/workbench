@@ -2532,4 +2532,16 @@ export default {
   'Decided by the assistant itself': '助手自己的判断',
   'Items told by number': '按编号告诉用户的事项',
   '{count} minutes': '{count} 分钟',
+  // AI overview (phone)
+  'AI overview': 'AI 总览',
+  '{n} session working': '{n} 个会话工作中',
+  '{n} sessions working': '{n} 个会话正在工作',
+  'Done today': '今日完成',
+  'Connection interrupted': '连接中断',
+  'No sessions yet': '还没有会话记录',
+  'Just now': '刚刚',
+  '{n} min ago': '{n} 分钟前',
+  '{n} h ago': '{n} 小时前',
+  'Codex app': 'Codex 桌面版',
+  'Codex CLI': 'Codex 命令行',
 };
