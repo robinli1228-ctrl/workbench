@@ -2,7 +2,7 @@
 // whether it did; with nothing open it answers false so the Android app goes to the background.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createBackNavigation } from '../public/back-navigation.js';
+import { createBackNavigation, createBackStep } from '../public/back-navigation.js';
 
 // The browser's keyboard event, as far as the handlers read it.
 globalThis.KeyboardEvent ??= class extends Event { constructor(type, init = {}) { super(type, init); this.key = init.key; } };
@@ -85,4 +85,48 @@ test('a running handoff ignores Back; the dialog the middle of the screen shows 
   // Without a hit, a hidden open dialog is not taken for the top one.
   doc.elementFromPoint = () => null; other.hidden = true;
   assert.equal(back(), true); assert.equal(top.open, false); assert.equal(other.open, true);
+});
+
+// A browser's history as far as the steps use it: going back is announced later, by popstate, and a page in a frame adds
+// steps of its own that are undone without a word.
+function historyWindow() {
+  const win = new EventTarget(), entries = [{ state: null }]; let at = 0;
+  win.history = {
+    get state() { return entries[at].state; },
+    pushState(state) { entries.splice(at + 1); entries.push({ state }); at++; },
+    replaceState(state) { entries[at] = { ...entries[at], state }; },
+    go(n) { queueMicrotask(() => { const from = entries[at]; if (at + n < 0) return; at += n; if (!(from.frame && n === -1)) win.dispatchEvent(new Event('popstate')); }); },
+  };
+  return { win, steps: () => at, back: () => win.history.go(-1), frame: () => { entries.splice(at + 1); entries.push({ state: entries[at].state, frame: true }); at++; }, settle: (ms = 0) => new Promise(done => setTimeout(done, ms)) };
+}
+function layered(options) {
+  const page = historyWindow(), open = [], step = createBackStep({ win: page.win, depth: () => open.length, back: () => { open.pop(); }, ...options });
+  return { ...page, open, step, set: (...layers) => { open.splice(0, open.length, ...layers); step.sync(); } };
+}
+
+test('every layer open on a phone holds a step in the history, so Back closes one at a time and then leaves', async () => {
+  const { open, steps, step, set, back, settle } = layered();
+  step.sync(); assert.equal(steps(), 0, 'the chat alone holds none');
+  set('drawer'); step.sync(); assert.equal(steps(), 1); set('drawer', 'dialog'); assert.equal(steps(), 2);
+  back(); await settle(); assert.deepEqual(open, ['drawer']); assert.equal(steps(), 1);
+  back(); await settle(); assert.deepEqual(open, []); assert.equal(steps(), 0, 'the next Back leaves the page');
+});
+
+test('closed without Back, the steps go too; opened again meanwhile, what is open stays open', async () => {
+  const { win, open, steps, set, settle } = layered();
+  set('settings', 'dialog'); set(); await settle(); assert.equal(steps(), 0);
+  set('drawer'); set(); set('settings'); await settle(); assert.deepEqual(open, ['settings']); assert.equal(steps(), 1);
+  // Reloaded with a layer open: the page starts at the chat and lets go of the step it finds.
+  createBackStep({ win, depth: () => 0, back: () => assert.fail('nothing to close') }).sync(); await settle(); assert.equal(steps(), 0);
+});
+
+test('a dialog that refuses to close keeps its step', async () => {
+  const { win, steps, back, settle } = historyWindow(), step = createBackStep({ win, depth: () => 1, back: () => {} });
+  step.sync(); back(); await settle(); assert.equal(steps(), 1);
+});
+
+test('a link followed inside a preview does not break Back afterwards', async () => {
+  const { win, open, set, back, frame, settle } = layered({ patience: 5 });
+  set('preview'); frame(); set(); await settle(20); assert.equal(win.history.state.wbLayer, 0, 'the frame answered nothing; the page goes on from here');
+  set('drawer'); back(); await settle(); assert.deepEqual(open, []);
 });

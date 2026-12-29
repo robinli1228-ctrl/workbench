@@ -361,9 +361,11 @@ export function createPreviewSheet(host,t,{onSide=null,canSide=()=>Boolean(onSid
   if([...document.querySelectorAll('dialog[open]')].some(dialog=>!dialog.contains(host)))return;
   e.preventDefault();close();
  };
- const close=()=>{sheet?.remove();sheet=null;host.classList.remove('has-preview');document.removeEventListener('keydown',onKey,true);};
+ const drop=()=>{sheet?.remove();sheet=null;host.classList.remove('has-preview');document.removeEventListener('keydown',onKey,true);};
+ // The page counts open sheets for Back on a phone.
+ const tell=()=>document.dispatchEvent(new Event('workbench:sheet')),close=()=>{if(!sheet)return;drop();tell();};
  function frame(path,{icon='read',kind='',actions=[],side=null}){
-  close();sheet=el('aside','nt-sheet');sheet.setAttribute('aria-label',path);
+  drop();sheet=el('aside','nt-sheet');sheet.setAttribute('aria-label',path);
   const head=el('header','nt-sheet-head'),name=el('div','nt-sheet-name');name.append(stepIcon(icon),el('strong','',basename(path)));name.translate=false;
   const dir=String(path||'').slice(0,Math.max(0,String(path||'').length-basename(path).length));const sub=el('div','nt-sheet-path',dir);sub.translate=false;sub.title=path;
   const titles=el('div','nt-sheet-titles');titles.append(name,sub);head.append(titles);
@@ -373,7 +375,7 @@ export function createPreviewSheet(host,t,{onSide=null,canSide=()=>Boolean(onSid
   const copy=el('button','nt-sheet-btn');copy.type='button';copy.textContent=t('Copy path');copy.addEventListener('click',()=>void copyText(copy,path).catch(()=>{}));
   const x=el('button','nt-sheet-btn is-close');x.type='button';x.setAttribute('aria-label',t('Close'));x.textContent='\u00d7';x.addEventListener('click',close);
   head.append(copy,x);
-  const body=el('div','nt-sheet-body');sheet.append(head,body);host.append(sheet);host.classList.add('has-preview');document.addEventListener('keydown',onKey,true);
+  const body=el('div','nt-sheet-body');sheet.append(head,body);host.append(sheet);host.classList.add('has-preview');document.addEventListener('keydown',onKey,true);tell();
   return body;
  }
  return {close,
