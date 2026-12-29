@@ -127,9 +127,11 @@ const fileMetadata=s=>[s.dev,s.ino,s.size,s.mode,s.nlink,s.mtimeNs,s.ctimeNs].jo
  */
 async function verifiedCaptureBlob(root,entry,proofs){
   const {hash,size}=entry,path=join(root,hash);
+  let regular=false;
   try{
     const info=await pathStat(path,{bigint:true});
-    if(!info.isFile()||info.nlink!==1n||Number(info.size)!==size)throw syncError('blob_corrupt',hash);
+    regular=info.isFile()&&info.nlink===1n;
+    if(!regular||Number(info.size)!==size)throw syncError('blob_corrupt',hash);
     const identity=fileMetadata(info);
     if(proofs.get(hash)===identity)return true;
     await readSourceBlob(root,hash);
@@ -137,7 +139,12 @@ async function verifiedCaptureBlob(root,entry,proofs){
     if(proofs.size>=50000)proofs.delete(proofs.keys().next().value);
     proofs.set(hash,identity);
     return true;
-  }catch(error){if(error.code!=='ENOENT')throw error;proofs.delete(hash);return false;}
+  }catch(error){
+    // Another capture can still be writing this blob. Fall back to a fresh source read and
+    // saveSourceBlob, which joins the writer or verifies the finished bytes. Never open special files.
+    if(error.code!=='ENOENT'&&!(regular&&['blob_corrupt','source_busy'].includes(error.code)))throw error;
+    proofs.delete(hash);return false;
+  }
 }
 
 /** Private content stores are keyed only by verified hashes and never by caller paths. */
@@ -161,7 +168,8 @@ async function saveBlob(blobRoot,hash,bytes) {
 
 export async function readSourceBlob(blobRoot,hash) {
   if(!/^[a-f0-9]{64}$/.test(hash||''))throw syncError('invalid_hash');
-  const file=await open(join(blobRoot,hash),constants.O_RDONLY|constants.O_NOFOLLOW);
+  // Reach the descriptor type check even if a damaged cache entry is a FIFO with no writer.
+  const file=await open(join(blobRoot,hash),constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK);
   try{const s=await file.stat();if(!s.isFile()||s.nlink!==1||s.size>SOURCE_SYNC_LIMITS.fileBytes)throw syncError('blob_corrupt',hash);
     const bytes=await file.readFile();if(bytes.length!==s.size||contentHash(bytes)!==hash)throw syncError('blob_corrupt',hash);return bytes;
   }finally{await file.close();}
