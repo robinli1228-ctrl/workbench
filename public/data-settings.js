@@ -19,16 +19,19 @@ export function createDataSettingsUI({api}){
   let loading=false,busy=false,last=null,performanceLoading=false,saver=null;
   const note=(text,error=false)=>{feedback.hidden=!text;feedback.textContent=text;feedback.classList.toggle('is-error',error);};
   const mb=bytes=>formatBytes(bytes||0);
-  function row(label,stats,{target,online=true,disabled=false,reason=''}){
+  const HEADS=['Device','Database','Sync snapshots','Reclaimable now','Last cleanup',''];
+  /** On a phone the table has no head row: each figure carries its heading. */
+  const label=(tr,heads)=>{[...tr.children].forEach((td,i)=>{if(heads[i]&&!td.classList.contains('data-note'))td.dataset.label=t(heads[i]);});return tr;};
+  function row(name,stats,{target,online=true,disabled=false,reason=''}){
     const tr=el('tr');
-    tr.append(el('td','data-name',label));
+    tr.append(el('td','data-name',name));
     if(!stats){const td=el('td','data-note');td.colSpan=5;td.textContent=reason;tr.append(td);return tr;}
     const total=stats.dbBytes+(stats.blobs?.bytes||0),reclaim=stats.reclaimableBytes||0;
     tr.append(el('td','',mb(stats.dbBytes)+(stats.dbFreeBytes>1048576?` (${t('{size} free inside', {size:mb(stats.dbFreeBytes)})})`:'')));
     tr.append(el('td','',stats.blobs?`${mb(stats.blobs.bytes)} · ${stats.blobs.count}`:'—'));
     const r=el('td',reclaim?'data-reclaim':'');r.textContent=reclaim?mb(reclaim):t('Nothing');tr.append(r);
     tr.append(el('td','',stamp(stats.lastCleanupAt)));
-    const actions=el('td','data-actions'),button=el('button','secondary compact',t('Clean up'));button.type='button';button.disabled=disabled||busy||!reclaim;button.addEventListener('click',()=>void cleanup(target));actions.append(button);tr.append(actions);
+    const actions=el('td','data-actions'),button=el('button','secondary compact',t('Clean up'));button.type='button';button.disabled=disabled||busy||!reclaim;button.addEventListener('click',()=>void cleanup(target));actions.append(button);tr.append(actions);label(tr,HEADS);
     // What makes up the store, largest kinds first, with what the policy would let go of each.
     const detail=el('tr','data-detail'),cell=el('td');cell.colSpan=6;const list=el('ul','data-kinds');
     for(const k of (stats.kinds||[]).filter(k=>k.bytes>=65536).slice(0,8))list.append(el('li','',`${t(KIND_LABELS[k.kind]||k.kind)}: ${k.count} · ${mb(k.bytes)}${k.reclaimableCount?` · ${t('{count} ({size}) reclaimable',{count:k.reclaimableCount,size:mb(k.reclaimableBytes)})}`:''}`));
@@ -40,7 +43,7 @@ export function createDataSettingsUI({api}){
   }
   function render(data){
     last=data;table.replaceChildren();
-    const head=el('tr');for(const h of ['Device','Database','Sync snapshots','Reclaimable now','Last cleanup',''])head.append(el('th','',h?t(h):''));table.append(head);
+    const head=el('tr');for(const h of HEADS)head.append(el('th','',h?t(h):''));table.append(head);
     table.append(row(t('Home'),data.home,{target:'home'}));
     for(const d of data.devices||[])table.append(row(d.name||d.nodeId,d.stats||null,{target:d.nodeId,online:d.online,disabled:!d.online||d.upgrade,reason:!d.online?t('Offline'):d.upgrade?t('Upgrade this Worker to see its data'):d.error?t('Unavailable: {message}',{message:d.error}):''}));
     const reclaimable=(data.home?.reclaimableBytes||0)+(data.devices||[]).reduce((sum,d)=>sum+(d.stats?.reclaimableBytes||0),0);
@@ -55,7 +58,7 @@ export function createDataSettingsUI({api}){
     try{
       const data=await api('/api/data/performance');performanceTable.replaceChildren();
       const head=el('tr');for(const title of ['Time','Operation','Duration (ms)','HTTP'])head.append(el('th','',t(title)));performanceTable.append(head);
-      for(const operation of data.operations||[]){const tr=el('tr');tr.append(el('td','',stamp(operation.at)),el('td','',operation.operation),el('td','',String(operation.durationMs)),el('td','',[operation.method,operation.status].filter(Boolean).join(' ')||'—'));performanceTable.append(tr);}
+      for(const operation of data.operations||[]){const tr=el('tr','data-operation');tr.append(el('td','',stamp(operation.at)),el('td','',operation.operation),el('td','',String(operation.durationMs)),el('td','',[operation.method,operation.status].filter(Boolean).join(' ')||'—'));performanceTable.append(tr);}
       if(!data.operations?.length){const tr=el('tr'),td=el('td','',t('No slow operations observed since Home started.'));td.colSpan=4;tr.append(td);performanceTable.append(tr);}
       performanceFeedback.hidden=true;
     }catch(error){performanceFeedback.textContent=t('Unable to read slow operations: {message}',{message:error.message});performanceFeedback.hidden=false;}

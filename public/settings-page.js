@@ -1,7 +1,11 @@
 export const SETTINGS_TABS = Object.freeze(['general', 'assistant', 'devices', 'hosting', 'prompts', 'memory', 'data', 'information']);
 
 /** On a narrow screen the row slides sideways: bring the selected tab fully into it, with its neighbours on both sides. */
-export const showSelectedTab = root => root.querySelector('.settings-tabs:not([hidden]) [aria-selected="true"]')?.scrollIntoView?.({ block: 'nearest', inline: 'center' });
+export const showSelectedTab = root => {
+  const tab = root.querySelector('.settings-tabs:not([hidden]) [aria-selected="true"]');
+  // A name longer than the row starts at its first letter; centred, both of its ends would be cut off.
+  tab?.scrollIntoView?.({ block: 'nearest', inline: tab.offsetWidth > tab.parentElement?.clientWidth - 38 ? 'start' : 'center' });
+};
 
 /** 只切换可见性，不重新加载配置或重建表单，保留各分类尚未保存的输入。 */
 function selectProjectSettingsTab(root, value) {
