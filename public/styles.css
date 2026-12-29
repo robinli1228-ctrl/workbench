@@ -4969,24 +4969,36 @@ body[data-workspace-view="settings"] #native-session-content { display: none; }
 }
 @media (prefers-reduced-motion: reduce) { .turn-calls-toggle svg { transition: none; } }
 
-/* The assistant's entry (2026-12-25): one line above both lists, a headset on a light tile, with the lists' own states. */
-.project-sidebar #assistant-entry { flex: none; grid-template-columns: 26px minmax(0, 1fr); gap: 10px; width: 100%; min-height: 44px; margin: 0 0 8px; padding: 8px 12px 8px 14px; border: 1px solid var(--card-hairline); border-radius: 12px;
-  color: var(--ink); background: var(--card-surface); box-shadow: var(--card-shadow); text-align: left; cursor: pointer; transition: border-color .15s ease, box-shadow .15s ease; }
-.project-sidebar #assistant-entry[hidden] { display: none; }
-.project-sidebar #assistant-entry:hover { border-color: var(--card-hairline-strong); box-shadow: var(--card-shadow-hover); }
-.project-sidebar #assistant-entry:focus-visible { outline: 2px solid rgb(79 91 206 / 55%); outline-offset: 2px; }
-.project-sidebar #assistant-entry strong { font-size: 14px; font-weight: 600; }
-.project-sidebar #assistant-entry.active strong { color: var(--accent); }
-#assistant-entry .project-item-copy.has-status { grid-template: auto / minmax(0, 1fr) 16px; gap: 0 8px; }
-#assistant-entry .project-item-copy.has-status > .list-run-status { grid-row: 1; }
-.assistant-mark { display: grid; place-items: center; width: 26px; height: 26px; border-radius: 8px; color: #4f5bce; background: #eef0fa; }
-.assistant-mark svg { width: 17px; height: 17px; stroke-width: 2.1; }
-#assistant-entry.active .assistant-mark { color: #fff; background: var(--accent); }
-@media (min-width: 1001px) {
-  body[data-project-sidebar="collapsed"] #assistant-entry { position: relative; display: flex; justify-content: center; width: 44px; min-height: 44px; margin-inline: auto; padding: 3px; border-color: transparent; background: transparent; box-shadow: none; }
-  body[data-project-sidebar="collapsed"] #assistant-entry .assistant-mark { flex: none; width: 36px; height: 36px; border-radius: 11px; }
-  body[data-project-sidebar="collapsed"] #assistant-entry .assistant-mark svg { width: 20px; height: 20px; }
+/* The assistant's entry (2026-12-29): a headset beside the workbench's name, its state in the corner. */
+.assistant-entry { position: relative; flex: none; display: grid; place-items: center; width: 38px; height: 38px; min-height: 0; margin: 0; padding: 0; border: 0; border-radius: 12px; color: #4f5bce; background: #eef0fa; box-shadow: none; cursor: pointer; transition: background .15s ease, color .15s ease; }
+.assistant-entry[hidden] { display: none; }
+.assistant-entry:hover { background: #e2e6fa; }
+.assistant-entry:focus-visible { outline: 2px solid rgb(79 91 206 / 55%); outline-offset: 2px; }
+.assistant-entry.active { color: #fff; background: var(--accent); }
+/* The name gives way to the icon in a narrow column. */
+.brand-copy span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.brand .assistant-mark { display: grid; margin: 0; color: inherit; }
+.assistant-mark svg { width: 23px; height: 23px; stroke-width: 1.9; }
+.brand .assistant-state { position: absolute; right: -4px; bottom: -4px; display: none; place-items: center; box-sizing: border-box; width: 17px; height: 17px; margin: 0; border: 2px solid #fff; border-radius: 50%; color: #fff; }
+.brand :is(.is-running, .is-asking, .is-unread) > .assistant-state { display: grid; }
+.is-running > .assistant-state { background: #fff; }
+.is-running > .assistant-state::before { box-sizing: border-box; width: 13px; height: 13px; border: 2px solid #dfe3fb; border-top-color: var(--accent); border-right-color: var(--accent); border-radius: 50%; animation: list-run-spin .9s linear infinite; content: ""; }
+.is-asking > .assistant-state { background: #2f6fdb; }
+.is-unread > .assistant-state { background: #4fbf8b; }
+.assistant-state svg { width: 10px; height: 10px; stroke-width: 3.6; }
+.is-asking > .assistant-state svg { width: 14px; height: 14px; stroke-width: 2.8; }
+.assistant-state circle { display: none; }
+@media (max-width: 1000px) {
+  .assistant-entry { width: 44px; height: 44px; border-radius: 14px; }
+  .assistant-mark svg { width: 26px; height: 26px; }
 }
+@media (min-width: 1001px) {
+  body[data-project-sidebar="collapsed"] .brand:has(> .assistant-entry:not([hidden])) { position: relative; margin-bottom: 60px; }
+  body[data-project-sidebar="collapsed"] .assistant-entry { position: absolute; top: calc(100% + 12px); left: calc(50% - 19px); }
+}
+@media (prefers-reduced-motion: reduce) { .is-running > .assistant-state::before { animation: none; } }
+/* The Android app puts a gear for its address here; that moved to Settings, which a share link does not have. */
+html:not([data-share]) .brand > .wb-app-address { display: none !important; }
 /* Its conversation has one role and no repositories: nothing to add, sync, bind or address there. */
 body[data-assistant][data-navigation-mode="groups"] :is(#add-role-sidebar, #connection-note, .role-device-management, .chat-recipient-list) { display: none; }
 /* Settings → Assistant → WeChat: the code to scan sits in its row; it needs a white ground in every theme. */

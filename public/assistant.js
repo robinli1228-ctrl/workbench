@@ -29,7 +29,7 @@ export function assistantChoices(workers,saved,{nodeId=saved.nodeId,choice=model
 export const wechatStatus=view=>!view?.bound?['off','Not connected']:({online:['ok','Connected'],expired:['bad','Connection ended, scan again'],offline:['warn','Interrupted, trying again']})[view.state]||['off','Connecting…'];
 const LOGIN_STEP={loading:'Getting a code…',wait:'Scan with WeChat on your phone',scanned:'Confirm on your phone',code:'Enter the digits WeChat shows',expired:'The code expired, connect again',failed:'Connecting failed, try again'};
 
-/** The entry pinned above the lists, and Settings → Assistant. */
+/** The entry beside the workbench's name, and Settings → Assistant. */
 export function assistantUI({api,getData,refreshState,create,unread,open,openSettings,isOpen,isShown,formatTime=String}) {
   const entry=document.querySelector('#assistant-entry'),panel=document.querySelector('#settings-assistant-panel');
   const form=panel.querySelector('#assistant-form'),rules=panel.querySelector('#assistant-rules-form'),rulesCard=panel.querySelector('#assistant-rules-card');
@@ -45,9 +45,8 @@ export function assistantUI({api,getData,refreshState,create,unread,open,openSet
   function renderEntry() {
     const view=state();entry.hidden=!view||Boolean(document.documentElement.dataset.share);if(!view)return;
     const now=view.configured?activity(view):'',active=isOpen(),name=t('Assistant');
-    entry.className=`project-item${active?' active':''}${now?` is-${now}`:''}`;
-    entry.querySelector('strong').textContent=name;
-    entry.querySelector('.list-run-status').innerHTML=now==='asking'?UI_ICON.question:now==='unread'?UI_ICON.check:'';
+    entry.className=`assistant-entry${active?' active':''}${now?` is-${now}`:''}`;
+    entry.querySelector('.assistant-state').innerHTML=now==='asking'?UI_ICON.question:now==='unread'?UI_ICON.check:'';
     entry.title=now?`${name} · ${t(titles[now])}`:view.configured?name:`${name} · ${t('Not set up')}`;entry.setAttribute('aria-label',entry.title);
     if(active)entry.setAttribute('aria-current','page');else entry.removeAttribute('aria-current');
   }
