@@ -1,5 +1,8 @@
 export const SETTINGS_TABS = Object.freeze(['general', 'assistant', 'devices', 'hosting', 'prompts', 'memory', 'data', 'information']);
 
+/** On a narrow screen the row slides sideways: bring the selected tab fully into it, with its neighbours on both sides. */
+export const showSelectedTab = root => root.querySelector('.settings-tabs:not([hidden]) [aria-selected="true"]')?.scrollIntoView?.({ block: 'nearest', inline: 'center' });
+
 /** 只切换可见性，不重新加载配置或重建表单，保留各分类尚未保存的输入。 */
 function selectProjectSettingsTab(root, value) {
   root.querySelectorAll('[data-project-settings-tab]').forEach(button => {
@@ -10,6 +13,7 @@ function selectProjectSettingsTab(root, value) {
   root.querySelectorAll('[data-project-settings-panel]').forEach(panel => {
     panel.hidden = panel.dataset.projectSettingsPanel !== value;
   });
+  showSelectedTab(root);
 }
 
 /** 项目内分类不走 openSettings，避免切换时触发 prepareSettings 覆盖草稿。 */
