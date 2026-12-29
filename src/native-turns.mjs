@@ -196,6 +196,8 @@ export class NativeTurnsHome{
  constructor({db,send,online,change,output=()=>{},onTurn=()=>{},assertIdle,attachments=null,leases=null,gitCredential=null,fsFenced=()=>false,projectNotesFor=()=>''}){Object.assign(this,{db,send,online,change,output,onTurn,assertIdle,attachments,leases,gitCredential,fsFenced,projectNotesFor});
   // Every write of a turn gets the next number, so a page that has read the session once is sent only the turns written since.
   this.settled=new Map();this.epoch=randomUUID().slice(0,8);this.writes=0;this.written=new Map();db.addRecordListener?.((kind,id)=>{if(kind==='nativeTurns')this.written.set(id,++this.writes);});
+  db.db.exec(`CREATE INDEX IF NOT EXISTS native_capacity_wait ON records(json_extract(data,'$.nodeId'),json_extract(data,'$.runtime'),json_extract(data,'$.sessionId'))
+    WHERE kind='nativeTurns' AND json_extract(data,'$.status')='waiting' AND json_extract(data,'$.waitingReason')='device_capacity'`);
   db.db.exec("CREATE INDEX IF NOT EXISTS native_turn_session ON records(json_extract(data,'$.nodeId'),json_extract(data,'$.runtime'),json_extract(data,'$.sessionId')) WHERE kind='nativeTurns'; CREATE INDEX IF NOT EXISTS native_turn_client ON records(json_extract(data,'$.clientTurnId')) WHERE kind='nativeTurns';");
   // Sidebar reads must not parse finished turns' event bodies on every workspace refresh.
   db.db.exec("CREATE INDEX IF NOT EXISTS native_turn_active ON records(id) WHERE kind='nativeTurns' AND json_extract(data,'$.status') IN ('starting','running','stopping')");
@@ -410,9 +412,13 @@ export class NativeTurnsHome{
   if(!usage||!Number.isFinite(capacity)||!(Date.parse(worker.capacityReportedAt||0)>since))return false;
   return (usage.active||0)+(usage.organizer||0)+(usage.terminal||0)<capacity;
  }
+ /** Even an unchanged capacity report can unblock a recently deferred turn. */
+ hasCapacityWait(nodeId){
+  return Boolean(this.db.db.prepare("SELECT 1 FROM records INDEXED BY native_capacity_wait WHERE kind='nativeTurns' AND json_extract(data,'$.nodeId')=? AND json_extract(data,'$.status')='waiting' AND json_extract(data,'$.waitingReason')='device_capacity' LIMIT 1").get(nodeId));
+ }
  /** A device reported its capacity (or the periodic check runs): sessions whose first message waits for a slot try again. */
  capacityChanged(nodeId){
-  const rows=this.db.db.prepare("SELECT DISTINCT json_extract(data,'$.runtime') AS runtime,json_extract(data,'$.sessionId') AS sessionId FROM records WHERE kind='nativeTurns' AND json_extract(data,'$.nodeId')=? AND json_extract(data,'$.status')='waiting' AND json_extract(data,'$.waitingReason')='device_capacity'").all(nodeId);
+  const rows=this.db.db.prepare("SELECT DISTINCT json_extract(data,'$.runtime') AS runtime,json_extract(data,'$.sessionId') AS sessionId FROM records INDEXED BY native_capacity_wait WHERE kind='nativeTurns' AND json_extract(data,'$.nodeId')=? AND json_extract(data,'$.status')='waiting' AND json_extract(data,'$.waitingReason')='device_capacity'").all(nodeId);
   for(const r of rows)void this.pump(nodeId,r.runtime,r.sessionId);
   return rows.length;
  }

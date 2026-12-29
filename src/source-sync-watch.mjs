@@ -17,7 +17,7 @@ export const OBSERVATION_INTERVALS=Object.freeze({
 
 /** Background observation persists notices; the existing SourceSync queue transfers files without a browser. */
 export class SourceSyncWatch {
-  constructor({db,send,resolveBinding,blocked=()=>false,busy=()=>false,clock=Date.now,intervals=OBSERVATION_INTERVALS,recursive=false,maxWatches=process.platform==='darwin'?128:4096,pause:wait=pause,scopePause={idle:250,busy:1000,max:5000}}){
+  constructor({db,send,resolveBinding,blocked=()=>false,busy=()=>false,clock=Date.now,intervals=OBSERVATION_INTERVALS,recursive=false,maxWatches=process.platform==='darwin'?128:process.platform==='linux'?8192:4096,pause:wait=pause,scopePause={idle:250,busy:1000,max:5000}}){
     Object.assign(this,{db,send,resolveBinding,blocked,busy,clock,intervals,recursive,maxWatches,pause:wait,scopePause});this.watches=new Map();this.hints=new Map();this.failures=new Map();this.checked=new Map();this.fullChecked=new Map();this.observations=new Map();this.epochs=new Map();this.retryAt=new Map();this.sent=new Map();this.degraded=new Map();this.watchRetryAt=0;this.running=false;this.closed=false;
   }
   /** Until the first complete installation proves every directory is watched, treat the scope as unwatched. */

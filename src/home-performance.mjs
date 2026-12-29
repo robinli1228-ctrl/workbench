@@ -50,3 +50,17 @@ export function coalescedScheduler({run,onError}){
   }
   return {request,close(){closed=true;requested=false;}};
 }
+
+/** Ordinary updates share one trailing refresh. An immediate refresh covers any pending changes. */
+export function pageChanges(publish,{interval=500,now=()=>performance.now()}={}){
+  let last=-Infinity,timer=null;
+  function immediate(){
+    clearTimeout(timer);timer=null;last=now();publish();
+  }
+  function ordinary(){
+    const remaining=last+interval-now();
+    if(remaining<=0)return immediate();
+    if(!timer){timer=setTimeout(immediate,remaining);timer.unref();}
+  }
+  return {immediate,ordinary};
+}

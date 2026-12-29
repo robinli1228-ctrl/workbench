@@ -53,6 +53,7 @@ export class NativeSessionIndex {
         ON CONFLICT(key) DO UPDATE SET path=excluded.path, root=excluded.root`).run(key, source.runtime, source.sessionId, source.path, source.root || '');
       for (const { run } of this.index.db.prepare('SELECT DISTINCT run FROM docs WHERE run IS NOT NULL AND run NOT IN (SELECT key FROM sources)').all()) this.index.removeRun(run);
     });
+    if (this.partial && !wanted.has(this.partial.key)) this.partial = null;
     this.start();
   }
 
@@ -113,11 +114,20 @@ export class NativeSessionIndex {
       const same = row.ino === ino && info.size >= row.offset && (await headOf(row.path, Number(headLength) || 0)) === headHash;
       let offset = row.offset;
       if (row.ino && !same) { this.index.removeRun(row.key); offset = 0; }
-      if (offset >= info.size && same) continue;
-      const to = Math.min(info.size, offset + budget - spent), read = await this.#read(row, offset, to);
+      // Persist only a complete line boundary. A restart can safely reread the last fragment.
+      // At EOF an unfinished line waits for a real change, so it cannot starve later sessions.
+      if (same && (offset >= info.size || (row.complete && row.size === info.size && row.mtime === info.mtimeMs))) continue;
+      const pending = this.partial;
+      const resume = same && pending?.key === row.key && pending.path === row.path && pending.start === offset
+        && pending.ino === ino && info.size >= row.size && (info.size > row.size || info.mtimeMs === row.mtime) ? pending : null;
+      const from = resume?.position ?? offset, to = Math.min(info.size, from + budget - spent);
+      const read = await this.#read(row, from, to, resume);
       if (!read) continue;
-      spent += Math.max(1, to - offset);
-      const length = Math.min(4096, read.end), head = `${length}:${await headOf(row.path, length)}`;
+      spent += Math.max(1, to - from);
+      if (read.position < info.size && read.position > read.end) {
+        this.partial = { key: row.key, path: row.path, ino, start: read.end, position: read.position, carry: read.carry, skipping: read.skipping };
+      } else if (pending?.key === row.key) this.partial = null;
+      const length = Math.min(4096, read.position), head = `${length}:${await headOf(row.path, length)}`;
       this.index.db.prepare('UPDATE sources SET ino=?,size=?,mtime=?,offset=?,head=?,complete=? WHERE key=?')
         .run(ino, info.size, info.mtimeMs, read.end, head, to >= info.size ? 1 : 0, row.key);
       if (to < info.size) return true;
@@ -126,9 +136,9 @@ export class NativeSessionIndex {
   }
 
   /** Indexes complete lines between two offsets; returns where the next read starts, or null when the source left meanwhile. */
-  async #read(row, from, to) {
+  async #read(row, from, to, resume) {
     const handle = await openHistory(row.path, row.session);
-    let position = from, carry = Buffer.alloc(0), lineStart = from, skipping = false;
+    let position = from, carry = resume?.carry ?? Buffer.alloc(0), lineStart = resume?.start ?? from, skipping = resume?.skipping ?? false;
     const tracked = () => Boolean(this.index.db.prepare('SELECT 1 FROM sources WHERE key=?').get(row.key));
     try {
       while (position < to) {
@@ -141,20 +151,20 @@ export class NativeSessionIndex {
         const docs = [];
         for (let lf = data.indexOf(10, cursor); lf >= 0; lf = data.indexOf(10, cursor)) {
           const line = data.subarray(cursor, lf), at = lineStart;
-          lineStart += lf - cursor + 1; cursor = lf + 1;
+          lineStart = position - data.length + lf + 1; cursor = lf + 1;
           if (skipping) { skipping = false; continue; }
           if (line.length && line.length <= MAX_LINE) docs.push(...messagesOf(row, line, at));
         }
         carry = data.subarray(cursor);
         // A single line larger than the limit is skipped without holding it in memory; its end is found in a later chunk.
-        if (carry.length > MAX_LINE) { lineStart += carry.length; carry = Buffer.alloc(0); skipping = true; }
+        if (skipping || carry.length > MAX_LINE) { carry = Buffer.alloc(0); skipping = true; }
         if (docs.length) {
           if (!tracked()) return null; // removed while reading: write nothing for it
           this.index.batch(() => { for (const doc of docs) this.index.put(doc.ref, doc); });
         }
       }
     } finally { await handle.close(); }
-    return tracked() ? { end: lineStart } : null;
+    return tracked() ? { end: lineStart, position, carry, skipping } : null;
   }
 
   /**
