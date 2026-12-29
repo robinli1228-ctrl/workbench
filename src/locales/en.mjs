@@ -929,7 +929,6 @@ wb setup catalog     The platform now: projects with their chats (who is working
 wb setup catalog NAME  One project (notes, roles with device, model and instructions, folders, repositories, access on each device, chats, timers) or one device (CLIs, models, project folders)
 wb history [WORDS] [--project PROJECT] [--chat CHAT] [--role ROLE] [--file PATH] [--since TIME] [--until TIME] [--limit N] [--steps]
                      Messages and results of every group chat, newest first; without words the latest messages (go further back with --until). TIME: 30m, 2h, 3d, today, 2026-10-20. --steps also searches what roles did during their turns. For more of one chat, name its --project and --chat and pass the returned --cursor
-wb task list | show | create | update  Your to-do list in this conversation.
 wb history --tasks [--project PROJECT] [--chat CHAT] [--status todo|in_progress|done|cancelled|all]
                      The chat tasks of every project, unfinished ones by default
 wb history --sessions [WORDS] [--device DEVICE] [--cli claude|codex|grok|agy] [--limit N]
@@ -975,6 +974,8 @@ wb device write '{"device":"DEVICE","path":"/ABSOLUTE/PATH/a.md","content":"TEXT
                      or file (a local file, at most 10 MB); append:true, "delete":true, "moveTo":"PATH"
 wb device run '{"device":"DEVICE","command":"git log -3","cwd":"/ABSOLUTE/PATH","timeout":300}'
                      One shell command without input, at most 600 seconds; you get the last 64 KB of output and the exit code
+wb task list | show T1 | create '<JSON>' | update T1 '<JSON>'
+                     Your to-do list in this conversation. list shows only unfinished tasks. For example, wb task create '{"requestId":"x-report","title":"X morning news","description":"Wait for the user to sign in to X, test the feed, then set the timer"}' and wb task update T1 '{"revision":1,"status":"done","resultSummary":"Result"}'. Status values are todo, in_progress, done and cancelled. Use the last revision returned for the task.
 wb timer list | create | update | pause | resume | delete '<JSON>'
                      Wake yourself in this conversation later, e.g. wb timer create '{"requestId":"remind-1","name":"Recheck","description":"Recheck the deployment","type":"once","onceAt":"2026-10-25T09:00:00+08:00"}'; repeated: make the type "interval" with "intervalMinutes":30 (5 at least), "daily" with "time":"08:00", or "weekly" with "weekday":1 (0 is Sunday) and "time"; add "timezone":"Asia/Shanghai" when it differs. update takes id, revision and the whole name, prompt and time; pause, resume and delete only the id
 wb help preview      How to show the user a page`,

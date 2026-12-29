@@ -929,7 +929,6 @@ wb setup catalog     平台现状：各项目的群聊（谁在干活、谁在�
 wb setup catalog 名称  看一个项目（说明、角色的设备/模型/提示词、目录、仓库、在各设备上的权限、群聊、定时）或一台设备（CLI、模型、项目目录）
 wb history [关键词] [--project 项目] [--chat 群聊] [--role 角色] [--file 路径] [--since 时间] [--until 时间] [--limit N] [--steps]
                      所有群聊的消息和结论，新的在前；不带关键词就列最新的消息（用 --until 往前翻）。时间写 30m、2h、3d、today、2026-10-20。--steps 连角色执行过程一起搜。要继续翻某个群聊，用 --project 和 --chat 指明，再带上返回的 --cursor
-wb task list | show | create | update  你这个对话里的待办。
 wb history --tasks [--project 项目] [--chat 群聊] [--status todo|in_progress|done|cancelled|all]
                      所有项目的群聊任务，默认只列未完成的
 wb history --sessions [关键词] [--device 设备] [--cli claude|codex|grok|agy] [--limit N]
@@ -975,6 +974,8 @@ wb device write '{"device":"设备","path":"/绝对路径/a.md","content":"文�
                      或用 file（本机文件，最多 10 MB）；还有 append:true、"delete":true、"moveTo":"路径"
 wb device run '{"device":"设备","command":"git log -3","cwd":"/绝对路径","timeout":300}'
                      执行一条 shell 命令，没有输入，最多 600 秒；返回最后 64 KB 输出和退出码
+wb task list | show T1 | create '<JSON>' | update T1 '<JSON>'
+                     你自己在这个对话里的待办，list 只列没做完的。例如 wb task create '{"requestId":"x-report","title":"X 早报","description":"等用户登录 X 后试读，再建定时"}'，wb task update T1 '{"revision":1,"status":"done","resultSummary":"结果"}'；状态有 todo、in_progress、done、cancelled，revision 写上次返回的值
 wb timer list | create | update | pause | resume | delete '<JSON>'
                      过后在这个对话里叫醒自己，例如 wb timer create '{"requestId":"remind-1","name":"复查","description":"复查部署结果","type":"once","onceAt":"2026-10-25T09:00:00+08:00"}'；重复的把 type 换成 "interval" 加 "intervalMinutes":30（最少 5），"daily" 加 "time":"08:00"，或 "weekly" 加 "weekday":1（0 是周日）和 "time"，时区不同时加 "timezone":"Asia/Shanghai"。update 要写 id、revision 和完整的名称、提示词、时间；pause、resume、delete 只要 id
 wb help preview      给用户看页面的做法`,
