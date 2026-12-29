@@ -1,7 +1,7 @@
 // One way to write a time on every page: today is the clock alone, this year adds the date, an older one its year.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { timeText, clockText, secondsText, fullTimeText } from '../public/time-text.js';
+import { timeText, clockText, dayText, secondsText, fullTimeText } from '../public/time-text.js';
 
 const now = new Date(2026, 11, 21, 15, 0, 0);
 
@@ -15,6 +15,10 @@ test('midnight is 00:00, never 24:00 or 12:00 AM', () => {
   assert.equal(timeText(new Date(2026, 11, 21, 0, 0), now), '00:00');
   assert.equal(clockText(new Date(2026, 11, 21, 0, 7)), '00:07');
   assert.equal(secondsText(new Date(2026, 11, 21, 0, 7, 9)), '00:07:09');
+});
+
+test('a day next to a clock names the weekday', () => {
+  assert.match(dayText(new Date(2026, 11, 29, 9, 5)), /^(Tue, Dec 29|12\u670829\u65e5 \u5468\u4e8c)$/); assert.equal(dayText(''), '');
 });
 
 test('ISO text and milliseconds are read alike; a missing or broken time writes nothing', () => {
