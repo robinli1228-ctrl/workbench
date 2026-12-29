@@ -1260,14 +1260,14 @@ const hasProcess=turn=>{const rows=processRows(turn);return rows.some(r=>r.kind=
    for(const old of root.querySelectorAll('.native-turn-anchored,.nt-system-detail'))old.remove();
    for(const row of root.querySelectorAll('[data-native-live-hidden]')){row.hidden=false;delete row.dataset.nativeLiveHidden;}
    for(const row of root.querySelectorAll('[data-history-duration]')){if(row.dataset.historyDuration)row.dataset.duration=row.dataset.historyDuration;else delete row.dataset.duration;delete row.dataset.historyDuration;}}
-  function detach(){suspend();clearFeedMarks(historyEl);current=null;turns=[];historyEl=null;historyAnchors.clear();feedSignature='';liveReplies.clear();feed.replaceChildren();shell.remove();revokeUrls();}
+  function detach(){suspend();if(queueDialog.open)queueDialog.close();clearFeedMarks(historyEl);current=null;turns=[];historyEl=null;historyAnchors.clear();feedSignature='';liveReplies.clear();feed.replaceChildren();shell.remove();revokeUrls();}
   // 切换导航只暂停读取，保留底部和历史布局，返回时不必等异步刷新才能显示。
   function suspend(){fetchTicket++;refreshRequest=null;clearInterval(poll);poll=null;clearTimeout(soonTimer);soonTimer=null;again=false;}
   function resume(){if(current)void refresh();}
   function attach(value,{readable,historyAt:at,history}){bindConversation(value);const same=current&&k()===`${value.nodeId}/${value.runtime}/${value.sessionId}`;current=value;historyAt=at;historyEl=history;if(!same){suspend();turns=[];settings={model:null,effort:null};historyAnchors.clear();feed.replaceChildren();}
    const worker=getData().workers?.find(w=>w.id===value.nodeId);supported=worker?.capabilities?.nativeTurns===3;
    const eligible=readable&&value.canResume!==false&&!value.canReopen&&Boolean(value.workspace);
-   if(!eligible){shell.remove();clearFeedMarks(historyEl);feedSignature='';markLatestDuration();return;}
+   if(!eligible){if(queueDialog.open)queueDialog.close();shell.remove();clearFeedMarks(historyEl);feedSignature='';markLatestDuration();return;}
    // The timeline may have moved its cached nodes and removed our saved-reply overlay even when their IDs are unchanged.
    feedSignature='';if(shell.parentNode!==content)content.append(shell);render();void refresh();recheck();
   }
@@ -1413,6 +1413,16 @@ const hasProcess=turn=>{const rows=processRows(turn);return rows.some(r=>r.kind=
   const form=el('form','chat-composer native-takeover-form'),barRow=el('div','chat-input-bar'),field=el('div','chat-input-field'),note=el('p','workspace-note native-takeover-note'),tray=el('div','chat-attachments native-takeover-tray');
   // Queued messages sit above the composer like the group-chat queue: steer interrupts the reply and sends that one now, × withdraws it.
   const queue=el('details','message-queue native-queue'),queueSummary=el('summary',''),queueList=el('div','message-queue-list');queue.open=true;queue.append(queueSummary,queueList);queue.hidden=true;
+  // The same drawer as in the group chat: queue and question rise together out of the composer's top line.
+  const drawer=el('div','chat-tray');
+  // "View all" moves the live list into a dialog, where every message shows in full; closing puts it back.
+  const queueDialog=el('dialog','message-queue-dialog native-queue'),queueDialogHead=el('div','message-queue-dialog-head');queueDialog.append(queueDialogHead);queueDialog.setAttribute('aria-label',t('Queue'));
+  let queueDialogKey=null,foldedByQuestion=null;
+  const openQueue=()=>{queueDialogKey=k();if(!queueDialog.isConnected)document.body.append(queueDialog);queueDialog.append(queueList);queueSignature='';renderQueue();queueDialog.showModal();};
+  queueDialog.addEventListener('close',()=>{queueDialogHead.replaceChildren();queue.append(queueList);queueSignature='';if(current)renderQueue();});
+  queueDialog.addEventListener('click',e=>{if(e.target===queueDialog)queueDialog.close();});
+  // While a question waits the queue stays folded: its title bar opens the full list in the dialog instead.
+  queueSummary.addEventListener('click',e=>{if(foldedByQuestion!==null&&!e.target.closest('button')){e.preventDefault();openQueue();}});
   const queuePending=new Set();
   /** The queue above the composer: pause/resume at the right of its title, and per message a drag grip, the text with its send
    * time on hover, then steer, edit (back to the input box) and delete. Rebuilt only when the queue itself changed, so a press on
@@ -1436,20 +1446,30 @@ const hasProcess=turn=>{const rows=processRows(turn);return rows.some(r=>r.kind=
   /** The CLI's question card above the composer (public/ask-card.js). */
   const askCard=createAskCard({t,shouldFocus:()=>!input.matches(':focus'),onSend:async(entry,body)=>{
    try{await api(`${turnsUrl()}/${encodeURIComponent(entry.key)}/answer`,{method:'POST',json:body});await refresh();return true;}catch(error){operation().message=t(error.message);render();return false;}}});
-  const ask=askCard.node;
-  function renderAsk(){const live=activeTurn(),q=live?.question&&!live.question.answered?live.question:null;askCard.render(q&&current?{key:live.id,question:q}:null);}
+  const ask=askCard.node;drawer.append(queue,ask);
+  function renderAsk(){const live=activeTurn(),q=live?.question&&!live.question.answered?live.question:null;askCard.render(q&&current?{key:live.id,question:q}:null);
+   // While a question waits right above the input, the queue folds to its title bar; it opens again as it was once answered.
+   if(q&&foldedByQuestion===null){foldedByQuestion=queue.open;queue.open=false;}else if(!q&&foldedByQuestion!==null){queue.open=foldedByQuestion;foldedByQuestion=null;}}
   function renderQueue(){
    const pos=optimisticOrder?new Map(optimisticOrder.map((id,i)=>[id,i])):null;
    const provisional=queuesBehind()?pendingSend():null;
    const waiting=turns.filter(x=>x.status==='waiting').sort((a,b)=>Number(Boolean(b.steer))-Number(Boolean(a.steer))||(pos?(pos.get(a.id)??Infinity)-(pos.get(b.id)??Infinity):0)||queueRank(a)-queueRank(b));
    const signature=JSON.stringify([k(),waiting.map(x=>[x.id,x.prompt,Boolean(x.steer),Boolean(x.supplementing),x.createdAt,(x.attachments||[]).map(a=>a.id),x.waitingReason||null]),queueState,[...queuePending],provisional?[provisional.pending.clientTurnId,provisional.confirmed?'stored':sendState(provisional,operation(k()))]:null]);
+   if(queueDialog.open&&queueDialogKey!==k())queueDialog.close();
    if(queueOrder.active()||signature===queueSignature)return;queueSignature=signature;
    const count=waiting.length+(provisional?1:0);
-   queue.hidden=!count;queueList.replaceChildren();if(!count)return;
-   const paused=Boolean(queueState?.paused),head=[el('span','message-queue-title',t('Queue · {v}',{v:count}))];queue.classList.toggle('is-paused',paused);
-   if(paused)head.push(el('span','message-queue-paused',t('Paused')));
-   if(queueState){const toggle=iconButton(paused?'play':'pause',paused?'Resume the queue':'Pause the queue: keep these messages after the reply ends',e=>{e.preventDefault();e.stopPropagation();void setQueuePaused(!paused);},`message-queue-pause${paused?' is-paused':''}`);head.push(toggle);}
-   queueSummary.replaceChildren(...head);
+   queue.hidden=!count;queueList.replaceChildren();if(!count){if(queueDialog.open)queueDialog.close();return;}
+   const paused=Boolean(queueState?.paused);queue.classList.toggle('is-paused',paused);
+   // The same title bar in the drawer and, while it is open, in the "View all" dialog: icon, title, pause, then View all or Close.
+   const titleBar=inDialog=>{const icon=el('span','message-queue-icon');icon.innerHTML=UI_ICON.queue;const head=[icon,el('span','message-queue-title',t('Queue · {v}',{v:count}))];
+    if(paused)head.push(el('span','message-queue-paused',t('Paused')));
+    if(queueState)head.push(iconButton(paused?'play':'pause',paused?'Resume the queue':'Pause the queue: keep these messages after the reply ends',e=>{e.preventDefault();e.stopPropagation();void setQueuePaused(!paused);},`message-queue-pause${paused?' is-paused':''}`));
+    if(inDialog){const close=closeIcon(el('button','icon-button message-queue-close'),t('Close'));close.type='button';close.onclick=()=>queueDialog.close();head.push(close);}
+    else head.push(iconButton('fullscreen','View all',e=>{e.preventDefault();e.stopPropagation();openQueue();},'message-queue-all'));
+    return head;};
+   queueSummary.replaceChildren(...titleBar(false));
+   // A focused button in the dialog's title bar keeps the focus when the bar is drawn again.
+   if(queueDialogKey===k()&&queueList.parentElement===queueDialog){const focused=queueDialogHead.contains(document.activeElement)?[...document.activeElement.classList].find(name=>name.startsWith('message-queue-')):null;queueDialogHead.replaceChildren(...titleBar(true));if(focused)queueDialogHead.querySelector(`.${focused}`)?.focus();}
    const orderable=Boolean(queueState)&&waiting.filter(x=>!x.steer).length>1;queueList.classList.toggle('is-orderable',orderable);
    waiting.forEach((turn,i)=>{const row=el('div','message-queue-item'),info=el('div','message-queue-info');
     if(orderable&&!turn.steer){row.dataset.orderId=turn.id;const grip=el('span','message-queue-grip');grip.innerHTML=GRIP;grip.title=t('Drag to reorder');row.append(grip);}
@@ -1462,7 +1482,7 @@ const hasProcess=turn=>{const rows=processRows(turn);return rows.some(r=>r.kind=
     const busy=queuePending.has(turn.id)||Boolean(turn.supplementing),live=activeTurn(),adds=['claude','codex'].includes(turn.runtime)&&live?.status==='running'&&!live.control,steer=el('button',`icon-button message-queue-steer${busy||turn.steer?' is-active':''}`);steer.type='button';steer.innerHTML="<svg width=\"18\" height=\"18\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M21 3 10.5 13.5\"/><path d=\"M21 3 14.5 21l-4-7.5L3 9.5z\"/><path d=\"M3.5 17.5H7M2.5 21H6\"/></svg>";steer.title=t(turn.supplementing?'Adding this message to the current reply':busy?(adds?'Sending this message':'Interrupting and starting this message'):turn.steer?(adds?'Send this message first':'Refresh session state and retry this message'):adds?'Add this message to the current reply without interrupting it':'Interrupt the current reply and send this message now');steer.setAttribute('aria-label',steer.title);steer.disabled=busy;
     steer.onclick=async()=>{queuePending.add(turn.id);queueSignature='';renderQueue();try{await api(`${turnsUrl()}/${encodeURIComponent(turn.id)}/steer`,{method:'POST',json:{}});await refresh();}catch(error){operation().message=t(error.message);render();}finally{queuePending.delete(turn.id);renderQueue();}};
     row.append(steer);
-    if(queueState){const edit=iconButton('edit','Edit: back to the input box',()=>void editQueued(turn),'message-queue-edit');edit.disabled=busy||Boolean(operation().editing);row.append(edit);}
+    if(queueState){const edit=iconButton('edit','Edit: back to the input box',()=>{if(queueDialog.open)queueDialog.close();void editQueued(turn);},'message-queue-edit');edit.disabled=busy||Boolean(operation().editing);row.append(edit);}
     const remove=iconButton('trash','Delete',()=>void withdrawQueued(turn),'message-queue-delete');// A message Claude has not read yet can still be taken back from its queue.
     remove.disabled=queuePending.has(turn.id)||Boolean(turn.supplementing)&&(turn.runtime!=='claude'||Boolean(turn.withdrawing));row.append(remove);
     queueList.append(row);});
@@ -1492,7 +1512,7 @@ const hasProcess=turn=>{const rows=processRows(turn);return rows.some(r=>r.kind=
    // Disabling the textarea while a send is in flight drops focus; give it back once typing is possible again.
    const locked=op.sending||op.releasing||op.editing||Boolean(d.pending)||agentSwitchUI.busy(value);if(locked&&!input.disabled&&[input,sendButton].includes(document.activeElement))refocus=true;
    input.disabled=locked;attachButton.disabled=locked;
-   if(!shell.contains(form))shell.replaceChildren(queue,ask,form);resize();
+   if(!shell.contains(form))shell.replaceChildren(drawer,form);resize();
    if(refocus&&!locked){refocus=false;if(document.activeElement===document.body||document.activeElement===sendButton)input.focus({preventScroll:true});}
   }
   async function endTakeover(value){const id=sessionKey(value),op=operation(id);if(op.releasing)return;op.releasing=true;op.message='';if(k()===id){render();renderSide(value,value.sessionId,true);}try{await api(`${endpoint(value.nodeId)}/takeover/release`,{method:'POST',json:{runtime:value.runtime,sessionId:value.sessionId}});if(k()===id)await refresh();else await onStateRefresh();}catch(error){op.releasing=false;op.message=t(error.message);if(k()===id){render();renderSide(value,value.sessionId,true);}}}
