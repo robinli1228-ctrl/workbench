@@ -110,8 +110,8 @@ export function createAiOverview({ api, getData, agentIcon, onError = () => {}, 
   function times() { if (document.hidden) return; const now = new Date(); put($('.ai-devices time span'), dayText(now)); put($('.ai-devices time b'), hourText(now)); for (const row of rows.values()) time(row); }
   /** Robot, lane and state start together, so what the robot sends arrives when the state moves. */
   function pose(row, name) {
-    if (row.pose === name) return; row.pose = name;
-    row.robot.innerHTML = robots.robot(name, row.item.app === 'workbench' ? 'bench' : row.item.app === 'workbuddy' ? 'buddy' : 'codex'); row.lane.innerHTML = robots.lane(name); row.node.dataset.pose = name;
+    if (row.pose === name) return; row.pose = name; const tone = row.item.app === 'workbench' ? 'bench' : row.item.app === 'workbuddy' ? 'buddy' : 'codex';
+    row.robot.innerHTML = robots.robot(name, tone); row.lane.innerHTML = robots.lane(name); row.end.innerHTML = robots.end(name, tone); row.node.dataset.pose = name;
   }
   /** What the robot does now. Of the poses that fit, the one fewest others have, so a list of eight is not all sleepers. */
   function settle(row) {
@@ -137,8 +137,8 @@ export function createAiOverview({ api, getData, agentIcon, onError = () => {}, 
   }
   function add(item) {
     const node = el('div', 'ai-row'); node.setAttribute('role', 'listitem');
-    node.innerHTML = `<div class="ai-card"><span class="ai-robot"></span><div class="ai-text"><strong translate="no"></strong><small><span class="ai-where" translate="no"></span></small></div><div class="ai-lane" translate="no" aria-hidden="true"></div><div class="ai-state"><span class="ai-mark"><i class="ai-hit"></i><svg class="ai-check" viewBox="0 0 24 24" aria-hidden="true">${BOLT}</svg><span class="ai-word"></span></span><small></small></div><div class="ai-sweep"></div></div>`;
-    const row = { node, robot: node.querySelector('.ai-robot'), lane: node.querySelector('.ai-lane'), mark: node.querySelector('.ai-mark'), title: node.querySelector('.ai-text strong'), where: node.querySelector('.ai-where'), state: node.querySelector('.ai-word'), time: node.querySelector('.ai-state small') };
+    node.innerHTML = `<div class="ai-card"><span class="ai-robot"></span><div class="ai-text"><strong translate="no"></strong><small><span class="ai-where" translate="no"></span></small></div><div class="ai-lane" translate="no" aria-hidden="true"></div><div class="ai-state"><span class="ai-spot"><span class="ai-mark"><i class="ai-hit"></i><svg class="ai-check" viewBox="0 0 24 24" aria-hidden="true">${BOLT}</svg><span class="ai-word"></span></span><span class="ai-end" translate="no" aria-hidden="true"></span></span><small></small></div><div class="ai-sweep"></div></div>`;
+    const row = { node, robot: node.querySelector('.ai-robot'), lane: node.querySelector('.ai-lane'), end: node.querySelector('.ai-end'), mark: node.querySelector('.ai-mark'), title: node.querySelector('.ai-text strong'), where: node.querySelector('.ai-where'), state: node.querySelector('.ai-word'), time: node.querySelector('.ai-state small') };
     row.where.before(icon(item.app)); node.style.setProperty('--d', `-${number(item.id) % 60 / 10}s`); rows.set(item.id, row); paint(row, item); settle(row); return row;
   }
 
@@ -190,11 +190,11 @@ export function createAiOverview({ api, getData, agentIcon, onError = () => {}, 
   async function cheer(row, item) {
     const done = () => { paint(row, item); pose(row, 'cheer'); }; if (calm()) return done();
     pose(row, 'throw');
-    const [x, y] = middle(row.robot), [u, v] = middle(row.mark), hand = [x + 6, y - 24], check = el('i', 'ai-thrown'), at = (dx, dy, rest) => ({ transform: `translate(${dx}px,${dy}px) ${rest}` });
+    const [x, y] = middle(row.robot), [u, v] = middle(row.mark), hand = [x + 19, y - 3], check = el('i', 'ai-thrown'), at = (dx, dy, rest) => ({ transform: `translate(${dx}px,${dy}px) ${rest}` });
     check.innerHTML = `<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="#fff" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round">${BOLT}</svg>`;
     check.style.cssText = `left:${hand[0] - 13}px;top:${hand[1] - 13}px;width:26px;height:26px`; $('.ai-sparks').append(check);
     const way = Array.from({ length: 11 }, (_, k) => ({ ...at((u - hand[0]) * k / 10, (v - hand[1]) * k / 10 - 30 * Math.sin(k / 10 * Math.PI), `rotate(${72 * k}deg) scale(${1.15 - k * .03})`), offset: .55 + k * .045 }));
-    move(check, [at(14, 14, 'scale(0)'), { ...at(-12, 0, 'rotate(-30deg) scale(1.15)'), offset: .42 }, ...way], { duration: 900, easing: 'linear', fill: 'both' });
+    move(check, [at(4, 24, 'scale(0)'), { ...at(1, 25, 'rotate(-30deg) scale(1.15)'), offset: .42 }, ...way], { duration: 900, easing: 'linear', fill: 'both' });
     await wait(900); check.remove(); done(); burst(middle(row.mark));
     move(row.mark, [{ transform: 'scale(.4) rotate(-14deg)' }, { transform: 'scale(1.35) rotate(5deg)', offset: .4 }, { transform: 'scale(.94)', offset: .7 }, { transform: 'none' }], { duration: 620 });
     move(row.node.querySelector('.ai-hit'), [{ opacity: .8, transform: 'scale(.8)' }, { opacity: 0, transform: 'scale(1.5,2.4)' }], { duration: 700 });

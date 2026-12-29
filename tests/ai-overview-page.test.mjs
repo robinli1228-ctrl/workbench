@@ -38,13 +38,17 @@ test('the animations move and fade only, so the browser does not paint the page 
   for (const [whole, body] of frames) for (const [, rules] of body.matchAll(/\{([^{}]*)\}/g)) for (const rule of rules.split(';').filter(r => r.trim())) assert.match(rule.trim(), /^(transform|opacity|animation-timing-function):/, whole.slice(0, 80));
 });
 
-test('every robot sends something to the state of its row, and the state answers on the same clock', async () => {
-  const { WORKING, RESTING, lane, robot } = await import('../public/ai-robots.js'), css = await read('public/styles.css');
-  const seconds = selector => new RegExp(`${selector.replace(/[[\]".>+*]/g, '\\$&')}\\{[^}]*animation:[\\w-]+ ([\\d.]+)s`).exec(css)?.[1];
+test('every robot reaches the state of its row, and the state answers on the same clock', async () => {
+  const { WORKING, RESTING, lane, end, robot, robotColors } = await import('../public/ai-robots.js'), css = await read('public/styles.css');
+  const colors = new Set([...robotColors().matchAll(/ id="([\w-]+)"/g)].map(m => m[1])), seconds = pattern => [...css.matchAll(new RegExp(`${pattern}[^{}]*\\{[^}]*animation:[\\w-]+ ([\\d.]+)s`, 'g'))].map(m => Number(m[1]));
+  for (const pose of [...WORKING, ...RESTING, 'ask', 'throw', 'cheer', 'moon']) for (const tone of ['bench', 'codex', 'buddy']) {
+    const drawn = robot(pose, tone) + lane(pose) + end(pose, tone); assert.doesNotMatch(drawn, /undefined|NaN/, pose);
+    for (const [, id] of drawn.matchAll(/url\(#([\w-]+)\)/g)) assert.ok(colors.has(id), `${pose}: ${id}`);
+  }
   for (const pose of [...WORKING, ...RESTING, 'ask']) {
-    const sent = /class="go-(\w+)/.exec(lane(pose))?.[1]; assert.ok(sent, pose); assert.doesNotMatch(robot(pose, 'codex') + lane(pose), /undefined|NaN/);
-    const answers = [...css.matchAll(new RegExp(`\\[data-pose="${pose}"\\] \\.ai-(?:mark|check|word)[^{]*\\{[^}]*animation:[\\w-]+ ([\\d.]+)s`, 'g'))].map(m => Number(m[1])), way = Number(seconds(`.go-${sent}`));
-    assert.ok(answers.length, `${pose}: the state moves`);
-    for (const each of answers) assert.ok(Math.abs(way / each - Math.round(way / each)) < 0.001, `${pose}: ${way} s and ${each} s keep together`);
+    const sent = /class="((?:go|at)-\w+)/.exec(lane(pose) + end(pose, 'codex'))?.[1]; assert.ok(sent, pose);
+    const way = seconds(`\\.${sent}\\b`)[0], answers = seconds(`\\[data-pose="${pose}"\\] \\.ai-(?:mark|check|word)`);
+    assert.ok(way && answers.length, `${pose}: the state moves`);
+    for (const each of answers) assert.ok([way / each, each / way].some(n => Math.abs(n - Math.round(n)) < 0.001), `${pose}: ${way} s and ${each} s keep together`);
   }
 });
