@@ -1,5 +1,5 @@
 import { t } from './i18n.js';
-import { timeText } from './time-text.js';
+import { clockText as hourText, dayText, timeText } from './time-text.js';
 
 /**
  * The phone's AI overview: how many sessions work, how many ended today, and the newest eight, in Workbench and outside it.
@@ -54,7 +54,7 @@ export function createAiOverview({ api, getData, agentIcon, onError = () => {}, 
   function build() {
     dialog = el('dialog', 'ai-overview'); dialog.id = 'ai-overview'; dialog.tabIndex = -1; // Takes the focus itself: on the close button WebKit draws a ring after a tap.
     dialog.innerHTML = `${robots.robotColors()}<header><h2></h2><button type="button" class="ai-overview-close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button></header>
-      <div class="ai-overview-body"><section class="ai-sky"><i></i><i></i><i></i><b></b><b></b><b></b><b></b><p class="ai-devices"><span class="ai-live"></span><span></span></p>
+      <div class="ai-overview-body"><section class="ai-sky"><i></i><i></i><i></i><b></b><b></b><b></b><b></b><p class="ai-devices"><span class="ai-live"></span><span class="ai-online"></span><time translate="no"><span></span><b></b></time></p>
       <div class="ai-count" data-count="running"><div class="ai-scene"></div><div><strong></strong><span></span></div></div><div class="ai-count" data-count="done"><div class="ai-scene">${robots.robot('moon', 'rest')}</div><div><strong></strong><span></span></div></div></section>
       <div class="ai-rows" role="list"></div><p class="ai-empty" hidden></p><div class="ai-sparks" aria-hidden="true"></div></div>`;
     $('h2').textContent = t('AI overview'); $('.ai-overview-close').title = t('Close'); $('.ai-overview-close').setAttribute('aria-label', t('Close'));
@@ -90,7 +90,7 @@ export function createAiOverview({ api, getData, agentIcon, onError = () => {}, 
   const marks = () => JSON.stringify((getData().sidebarExecutions || []).map(item => [item.id, item.waiting === true]));
   function devices() {
     const n = (getData().workers || []).filter(worker => worker.online).length;
-    $('.ai-devices > span:last-child').textContent = lost ? t('Connection interrupted') : n ? t(n === 1 ? '{count} device online' : '{count} devices online', { count: n }) : t('No devices online'); $('.ai-devices').classList.toggle('is-off', lost || !n);
+    $('.ai-online').textContent = lost ? t('Connection interrupted') : n ? t(n === 1 ? '{count} device online' : '{count} devices online', { count: n }) : t('No devices online'); $('.ai-devices').classList.toggle('is-off', lost || !n);
   }
   /** With every state the page gets: the entry's number, and a new read when Workbench's own work changed. */
   function update() { renderEntry(); if (!open || !dialog) return; devices(); const now = marks(); if (now !== signature && !document.hidden) { signature = now; void load(); } }
@@ -104,8 +104,10 @@ export function createAiOverview({ api, getData, agentIcon, onError = () => {}, 
   }
   const empty = text => { const note = $('.ai-empty'); note.hidden = !text; note.textContent = text || ''; };
 
-  const time = row => { const now = Date.now() + skew, { item } = row, text = busy(item) ? (item.startedAt ? clockText(now - Date.parse(item.startedAt)) : '') : agoText(item.endedAt, now); if (row.time.textContent !== text) row.time.textContent = text; };
-  function times() { if (!document.hidden) for (const row of rows.values()) time(row); }
+  const time = row => { const now = Date.now() + skew, { item } = row, text = busy(item) ? (item.startedAt ? clockText(now - Date.parse(item.startedAt)) : '') : agoText(item.endedAt, now); put(row.time, text); };
+  const put = (node, text) => { if (node.textContent !== text) node.textContent = text; };
+  /** Once a second while the page is open and on screen: the clock in the top line and the times in the rows. */
+  function times() { if (document.hidden) return; const now = new Date(); put($('.ai-devices time span'), dayText(now)); put($('.ai-devices time b'), hourText(now)); for (const row of rows.values()) time(row); }
   /** Robot, lane and state start together, so what the robot sends arrives when the state moves. */
   function pose(row, name) {
     if (row.pose === name) return; row.pose = name;

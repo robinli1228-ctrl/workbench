@@ -5,7 +5,7 @@ import { dateLocale } from './i18n.js';
  * time belongs in the tooltip. Building a formatter is far slower than using one, so one per locale and shape is kept.
  */
 const DATE = { month: '2-digit', day: '2-digit' }, CLOCK = { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }, YEAR = { year: 'numeric' }, SECOND = { second: '2-digit' };
-const SHAPES = { clock: CLOCK, seconds: { ...CLOCK, ...SECOND }, date: { ...DATE, ...CLOCK }, year: { ...YEAR, ...DATE, ...CLOCK }, full: { ...YEAR, ...DATE, ...CLOCK, ...SECOND } };
+const SHAPES = { clock: CLOCK, seconds: { ...CLOCK, ...SECOND }, date: { ...DATE, ...CLOCK }, year: { ...YEAR, ...DATE, ...CLOCK }, full: { ...YEAR, ...DATE, ...CLOCK, ...SECOND }, day: { month: 'short', day: 'numeric', weekday: 'short' } };
 const formats = new Map();
 function write(date, shape) {
   const locale = dateLocale(), key = `${locale}|${shape}`;
@@ -20,6 +20,8 @@ export function timeText(value, now = new Date()) {
 }
 /** The clock alone, for rows that sit under a date line. */
 export const clockText = value => { const date = dateOf(value); return date ? write(date, 'clock') : ''; };
+/** Date and weekday, next to a clock that shows the time now. */
+export const dayText = value => { const date = dateOf(value); return date ? write(date, 'day').replace(/\u65e5(?=\u5468)/, '\u65e5 ') : ''; };
 /** Clock with seconds, for steps of a run. */
 export const secondsText = value => { const date = dateOf(value); return date ? write(date, 'seconds') : ''; };
 /** Everything, for tooltips. */

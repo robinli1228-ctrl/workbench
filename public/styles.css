@@ -5084,6 +5084,8 @@ dialog :is(#role-form, #supervisor-form) > .form-actions { margin-right: calc(-1
 .ai-live, .ai-live::after { width: 7px; height: 7px; border-radius: 50%; background: #35e0a1; }
 .ai-live { position: relative; }
 .ai-live::after { position: absolute; inset: 0; animation: ai-live 2s ease-out infinite; content: ""; }
+.ai-devices time { display: flex; align-items: baseline; gap: 8px; margin-left: auto; color: rgb(255 255 255 / 66%); white-space: nowrap; }
+.ai-devices time b { color: #fff; font-size: 15px; font-weight: 600; }
 .ai-devices.is-off .ai-live { background: #8a90a6; }
 .ai-devices.is-off .ai-live::after { display: none; }
 @keyframes ai-live { from { transform: none; opacity: .7; } to { transform: scale(3.2); opacity: 0; } }
