@@ -29,6 +29,7 @@
             <strong>Agent Workbench</strong>
             <span>Collaboration Console</span>
           </div>
+          <button type="button" class="assistant-entry" id="assistant-entry" hidden><span class="assistant-mark" aria-hidden="true"></span><span class="assistant-state" aria-hidden="true"></span></button>
         </div>
 
         <div class="sidebar-heading">
@@ -38,7 +39,6 @@
           </div>
           <button class="icon-button inverse new-conversation-button" id="show-project-form" type="button" aria-label="New project"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4H5a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h1v3l4-3h8a2 2 0 0 0 2-2v-5"/><path d="M19 2v6m-3-3h6"/></svg></button>
         </div>
-        <button type="button" class="project-item" id="assistant-entry" hidden><span class="assistant-mark" aria-hidden="true"></span><span class="project-item-copy has-status"><strong></strong><span class="list-run-status" aria-hidden="true"></span></span></button>
         <nav class="project-list" id="project-list" aria-live="polite"><div class="list-skeleton" aria-hidden="true"><span></span><span></span><span></span></div></nav>
         <div class="sidebar-footer">
           <button class="icon-button" id="show-token-usage" type="button" aria-label="Token Usage" title="Token Usage">
@@ -576,6 +576,7 @@
               </section>
               <section class="settings-list" aria-labelledby="language-section-title">
                 <header class="settings-list-head"><div><h3>Interface</h3></div></header>
+                <div class="settings-row" id="app-address-row" hidden><span class="settings-row-label">Workbench address<small>The address this app opens</small></span><span class="settings-row-value" id="app-address" translate="no"></span><button class="secondary" id="change-app-address" type="button">Change</button></div>
                 <div class="settings-row"><span class="settings-row-label"><label for="owner-name-input">User name</label><small>Shown as the sender of your messages, including on share links</small></span><span class="settings-row-value"><input id="owner-name-input" type="text" maxlength="32" autocomplete="off" placeholder="Me"><span id="owner-name-feedback" class="form-feedback" role="status" hidden></span></span></div>
                 <div class="settings-row"><span class="settings-row-label"><span id="language-section-title">Language</span><small>Remembered in this browser and saved on Home</small></span><span class="settings-row-value"></span>
                   <select id="language-select" aria-labelledby="language-section-title">

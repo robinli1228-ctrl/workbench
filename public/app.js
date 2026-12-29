@@ -2705,6 +2705,11 @@ window.addEventListener('pagehide', () => { live.stop(); stopPolling(); hiddenTu
 window.addEventListener('pageshow', event => { if (event.persisted) connectUpdates(); });
 
 /* Language setting: i18n.js owns the choice (localStorage 'wb.language'); Home keeps a copy via GET/PUT /api/language. */
+// Only in the Android app: where it looks for this workbench. Changing it opens the app's own dialog.
+if (typeof window.WorkbenchApp?.changeAddress === 'function') {
+  document.querySelector('#app-address-row').hidden = false; document.querySelector('#app-address').textContent = location.host;
+  document.querySelector('#change-app-address').addEventListener('click', () => window.WorkbenchApp.changeAddress());
+}
 const languageSelect = document.querySelector('#language-select');
 function showLanguageChoice() { if (languageSelect) languageSelect.value = getLanguage(); }
 languageSelect?.addEventListener('change', () => setLanguage(languageSelect.value));
