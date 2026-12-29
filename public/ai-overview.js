@@ -26,8 +26,8 @@ export function agoText(at, now) {
   const minutes = Math.floor((now - Date.parse(at)) / 60_000); if (Number.isNaN(minutes)) return '';
   return minutes < 1 ? t('Just now') : minutes < 60 ? t('{n} min ago', { n: minutes }) : minutes < 1440 ? t('{n} h ago', { n: Math.floor(minutes / 60) }) : timeText(at);
 }
-/** The same session always gets the same robot. */
-const pick = (poses, id) => poses[[...String(id)].reduce((sum, c) => (sum * 31 + c.charCodeAt(0)) >>> 0, 7) % poses.length];
+/** A number of its own for every session. */
+const number = id => [...String(id)].reduce((sum, c) => (sum * 31 + c.charCodeAt(0)) >>> 0, 7);
 
 /** The entry: a line-drawn robot face, awake with the number working, asleep when nothing runs. */
 const face = working => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><g class="entry-head">${working
@@ -106,8 +106,17 @@ export function createAiOverview({ api, getData, agentIcon, onError = () => {}, 
 
   const time = row => { const now = Date.now() + skew, { item } = row, text = busy(item) ? (item.startedAt ? clockText(now - Date.parse(item.startedAt)) : '') : agoText(item.endedAt, now); if (row.time.textContent !== text) row.time.textContent = text; };
   function times() { if (!document.hidden) for (const row of rows.values()) time(row); }
-  function pose(row, name) { if (row.pose === name) return; row.pose = name; row.robot.innerHTML = robots.robot(name, row.item.app === 'workbench' ? 'bench' : row.item.app === 'workbuddy' ? 'buddy' : 'codex'); }
-  const rest = row => pose(row, pick(robots.RESTING, row.item.id)), work = row => pose(row, pick(robots.WORKING, row.item.id));
+  /** Robot, lane and state start together, so what the robot sends arrives when the state moves. */
+  function pose(row, name) {
+    if (row.pose === name) return; row.pose = name;
+    row.robot.innerHTML = robots.robot(name, row.item.app === 'workbench' ? 'bench' : row.item.app === 'workbuddy' ? 'buddy' : 'codex'); row.lane.innerHTML = robots.lane(name); row.node.dataset.pose = name;
+  }
+  /** What the robot does now. Of the poses that fit, the one fewest others have, so a list of eight is not all sleepers. */
+  function settle(row) {
+    if (row.item.state === 'waiting') return pose(row, 'ask');
+    const fits = busy(row.item) ? robots.WORKING : robots.RESTING, used = name => [...rows.values()].filter(other => other !== row && other.pose === name).length, first = number(row.item.id) % fits.length;
+    pose(row, [...fits.slice(first), ...fits.slice(0, first)].reduce((best, name) => used(name) < used(best) ? name : best));
+  }
   function icon(app) {
     const holder = el('span', 'ai-app');
     if (app === 'workbench') { const image = el('img'); image.src = document.querySelector('.brand-icon')?.src || '/app-icon.png'; image.alt = ''; holder.append(image); }
@@ -126,9 +135,9 @@ export function createAiOverview({ api, getData, agentIcon, onError = () => {}, 
   }
   function add(item) {
     const node = el('div', 'ai-row'); node.setAttribute('role', 'listitem');
-    node.innerHTML = `<div class="ai-card"><span class="ai-robot"></span><div class="ai-text"><strong translate="no"></strong><small><span class="ai-where" translate="no"></span></small></div><div class="ai-state"><span><svg class="ai-check" viewBox="0 0 24 24" aria-hidden="true">${BOLT}</svg><span class="ai-word"></span></span><small></small></div><div class="ai-sweep"></div></div>`;
-    const row = { node, robot: node.querySelector('.ai-robot'), title: node.querySelector('.ai-text strong'), where: node.querySelector('.ai-where'), state: node.querySelector('.ai-word'), time: node.querySelector('.ai-state small') };
-    row.where.before(icon(item.app)); rows.set(item.id, row); paint(row, item); (busy(item) ? work : rest)(row); return row;
+    node.innerHTML = `<div class="ai-card"><span class="ai-robot"></span><div class="ai-text"><strong translate="no"></strong><small><span class="ai-where" translate="no"></span></small></div><div class="ai-lane" translate="no" aria-hidden="true"></div><div class="ai-state"><span class="ai-mark"><i class="ai-hit"></i><svg class="ai-check" viewBox="0 0 24 24" aria-hidden="true">${BOLT}</svg><span class="ai-word"></span></span><small></small></div><div class="ai-sweep"></div></div>`;
+    const row = { node, robot: node.querySelector('.ai-robot'), lane: node.querySelector('.ai-lane'), mark: node.querySelector('.ai-mark'), title: node.querySelector('.ai-text strong'), where: node.querySelector('.ai-where'), state: node.querySelector('.ai-word'), time: node.querySelector('.ai-state small') };
+    row.where.before(icon(item.app)); node.style.setProperty('--d', `-${number(item.id) % 60 / 10}s`); rows.set(item.id, row); paint(row, item); settle(row); return row;
   }
 
   function count(which, value) {
@@ -137,7 +146,7 @@ export function createAiOverview({ api, getData, agentIcon, onError = () => {}, 
     const up = value > Number(old.textContent) ? 1 : -1; for (const other of [...box.children].slice(0, -1)) { other.classList.add('is-old'); move(other, [{ transform: 'none', opacity: 1 }, { transform: `translateY(${-100 * up}%)`, opacity: 0 }], { duration: 520, fill: 'forwards' }).onfinish = () => other.remove(); }
     move(next, [{ transform: `translateY(${100 * up}%)`, opacity: 0 }, { transform: 'none', opacity: 1 }], { duration: 520 });
   }
-  function working(n) { count('running', n); const scene = $('[data-count="running"] .ai-scene'), name = n ? 'type' : 'coffee'; if (scene.dataset.pose !== name) { scene.dataset.pose = name; scene.innerHTML = robots.robot(name, 'hero'); } }
+  function working(n) { count('running', n); const scene = $('[data-count="running"] .ai-scene'), name = n ? 'type' : 'coffee'; if (scene.dataset.pose !== name) { scene.dataset.pose = name; scene.innerHTML = `${robots.robot(name, 'hero')}<div class="ai-lane">${n ? robots.lane(name) : ''}</div>`; } }
 
   /** Rows glide to their new places; new ones drop in on top, those past the eighth fade out. */
   function arrange(items, done = new Set()) {
@@ -146,7 +155,7 @@ export function createAiOverview({ api, getData, agentIcon, onError = () => {}, 
       rows.delete(id); if (!shown) { row.node.remove(); continue; }
       row.node.style.top = `${before.get(row) - top}px`; row.node.classList.add('is-leaving'); move(row.node, [{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'translateY(30px) scale(.94)' }], { duration: 480, fill: 'forwards' }).onfinish = () => row.node.remove();
     }
-    for (const item of items) { let row = rows.get(item.id); if (!row) row = add(item); else if (!done.has(item.id)) { const was = busy(row.item); paint(row, item); if (was !== busy(item)) (busy(item) ? work : rest)(row); } }
+    for (const item of items) { let row = rows.get(item.id); if (!row) row = add(item); else if (!done.has(item.id)) { const was = row.item.state; paint(row, item); if (was !== item.state) settle(row); } }
     // A row that is already in place is not touched: moving it would start its animations over.
     let place = list.firstElementChild; const skip = () => { while (place?.classList.contains('is-leaving')) place = place.nextElementSibling; };
     for (const item of items) { const { node } = rows.get(item.id); skip(); if (place === node) place = node.nextElementSibling; else list.insertBefore(node, place); }
@@ -175,26 +184,34 @@ export function createAiOverview({ api, getData, agentIcon, onError = () => {}, 
     const path = Array.from({ length: 15 }, (_, k) => ({ transform: `translate(${(u - x) * k / 14 - 50 * Math.sin(k / 14 * Math.PI)}px,${(v - y) * k / 14}px)`, opacity: k > 13 ? 0 : 1 }));
     for (let i = 0; i < 8; i++) spark(x, y, 10 - i, i ? `rgb(125 245 204 / ${84 - i * 10}%)` : '#d9fff0', path, { duration: 680, delay: i * 24, easing: 'cubic-bezier(.5,0,.4,1)' });
   }
-  /** A session that has just finished: its robot cheers, its light joins the finished ones, and it goes down to rest. */
-  function cheer(row, item) {
-    paint(row, item); pose(row, 'cheer'); if (calm()) return;
-    burst(middle(row.robot));
-    move(row.node.querySelector('.ai-check path'), [{ strokeDashoffset: 1 }, { strokeDashoffset: 0 }], { duration: 460, delay: 120, fill: 'backwards' });
-    move(row.node.querySelector('.ai-sweep'), [{ transform: 'translateX(-110%)' }, { transform: 'translateX(110%)' }], { duration: 900, easing: 'ease-out' });
+  /** A session that has just finished: its robot throws the check over, the state turns where it lands, and the robot jumps for joy. */
+  async function cheer(row, item) {
+    const done = () => { paint(row, item); pose(row, 'cheer'); }; if (calm()) return done();
+    pose(row, 'throw');
+    const [x, y] = middle(row.robot), [u, v] = middle(row.mark), hand = [x + 6, y - 24], check = el('i', 'ai-thrown'), at = (dx, dy, rest) => ({ transform: `translate(${dx}px,${dy}px) ${rest}` });
+    check.innerHTML = `<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="#fff" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round">${BOLT}</svg>`;
+    check.style.cssText = `left:${hand[0] - 13}px;top:${hand[1] - 13}px;width:26px;height:26px`; $('.ai-sparks').append(check);
+    const way = Array.from({ length: 11 }, (_, k) => ({ ...at((u - hand[0]) * k / 10, (v - hand[1]) * k / 10 - 30 * Math.sin(k / 10 * Math.PI), `rotate(${72 * k}deg) scale(${1.15 - k * .03})`), offset: .55 + k * .045 }));
+    move(check, [at(14, 14, 'scale(0)'), { ...at(-12, 0, 'rotate(-30deg) scale(1.15)'), offset: .42 }, ...way], { duration: 900, easing: 'linear', fill: 'both' });
+    await wait(900); check.remove(); done(); burst(middle(row.mark));
+    move(row.mark, [{ transform: 'scale(.4) rotate(-14deg)' }, { transform: 'scale(1.35) rotate(5deg)', offset: .4 }, { transform: 'scale(.94)', offset: .7 }, { transform: 'none' }], { duration: 620 });
+    move(row.node.querySelector('.ai-hit'), [{ opacity: .8, transform: 'scale(.8)' }, { opacity: 0, transform: 'scale(1.5,2.4)' }], { duration: 700 });
+    // The new ground spreads from the state back to the robot.
+    move(row.node.querySelector('.ai-sweep'), [{ transform: 'translateX(110%)' }, { transform: 'translateX(-110%)' }], { duration: 800, easing: 'ease-out' });
   }
   /** Shows the latest answer; one that comes while something still plays is shown after it. */
   async function play() {
     while (latest) {
       const { items: all, running, doneToday, now } = latest, items = all.slice(0, SIZE); latest = null; empty(items.length ? '' : t('No sessions yet'));
       const ended = shown && open && !document.hidden ? items.filter(item => !busy(item) && rows.has(item.id) && busy(rows.get(item.id).item) && Date.parse(now) - Date.parse(item.endedAt) < NEWS) : [], done = new Set(ended.map(item => item.id));
-      for (const item of ended) cheer(rows.get(item.id), item);
+      await Promise.all(ended.map(item => cheer(rows.get(item.id), item)));
       working(running);
       if (ended.length && !calm()) {
-        await wait(800); const moon = $('[data-count="done"] .ai-scene'); for (const item of ended) fly(middle(rows.get(item.id).robot), middle(moon));
+        await wait(750); const moon = $('[data-count="done"] .ai-scene'); for (const item of ended) fly(middle(rows.get(item.id).mark), middle(moon));
         await wait(600); count('done', doneToday); move(moon, [{ transform: 'none' }, { transform: 'scale(1.16)', offset: .35 }, { transform: 'none' }], { duration: 760 }); await wait(220);
       } else count('done', doneToday);
       arrange(items, done); shown = true;
-      if (ended.length) { if (!calm()) await wait(950); for (const item of ended) { const row = rows.get(item.id); if (row && !busy(row.item)) rest(row); } }
+      if (ended.length) { if (!calm()) await wait(950); for (const item of ended) { const row = rows.get(item.id); if (row && !busy(row.item)) settle(row); } }
     }
   }
 

@@ -35,5 +35,16 @@ test('the phone shows the overview in place of the remote desktop, and nothing i
 test('the animations move and fade only, so the browser does not paint the page for every frame', async () => {
   const css = await read('public/styles.css'), block = css.slice(css.indexOf('#show-ai-overview { display: none; }')), frames = [...block.matchAll(/@keyframes [\w-]+\s*\{((?:[^{}]*\{[^{}]*\})*)\s*\}/g)];
   assert.ok(frames.length > 15);
-  for (const [whole, body] of frames) for (const [, rules] of body.matchAll(/\{([^{}]*)\}/g)) for (const rule of rules.split(';').filter(r => r.trim())) assert.match(rule.trim(), /^(transform|opacity):/, whole.slice(0, 80));
+  for (const [whole, body] of frames) for (const [, rules] of body.matchAll(/\{([^{}]*)\}/g)) for (const rule of rules.split(';').filter(r => r.trim())) assert.match(rule.trim(), /^(transform|opacity|animation-timing-function):/, whole.slice(0, 80));
+});
+
+test('every robot sends something to the state of its row, and the state answers on the same clock', async () => {
+  const { WORKING, RESTING, lane, robot } = await import('../public/ai-robots.js'), css = await read('public/styles.css');
+  const seconds = selector => new RegExp(`${selector.replace(/[[\]".>+*]/g, '\\$&')}\\{[^}]*animation:[\\w-]+ ([\\d.]+)s`).exec(css)?.[1];
+  for (const pose of [...WORKING, ...RESTING, 'ask']) {
+    const sent = /class="go-(\w+)/.exec(lane(pose))?.[1]; assert.ok(sent, pose); assert.doesNotMatch(robot(pose, 'codex') + lane(pose), /undefined|NaN/);
+    const answers = [...css.matchAll(new RegExp(`\\[data-pose="${pose}"\\] \\.ai-(?:mark|check|word)[^{]*\\{[^}]*animation:[\\w-]+ ([\\d.]+)s`, 'g'))].map(m => Number(m[1])), way = Number(seconds(`.go-${sent}`));
+    assert.ok(answers.length, `${pose}: the state moves`);
+    for (const each of answers) assert.ok(Math.abs(way / each - Math.round(way / each)) < 0.001, `${pose}: ${way} s and ${each} s keep together`);
+  }
 });
