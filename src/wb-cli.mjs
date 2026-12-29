@@ -128,8 +128,6 @@ export async function main(argv = process.argv.slice(2)) {
   const deviceAnswer=async result=>out(deviceText(saveTo?await saveCopy(result):result));
   const tail = [sub, ...rest].filter(v => v !== undefined);
   try {
-    // Discovery must work even when a retained process inherited a deleted turn context.
-    // Long-form guidance that left the platform template: read on demand, no turn context needed.
     // A sessions-page CLI has no Run and no collaboration tools: only platform memory search, relayed by its Worker.
     if(process.env.WB_NATIVE==='1'){
       if(cmd==='memory'&&sub==='search'&&!tail.some(value=>['--help','-h'].includes(value)))return out(await agentRequest('/api/agent/native-memory/search',memorySearchInput(rest)));
@@ -152,10 +150,18 @@ export async function main(argv = process.argv.slice(2)) {
       throw new Error(tr('wbCli.nativeHelp'));
     }
     if(['help','-h','--help'].includes(cmd)&&['review','sync','errors','preview'].includes(sub))return out(tr(`wbTools.help${sub[0].toUpperCase()}${sub.slice(1)}`));
+    // The turn file can be the only source of the assistant flag. Offline help still works after a turn expires.
+    const turnHelp=()=>{
+      const inherited=process.env.WB_PLATFORM_ASSISTANT;
+      try { loadTurnContext(process.env,{turnId}); } catch { return helpText(); }
+      // Older turn files have no role flag. Only an explicit flag supersedes the shell's identity.
+      if(!process.env.WB_PLATFORM_ASSISTANT && inherited)process.env.WB_PLATFORM_ASSISTANT=inherited;
+      return helpText();
+    };
     if(!cmd||['help','-h','--help'].includes(cmd)||(tail.some(value=>['--help','-h'].includes(value))&&!tail.includes('--'))||(cmd==='deliver'&&sub==='help'))
-      return out(helpText());
+      return out(turnHelp());
     if(['report','schedule','collaboration','pass','notify'].includes(cmd))throw new Error(tr(`wbCli.retired.${cmd}`));
-    if(!COMMANDS.includes(cmd))throw new Error(tr('wbCli.unknownCommand',{cmd,HELP:helpText()}));
+    if(!COMMANDS.includes(cmd))throw new Error(tr('wbCli.unknownCommand',{cmd,HELP:turnHelp()}));
     loadTurnContext(process.env,{turnId});
     const supervisor = process.env.WB_SYSTEM_SUPERVISOR === '1';
     const sourceSync=process.env.WB_SOURCE_SYNC==='1';
