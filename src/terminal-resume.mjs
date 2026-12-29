@@ -266,13 +266,15 @@ export function checkTerminalSession(db,binding,dbPath,{automatic=false}={}) {
     const prior=db.get('terminalSessions',binding.id),checkedAt=new Date().toISOString();
     if(prior&&(prior.projectId!==binding.projectId||prior.nodeId!==binding.nodeId))throw new Error(tr('worker.invalidTakeoverId'));
     if(!prior||closed.has(prior.status)){db.put('terminalSessions',{...binding,...prior,status:'released',releasedAt:prior?.releasedAt||checkedAt});return {id:binding.id,status:'released',processState:'released',checkedAt};}
+    // Each reply carries the current check time. Checkpoint unchanged automatic checks at most once a minute.
+    const checkpoint=!automatic||!prior.lastCheckedAt||Date.parse(checkedAt)-Date.parse(prior.lastCheckedAt)>=60000;
     // Background checks allow time to open a new link; manual refresh remains an explicit revocation of unused links.
     if(automatic&&prior.status==='prepared'&&!prior.pid&&!prior.childPid&&Date.now()-Date.parse(prior.createdAt)<TERMINAL_PREPARATION_TTL_MS) {
-      db.put('terminalSessions',{...prior,lastCheckedAt:checkedAt,processState:'prepared'});
+      if(checkpoint||prior.processState!=='prepared')db.put('terminalSessions',{...prior,lastCheckedAt:checkedAt,processState:'prepared'});
       return {id:prior.id,status:'prepared',processState:'prepared',checkedAt};
     }
     const proof=terminalProcesses(prior,dbPath),processState=proof.unknown?'unknown':proof.owned.length?'active':'released';
-    db.put('terminalSessions',{...prior,lastCheckedAt:checkedAt,processState,...(processState==='released'?{status:'released',releasedAt:checkedAt}:{})});
+    if(checkpoint||prior.processState!==processState||processState==='released')db.put('terminalSessions',{...prior,lastCheckedAt:checkedAt,processState,...(processState==='released'?{status:'released',releasedAt:checkedAt}:{})});
     const catalogEntry=processState==='released'?updateNativeCatalog(db,prior,releasedCatalogState(prior,checkedAt)):prior.catalogEntryId?db.get('nativeCatalogEntries',prior.catalogEntryId):null;
     return {id:prior.id,status:processState==='released'?'released':prior.status,processState,checkedAt,...(catalogEntry?{catalogEntry}:{}),...(proof.unknown?{reason:tr('terminalControl.identityUnknown')}:{})};
   });

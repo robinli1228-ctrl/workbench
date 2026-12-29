@@ -27,12 +27,18 @@ function backgroundYield({busy=()=>false,cancelled=()=>false,yieldControl}={}){
 }
 
 /** Bound file I/O and drain in-flight captures before rejecting, so a failed snapshot leaves no background writes. */
-export async function captureSourceEntries(paths,capture,{background=false,busy=()=>false,cancelled=()=>false,yieldControl,cooperate}={}) {
-  const result=new Array(paths.length);let cursor=0,failed=false,error;
+export async function captureSourceEntries(paths,capture,{background=false,busy=()=>false,cancelled=()=>false,yieldControl,cooperate,reused}={}) {
+  const result=new Array(paths.length);let cursor=0,failed=false,error,reads=0,hits=0;
   const yieldBackground=background?(cooperate||backgroundYield({busy,cancelled,yieldControl})):null;
   // Busy observations remain finite (they may be prerequisites of the active task), but yield more often.
   await Promise.all(Array.from({length:Math.min(background?1:8,paths.length)},async()=>{
-    while(!failed&&cursor<paths.length){const index=cursor++;try{result[index]=await capture(paths[index]);const wait=yieldBackground&&!failed&&cursor<paths.length&&cursor%8===0&&yieldBackground('files',cursor);if(wait)await wait;}catch(e){if(!failed){failed=true;error=e;}}
+    while(!failed&&cursor<paths.length){const index=cursor++;try{
+      result[index]=await capture(paths[index]);
+      if(!yieldBackground||failed||cursor>=paths.length)continue;
+      // Keep the byte-read budget unchanged. Metadata hits yield once per 128 files even under a continuous hit stream.
+      const hit=reused?.has(result[index]),count=hit?++hits:++reads;
+      if(count%(hit?128:8)===0)await yieldBackground('files',count);
+    }catch(e){if(!failed){failed=true;error=e;}}
     }
   }));
   if(background&&cancelled()&&!failed){failed=true;error=syncError('capture_cancelled');}
@@ -68,7 +74,7 @@ export async function readSourceMetadata(root,path,policy={}) {
 export async function readSourceFile(root,path,policy={},observation=null) {
   // A background observation whose directory walk just listed this path (no symlinks, no nested repositories on the
   // way) needs one no-follow lstat to see that nothing changed; the per-component walk is repeated only for files
-  // that did change and for every byte read. Transfers never take this path.
+  // that did change and for every byte read. Transfers always use the component walk below.
   if(observation?.walked&&observation.cached){
     validateSourcePath(path,policy);
     const named=await pathStat(join(root,path),{bigint:true}).catch(e=>{if(['ENOENT','ENOTDIR'].includes(e.code))return null;throw e;});
@@ -86,8 +92,8 @@ export async function readSourceFile(root,path,policy={},observation=null) {
     if(checked.missing)return {entry:null,bytes:null};
     let file;
     try {
-      // Observation does not read content or authorize a transfer. A fresh safe component walk plus
-      // matching no-follow leaf metadata can reuse its old hash without opening the unchanged file.
+      // A full path walk plus matching no-follow leaf metadata can reuse a previously observed hash.
+      // Transfer capture additionally requires a matching baseline and a verified local blob.
       if(observation?.cached){const named=await pathStat(checked.path,{bigint:true}),metadata=fileMetadata(named);
         if(named.isFile()&&named.nlink===1n&&Number(named.ino)===checked.stat.ino&&Number(named.dev)===checked.stat.dev&&metadata===observation.cached.metadata){
           if(observation.metrics){const m=observation.metrics;m.reused=(m.reused||0)+1;m.bytesRead=m.bytesRead||0;}
@@ -114,6 +120,33 @@ export async function readSourceFile(root,path,policy={},observation=null) {
 /** Nanosecond fields retain each filesystem's precision; periodic full hashing remains the final backstop. */
 const fileMetadata=s=>[s.dev,s.ino,s.size,s.mode,s.nlink,s.mtimeNs,s.ctimeNs].join(':');
 
+/**
+ * Only a verified blob with the same file identity can back an unchanged manifest entry.
+ * A cache miss verifies the real bytes. A missing blob needs a fresh source read and save.
+ * Upload and apply still use readSourceBlob and always verify their own bytes.
+ */
+async function verifiedCaptureBlob(root,entry,proofs){
+  const {hash,size}=entry,path=join(root,hash);
+  let regular=false;
+  try{
+    const info=await pathStat(path,{bigint:true});
+    regular=info.isFile()&&info.nlink===1n;
+    if(!regular||Number(info.size)!==size)throw syncError('blob_corrupt',hash);
+    const identity=fileMetadata(info);
+    if(proofs.get(hash)===identity)return true;
+    await readSourceBlob(root,hash);
+    if(fileMetadata(await pathStat(path,{bigint:true}))!==identity)throw syncError('source_busy',hash);
+    if(proofs.size>=50000)proofs.delete(proofs.keys().next().value);
+    proofs.set(hash,identity);
+    return true;
+  }catch(error){
+    // Another capture can still be writing this blob. Fall back to a fresh source read and
+    // saveSourceBlob, which joins the writer or verifies the finished bytes. Never open special files.
+    if(error.code!=='ENOENT'&&!(regular&&['blob_corrupt','source_busy'].includes(error.code)))throw error;
+    proofs.delete(hash);return false;
+  }
+}
+
 /** Private content stores are keyed only by verified hashes and never by caller paths. */
 export async function saveSourceBlob(blobRoot,bytes) {
   if(bytes.length>SOURCE_SYNC_LIMITS.fileBytes)throw syncError('file_too_large');
@@ -135,7 +168,8 @@ async function saveBlob(blobRoot,hash,bytes) {
 
 export async function readSourceBlob(blobRoot,hash) {
   if(!/^[a-f0-9]{64}$/.test(hash||''))throw syncError('invalid_hash');
-  const file=await open(join(blobRoot,hash),constants.O_RDONLY|constants.O_NOFOLLOW);
+  // Reach the descriptor type check even if a damaged cache entry is a FIFO with no writer.
+  const file=await open(join(blobRoot,hash),constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK);
   try{const s=await file.stat();if(!s.isFile()||s.nlink!==1||s.size>SOURCE_SYNC_LIMITS.fileBytes)throw syncError('blob_corrupt',hash);
     const bytes=await file.readFile();if(bytes.length!==s.size||contentHash(bytes)!==hash)throw syncError('blob_corrupt',hash);return bytes;
   }finally{await file.close();}
@@ -199,7 +233,7 @@ export async function captureSourceSnapshot(options) {
 /** Directory scopes use saved-content baselines and the same hash/transfer contract as repository scopes. */
 export async function captureDirectorySnapshot(options) {
   const root=await realpath(options.root),policy=options.scopePolicy||{},entries=Object.create(null),excluded=[],paths=[];
-  // Only background observation can reuse hashes. Transfer/blob capture always reads verified bytes.
+  // Observations and transfers never share mutable output state.
   const observation=options.blobRoot?null:options.observation;
   const cooperate=options.background?backgroundYield(options):null;
   const rootInfo=await pathStat(root,{bigint:true});
@@ -212,6 +246,9 @@ export async function captureDirectorySnapshot(options) {
   // Git's effective selection also includes info/exclude and global rules that directory watches cannot see.
   const signature=JSON.stringify([root,String(rootInfo.dev),String(rootInfo.ino),options.repositoryId,options.generation,policy,ignored]);
   const cached=observation?.signature===signature?observation.cache:new Map();
+  const prior=options.blobRoot&&options.verifiedBlobs&&!options.preview&&options.detection!=='metadata'
+    ?options.transferObservation?.():null;
+  const reuse=prior?.signature===signature?prior.cache:null,reused=reuse?new WeakSet():null;
   const partial=Boolean(observation&&!observation.fullHash&&observation.signature===signature&&observation.snapshot&&options.changedPaths?.length&&options.changedPaths.every(path=>cached.has(path)));
   const nextCache=partial?new Map(cached):new Map();
   const directories=partial?new Map(observation.directories):new Map();
@@ -239,7 +276,20 @@ export async function captureDirectorySnapshot(options) {
   else await walk(root);
   const captured=await captureSourceEntries(paths,async path=>{
     let value;
-    try{value=options.detection==='metadata'?{entry:await readSourceMetadata(root,path,policy)}:await readSourceFile(root,path,policy,observation?{cached:observation.fullHash||partial?null:cached.get(path),metrics:observation.metrics,walked:!partial}:null);}
+    try{
+      const candidate=reuse?.get(path);
+      const known=candidate&&entryEqual(candidate.entry,options.baselineEntries?.[path]||null)&&options.transferObservation()===prior;
+      if(options.detection==='metadata')value={entry:await readSourceMetadata(root,path,policy)};
+      else if(known){
+        // Deliberately omit 'walked': even a hit checks all ancestors, including repository and runtime markers.
+        value=await readSourceFile(root,path,policy,{cached:candidate});
+        if(value.entry&&!value.bytes){
+          if(await verifiedCaptureBlob(options.blobRoot,value.entry,options.verifiedBlobs)&&options.transferObservation()===prior)
+            reused.add(value.entry);
+          else value=await readSourceFile(root,path,policy);
+        }
+      }else value=await readSourceFile(root,path,policy,observation?{cached:observation.fullHash||partial?null:cached.get(path),metrics:observation.metrics,walked:!partial}:null);
+    }
     catch(e){
       // A file this device never synchronized and that exceeds the per-file limit is recorded as oversize, not a batch
       // failure; it stays viewable through on-demand media reads. A previously synchronized file still blocks (Home fences it).
@@ -252,10 +302,10 @@ export async function captureDirectorySnapshot(options) {
     if(!value.entry||value.entry.exists===false){if(partial){delete entries[path];nextCache.delete(path);return undefined;}throw syncError('source_busy',path);}
     if(options.detection!=='metadata'&&!entryEqual(value.entry,options.baselineEntries?.[path]||null))changedBytes+=value.entry.size;
     if(!options.boundedTransfers&&changedBytes>SOURCE_SYNC_LIMITS.batchBytes)throw syncLimitError('batch_too_large','batch',SOURCE_SYNC_LIMITS.batchBytes,changedBytes,path);
-    if(options.blobRoot&&!metadataOnly&&options.detection!=='metadata')await saveSourceBlob(options.blobRoot,value.bytes);
+    if(options.blobRoot&&!metadataOnly&&options.detection!=='metadata'&&!reused?.has(value.entry))await saveSourceBlob(options.blobRoot,value.bytes);
     if(observation)nextCache.set(path,{metadata:value.metadata,entry:value.entry});
     return value.entry;
-  },{background:options.background===true,busy:options.busy,cancelled:options.cancelled,yieldControl:options.yieldControl,cooperate});
+  },{background:options.background===true,busy:options.busy,cancelled:options.cancelled,yieldControl:options.yieldControl,cooperate,reused});
   for(let i=0;i<paths.length;i++)if(captured[i]!==undefined)entries[paths[i]]=captured[i];
   if(cooperate)await cooperate('manifest',1,true);
   if(options.detection==='metadata'){const finalRoot=await pathStat(root,{bigint:true});if(finalRoot.ino!==rootInfo.ino||finalRoot.dev!==rootInfo.dev)throw syncError('binding_changed');}

@@ -264,13 +264,13 @@ export async function requestDelivery(requestId, commit, summary, { review = fal
 async function gitSnapshot(cwd) {
   if (!cwd) return { head: '', branch: '', files: '', status: '' };
   const run = async args => {
-    try { return (await exec('git', args, { cwd, timeout: 8000, env: gitEnv() })).stdout.trim(); }
-    catch { return ''; }
+    try { return (await exec('git', args, { cwd, timeout: 8000, env: { ...process.env, GIT_OPTIONAL_LOCKS: '0', GIT_TERMINAL_PROMPT: '0' } })).stdout.trim(); }
+    catch { return null; }
   };
   return {
     head: await run(['rev-parse', '--short', 'HEAD']),
     branch: await run(['rev-parse', '--abbrev-ref', 'HEAD']),
-    files: (await run(['diff', '--name-status', 'HEAD'])) || (await run(['status', '--porcelain'])),
+    files: ((await run(['diff', '--name-status', 'HEAD'])) || (await run(['status', '--porcelain']))) ?? tr('wbTools.notProvided'),
     status: await run(['status', '-sb'])
   };
 }

@@ -239,7 +239,7 @@ Watcher and explicit directory observations serialize file checks, yielding ever
 
 Status: implemented locally; isolated Home/Worker/browser verification only. Not deployed or automatically enabled. Earlier physical-device acceptance in section 13 does not validate this increment on a remote server.
 
-Absent `contentMode`, or `source-only`, retains the existing exclusions and Git-ignore behavior. `source-and-outputs` includes eligible reports, logs, `coverage`, `outputs`, `.local`, other `.workbench` files and ignored artifacts. It requires directory scope, capture policy 4 and `sourceSyncOutputs: 1` on every participating Worker. Unsupported Workers cannot activate, receive a new expanded command, or keep watching the expanded scope after a downgrade.
+Absent `contentMode`, or `source-only`, retains the existing exclusions and Git-ignore behavior. `source-and-outputs` includes eligible reports, logs, `coverage`, `outputs`, `.local`, other `.workbench` files except for the device-local `.workbench/tmp/` tree, and ignored artifacts. It requires directory scope, capture policy 7 and `sourceSyncOutputs: 1` on every participating Worker. Unsupported Workers cannot activate, receive a new expanded command, or keep watching the expanded scope after a downgrade.
 
 Mandatory exclusions fall into five categories:
 

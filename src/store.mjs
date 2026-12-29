@@ -197,6 +197,11 @@ export class Store {
       AND json_extract(data,'$.projectId')=? AND json_extract(data,'$.roleId')=? AND json_extract(data,'$.nativeSession.id')=? ORDER BY rowid`)
       .all(binding.projectId,binding.roleId,binding.nativeSessionId).map(r=>this.decodeRecord('runs',r.data)).filter(matches);
   }
+  /** Terminal admission must include finished runs with unsettled drivers or recorded tool children. */
+  terminalDriverCandidates() {
+    return this.db.prepare(`SELECT data FROM records INDEXED BY records_open_drivers WHERE kind='runs' AND ${openDriver}`)
+      .all().map(r=>this.decodeRecord('runs',r.data));
+  }
   /** Poll only live scheduling candidates; unknown Run states still reserve capacity, and history stays intact. */
   activeRuns(nodeId) {
     return this.db.prepare(`SELECT data FROM records INDEXED BY records_active_runs WHERE kind='runs' AND ${activeRun}${nodeId===undefined?'':" AND json_extract(data,'$.nodeId')=?"} ORDER BY rowid`).all(...(nodeId===undefined?[]:[nodeId])).map(r=>this.decodeRecord('runs',r.data));

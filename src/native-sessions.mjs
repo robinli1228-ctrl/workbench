@@ -21,7 +21,9 @@ export function assertNativeSessionIdle(db,{runtime,sessionId,workspace,projectI
  const overlap=path=>typeof path==='string'&&typeof workspace==='string'&&(inside(path,workspace)||inside(workspace,path));
  // Shared folders are only for independent native sessions, never a managed terminal whose project was rebound elsewhere.
  const independent=s=>['native','native-turn'].includes(s.kind)&&s.projectId?.startsWith('native-tui:')&&!nativeSessionProjectIds(db,{nodeId:s.nodeId,runtime:s.runtime||s.nativeSession?.runtime,sessionId:s.sessionId||s.nativeSession?.id}).length;
- if(db.list('runs').some(r=>r.status==='reconciling'||(!['succeeded','failed','interrupted'].includes(r.status)||managedRunProcessState(r)!=='exited')&&(r.projectId===projectId||overlap(r.workspace)||sessionId&&r.nativeSession?.runtime===runtime&&r.nativeSession?.id===sessionId)))throw Error('This session or folder is still used by a managed CLI; finish it before opening a terminal');
+ const candidates=db.terminalDriverCandidates?.()??db.list('runs');
+ if(candidates.some(r=>r.status==='reconciling'||(r.projectId===projectId||overlap(r.workspace)||sessionId&&r.nativeSession?.runtime===runtime&&r.nativeSession?.id===sessionId)
+   &&(!['succeeded','failed','interrupted'].includes(r.status)||managedRunProcessState(r)!=='exited')))throw Error('This session or folder is still used by a managed CLI; finish it before opening a terminal');
  if(db.list('terminalSessions').some(s=>s.id!==claimId&&(!nodeId||s.nodeId===nodeId)&&!['released','cancelled'].includes(s.status)&&(terminalOwnsProject(db,s,projectId)||overlap(s.workspace)&&(!independent(s)||projectId&&!projectId.startsWith('native-tui:'))||sessionId&&(s.nativeSession?.runtime||s.runtime)===runtime&&(s.nativeSession?.id||s.sessionId)===sessionId)))throw Error('Session is occupied; no second CLI was started');
 }
 

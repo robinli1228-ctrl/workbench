@@ -1,7 +1,8 @@
 import {registrationDecision,closeType,HomeLinkRecovery} from './link-liveness.mjs';
 import {compactRunInputs} from './run-input-archive.mjs';
 import {ProjectSyncSetup} from './project-sync-setup.mjs';
-import {SlowOperations,cooperativeSlice,coalescedScheduler,httpOperation} from './home-performance.mjs';
+import {isDeepStrictEqual} from 'node:util';
+import {pageChanges,SlowOperations,cooperativeSlice,coalescedScheduler,httpOperation} from './home-performance.mjs';
 import {fsFenced as fencedHealth,fileQuery as isFileQuery,updateFsHealth} from './worker-fs-health.mjs';
 import {createHomeNativeTurns} from './native-turns-home.mjs';
 import {DeviceTransportHome} from './device-transport-home.mjs';
@@ -183,7 +184,7 @@ const connectionNotices=new ConnectionNotices({db,change:()=>change(),online:id=
 const projectTeamCopy=new ProjectTeamCopy({db,query:workerQuery,online:id=>online(id),change:()=>change()});
 const attachments = new Attachments(db, join(data, 'attachments'));
 rooms.attachments = attachments;
-const attachmentTransfers=new AttachmentTransfers({db,attachments,query:workerQuery,online:id=>online(id),change:()=>change()});
+const attachmentTransfers=new AttachmentTransfers({db,attachments,query:workerQuery,online:id=>online(id),change:()=>ordinaryChange()});
 const coordinator = new Coordinator(db);
 const calls = new RoleCalls(db);
 const discussions=new RoleDiscussions(db,{online:id=>online(id)});
@@ -261,7 +262,7 @@ const roleSwitchRuntime=new RoleSwitchRuntime({db,switches:roleSwitches,query:wo
 const matches = (a, b) => typeof a === 'string' && Buffer.byteLength(a) === Buffer.byteLength(b) && timingSafeEqual(Buffer.from(a), Buffer.from(b));
 let usageTimer=null,runOutputTimer=null;const runOutputs=new Map(),RUN_OUTPUT_EVENTS=new Set(['text','message','tool','log','task']);
 // "change" makes every page re-read its state; a usage sample still waiting for its slow re-read is covered by this one.
-const change = () => { clearTimeout(usageTimer);usageTimer=null;for (const r of viewers) r.write('event: change\ndata: {}\n\n'); };
+const {immediate:change,ordinary:ordinaryChange}=pageChanges(()=>{clearTimeout(usageTimer);usageTimer=null;for (const r of viewers) r.write('event: change\ndata: {}\n\n');});
 // A role's output steps (text, tool calls) only add to that run's live card: pages are told which runs grew, at most every
 // 100 ms, and fetch just those runs' new events instead of re-reading and redrawing everything.
 const flushRunOutputs=()=>{runOutputTimer=null;if(!runOutputs.size)return;
@@ -292,7 +293,7 @@ async function openOnPage(place){
 }
 const send = (ws, payload) => { if (ws?.readyState === 1) ws.send(JSON.stringify(payload)); };
 const online = id => sockets.get(id)?.readyState === 1&&!reconnectingNodes.has(id);
-const sourceSync=new SourceSyncHome({db,data,diagnostics:slowOperations,online,socket:id=>online(id)?sockets.get(id):null,change,rooms,query:workerQuery,watchUpload:(nodeId,req)=>mediaStreams.watchUpload(nodeId,req)});
+const sourceSync=new SourceSyncHome({db,data,diagnostics:slowOperations,online,socket:id=>online(id)?sockets.get(id):null,change:ordinaryChange,rooms,query:workerQuery,watchUpload:(nodeId,req)=>mediaStreams.watchUpload(nodeId,req)});
 const projectSyncSetup=new ProjectSyncSetup({db,query:workerQuery,sourceSync,online,change});projectSyncSetup.recover();
 const projectFiles=new ProjectFiles({db,online,query:workerQuery});
 // wb device ls / read / write / run for roles and Sessions-page CLIs (src/device-operations-home.mjs).
@@ -842,6 +843,7 @@ function refreshProjectTerminals(projectId,{automatic=false}={}) {
   if(terminalRefreshes.has(key))return terminalRefreshes.get(key);
   const operation=(async()=>{
     if(!terminalScopeExists(projectId))throw new Error(tr('store.projectNotFound'));
+    let changed=false;
     const claims=db.listProject('terminalSessions',projectId).filter(s=>{
       if(['released','cancelled'].includes(s.status))return false;
       if(!automatic)return true;
@@ -860,9 +862,21 @@ function refreshProjectTerminals(projectId,{automatic=false}={}) {
         if(!Array.isArray(checked)||checked.length!==members.length||members.some(s=>!checked.some(c=>c.id===s.id&&['released','active','unknown',...(automatic?['prepared']:[])].includes(c.processState)&&c.checkedAt)))throw new Error(tr('terminalControl.stopPending'));
       }catch(error){checked=members.map(s=>({id:s.id,processState:'unknown',checkedAt:new Date().toISOString(),reason:error.message}));}
       for(const result of checked){db.transaction(()=>{const current=db.get('terminalSessions',result.id);if(!current||current.projectId!==projectId||current.nodeId!==nodeId||['released','cancelled'].includes(current.status))return;
-        db.put('terminalSessions',{...current,processState:result.processState,lastCheckedAt:result.checkedAt,processError:result.reason||null,...(result.processState==='released'?{status:'released',releasedAt:result.checkedAt}:result.processState==='active'?{status:result.status==='stopping'?'stopping':'active'}:{})});if(result.catalogEntry?.id&&result.catalogEntry.id===current.catalogEntryId){const cached=db.get('nativeCatalogEntries',result.catalogEntry.id);if(cached?.nodeId===nodeId)db.put('nativeCatalogEntries',{...cached,...result.catalogEntry,nodeId});}});results.push({...result,nodeId});}
+        const next={...current,processState:result.processState,processError:result.reason||null,
+          ...(result.processState==='released'?{status:'released',releasedAt:result.checkedAt}:result.processState==='active'?{status:result.status==='stopping'?'stopping':'active'}:{})};
+        const transition=next.status!==current.status||next.processState!==current.processState||next.processError!==current.processError;
+        if(transition)changed=true;
+        if(transition||!automatic||!current.lastCheckedAt||Date.parse(result.checkedAt)-Date.parse(current.lastCheckedAt)>=60000)
+          db.put('terminalSessions',{...next,lastCheckedAt:result.checkedAt});
+        if(result.catalogEntry?.id&&result.catalogEntry.id===current.catalogEntryId){
+          const cached=db.get('nativeCatalogEntries',result.catalogEntry.id),entry={...cached,...result.catalogEntry,nodeId};
+          if(cached?.nodeId===nodeId&&!isDeepStrictEqual(cached,entry)){db.put('nativeCatalogEntries',entry);changed=true;}
+        }
+      });results.push({...result,nodeId});}
     }));
-    if(results.length||!automatic){change();scheduleChat();}return {results,released:results.filter(s=>s.processState==='released').length,active:results.filter(s=>s.processState==='active').length,unknown:results.filter(s=>s.processState==='unknown').length};
+    if(changed||!automatic)change();
+    if(results.length||!automatic)scheduleChat();
+    return {results,released:results.filter(s=>s.processState==='released').length,active:results.filter(s=>s.processState==='active').length,unknown:results.filter(s=>s.processState==='unknown').length};
   })().finally(()=>terminalRefreshes.delete(key));
   terminalRefreshes.set(key,operation);return operation;
 }
@@ -2240,17 +2254,22 @@ wss.on('connection', ws => {
       if(m.type==='capacity_state') {
         const appliedCapacity=validateCliCapacity(m.capacity),worker=db.get('workers',nodeId),desiredCapacity=db.get('workerConfigs',nodeId)?.capacity??appliedCapacity;
         const usage={};for(const key of ['active','retained','organizer','terminal'])usage[key]=Math.max(0,Math.min(128,Number(m.usage?.[key])||0));
-        db.put('workers',{...worker,appliedCapacity,desiredCapacity,capacity:Math.min(desiredCapacity,appliedCapacity),cliUsage:usage,capacityReportedAt:new Date().toISOString()});
+        const capacity=Math.min(desiredCapacity,appliedCapacity);
+        const changed=worker.appliedCapacity!==appliedCapacity||worker.desiredCapacity!==desiredCapacity||worker.capacity!==capacity||!isDeepStrictEqual(worker.cliUsage,usage);
+        // An identical report after a refusal is still fresh evidence for slotFree. Keep all wake-ups.
+        if(changed||nativeTurns.turns.hasCapacityWait(nodeId))
+          db.put('workers',{...worker,appliedCapacity,desiredCapacity,capacity,cliUsage:usage,capacityReportedAt:new Date().toISOString()});
         if(!fsFenced(nodeId)&&usage.active+usage.organizer+usage.terminal<Math.min(desiredCapacity,appliedCapacity))for(const c of db.pendingCommands().filter(c=>c.nodeId===nodeId&&c.capacityDeferred))db.put('commands',{...c,lastSentAt:null});
-        if(!fsFenced(nodeId)){dispatch(nodeId);scheduleChat();nativeTurns.turns.capacityChanged(nodeId);}change();
+        if(!fsFenced(nodeId)){dispatch(nodeId);scheduleChat();nativeTurns.turns.capacityChanged(nodeId);}
+        if(changed)ordinaryChange();
       }
       if(m.type==='role_session_compacted'){if(recordRoleCompaction(db,nodeId,m))change();}
       if(m.type==='warm_sessions') {
-        db.put('workers',{...db.get('workers',nodeId),warmSessions:Array.isArray(m.sessions)?m.sessions.slice(0,64):[]});change();
+        db.put('workers',{...db.get('workers',nodeId),warmSessions:Array.isArray(m.sessions)?m.sessions.slice(0,64):[]});ordinaryChange();
       }
       if(m.type==='organizer_busy') {
         db.put('workers',{...db.get('workers',nodeId),organizerBusy:Math.max(0,Math.min(10,Number(m.count)||0))});
-        scheduleChat();change();
+        scheduleChat();ordinaryChange();
       }
       if (m.type === 'runtime_report') {
         const runtimes = mergeReportedRuntimes(db.get('workers', nodeId)?.runtimes, m.runtimes);
@@ -2261,7 +2280,7 @@ wss.on('connection', ws => {
           discussionRuntimes:Array.isArray(discussion.discussionRuntimes)?discussion.discussionRuntimes:[],
           discussionConfigurations:Array.isArray(discussion.discussionConfigurations)?discussion.discussionConfigurations:[]}}:{}) };
         // A repeated identical report (a quota resend, a reconnect) does not push a state refresh to every open page.
-        if(JSON.stringify(next.runtimes)!==JSON.stringify(worker?.runtimes)||JSON.stringify(next.capabilities)!==JSON.stringify(worker?.capabilities)){db.put('workers',next);change();}
+        if(JSON.stringify(next.runtimes)!==JSON.stringify(worker?.runtimes)||JSON.stringify(next.capabilities)!==JSON.stringify(worker?.capabilities)){db.put('workers',next);ordinaryChange();}
       }
       if(m.type==='execution_config') {
         try {
@@ -2301,7 +2320,7 @@ wss.on('connection', ws => {
         if(m.event.type==='delivery'||m.event.type==='status'&&terminal.has(db.get('runs',m.event.runId)?.status))scheduleChatSoon();
       }
       if (nativeTurns.message(nodeId,m)) return;
-      if (m.type === 'command_ack') { const c = db.get('commands', m.id); if (c?.nodeId === nodeId&&!c.acked) {db.put('commands', { ...c, acked: true,ackedAt:new Date().toISOString() });change();} }
+      if (m.type === 'command_ack') { const c = db.get('commands', m.id); if (c?.nodeId === nodeId&&!c.acked) {db.put('commands', { ...c, acked: true,ackedAt:new Date().toISOString() });ordinaryChange();} }
       if (m.type === 'reply') { const q = queries.get(m.id); if (q?.nodeId === nodeId) {
         queries.delete(m.id);
         if(m.error){const error=new Error(m.error);if(q.readProtocol&&typeof m.error==='string'&&/^[a-z_]{1,64}$/.test(m.error))error.code=m.error;q.reject(error);}
@@ -2329,7 +2348,7 @@ const heartbeat = setInterval(() => {
     const runtimes=(worker.runtimes||[]).map(r=>expireRuntimeQuota(r));
     if(runtimes.some((r,i)=>r!==worker.runtimes[i])){db.put('workers',{...worker,runtimes});quotaChanged=true;}
   }
-  if(quotaChanged)change();
+  if(quotaChanged)ordinaryChange();
   // Three silent intervals (45 s) end a connection, not one: on a 170 ms, lossy tunnel one pong is easily late.
   for (const ws of wss.clients) { if (!ws.alive && ++ws.missed >= 3) { ws.closeReason='silent';console.warn(JSON.stringify({event:'worker_socket_closed',nodeId:ws.nodeId,reason:'silent'}));if(ws.nodeId)void linkRecovery.repair(ws.nodeId,ws,'silent');ws.terminate();continue; } if (ws.alive) ws.missed = 0; ws.alive = false; ws.ping(); }
   for (const r of viewers) r.write(': keepalive\n\n');
