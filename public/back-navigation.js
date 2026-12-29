@@ -30,3 +30,29 @@ export function createBackNavigation({ doc = globalThis.document, layers = [] } 
   }
   return { back };
 }
+/**
+ * Back where it means the browser's history: a phone browser, and the Android app before 1.4, which does not ask the page.
+ * Everything open on a phone holds a step of its own, so Back returns to the chat instead of leaving; closed another way,
+ * the step is taken back. `depth` says how many layers are open: a side page, the settings, dialogs, a file sheet. The steps
+ * are added as the layers open, by the user's touch: a browser may pass over one that a page adds while going back.
+ */
+export function createBackStep({ win = globalThis.window, depth, back, patience = 1500 }) {
+  let leaving = 0;
+  const held = () => Number(win.history.state?.wbLayer) || 0, state = wbLayer => ({ ...win.history.state, wbLayer });
+  function sync() {
+    if (leaving) return;
+    const open = depth();
+    for (let n = held() + 1; n <= open; n++) win.history.pushState(state(n), '');
+    if (held() > open) {
+      win.history.go(open - held());
+      // A page in a preview has steps in the same history; going back may undo one of those, and nothing is announced here.
+      leaving = setTimeout(() => { leaving = 0; win.history.replaceState(state(0), ''); sync(); }, patience);
+    }
+  }
+  win.addEventListener('popstate', () => {
+    if (leaving) { clearTimeout(leaving); leaving = 0; } else if (depth() && held() <= depth()) back();
+    // A menu may have closed instead of the layer, or a busy dialog stays: it holds its step again.
+    sync();
+  });
+  return { sync };
+}

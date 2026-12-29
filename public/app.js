@@ -55,7 +55,7 @@ import {applyStateUpdate} from './state-data.js';
 import {createLiveUpdates,createHiddenTurn} from './live-updates.js';
 import { TOKEN_KEY, readApiToken, saveApiToken } from './browser-token.js';
 import { elapsedEl, startElapsedTicker } from './elapsed.js';
-import { createBackNavigation } from './back-navigation.js';
+import { createBackNavigation, createBackStep } from './back-navigation.js';
 
 const DRAFT_KEY = 'agent-workbench.drafts';
 const COMMAND_KEY = 'agent-workbench.commands';
@@ -391,6 +391,15 @@ const backNavigation=createBackNavigation({layers:[
   {open:()=>app.view==='settings',close:closeSettings},
   {open:()=>!dom.projectFormPanel.hidden&&dom.projectFormPanel.getClientRects().length>0,close:()=>showProjectForm(false)}]});
 window.workbenchBack=()=>backNavigation.back();
+// Phone browsers and older versions of the app take Back as a step in the history; each open layer holds one.
+const shown=node=>node.getClientRects().length>0;
+const backStep=createBackStep({back:backNavigation.back,depth:()=>drawers.isMobile()?[document.body.dataset.mobilePanel!=='chat',app.view==='settings',shown(dom.projectFormPanel),
+  ...[...document.querySelectorAll('dialog[open],.nt-sheet')].map(shown)].filter(Boolean).length:0});
+new MutationObserver(backStep.sync).observe(document.documentElement,{subtree:true,attributeFilter:['open','data-mobile-panel','data-workspace-view']});
+document.addEventListener('workbench:sheet',backStep.sync);
+backStep.sync();
+// A link to a section leads nowhere in a message or document here; followed, it would only add a step to the history.
+document.addEventListener('click',event=>{if(event.target.closest?.('a[href^="#"]'))event.preventDefault();});
 function openSettings(value = 'general') {
   // A share link has no settings page (it is hidden), so entries that would open it do nothing there.
   if (document.documentElement.dataset.share) return;
