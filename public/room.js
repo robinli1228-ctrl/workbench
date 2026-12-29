@@ -239,7 +239,6 @@ export function unlinkedLiveTasks(messages, tasks, runs, projectId) {
 }
 
 const supervisorAlias = /^(?:manager|supervisor|\u4e3b\u7ba1|\u603b\u7ba1)$/i;
-const QUEUE_ICON='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6h11M9 12h11M9 17.5h7"/><circle cx="4.5" cy="6" r="1.2"/><circle cx="4.5" cy="12" r="1.2"/><circle cx="4.5" cy="17.5" r="1.2"/></svg>';
 /** One queued message: who sent it to whom, then its text. Only recipients of the same message can make an inline mention active. */
 function queueRow(create,from,to,text,recipients=to) {
   const info=create('div','message-queue-info has-route'),title=create('strong','queue-title');
@@ -325,7 +324,7 @@ function createMessageQueue({api,refreshState,create,setError,cliRecoveryUI,onUp
     const paused=Boolean(data.chatQueuePaused)&&items.some(item=>item.task||item.sending);panel.classList.toggle('is-paused',paused);
     // The same title bar in the tray and, while it is open, in the "View all" dialog: icon, title, pause, then View all or Close.
     const titleBar=inDialog=>{
-    const icon=create('span','message-queue-icon');icon.innerHTML=QUEUE_ICON;
+    const icon=create('span','message-queue-icon');icon.innerHTML=UI_ICON.queue;
     const title=create('span','message-queue-title',t('Queue · {v}', { v: items.length })),head=[icon,title];
     if(paused)head.push(create('span','message-queue-paused',t('Paused')));
     if(data.capabilities?.queuePause&&tasks.length){
