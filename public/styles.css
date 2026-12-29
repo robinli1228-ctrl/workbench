@@ -5093,34 +5093,39 @@ dialog :is(#role-form, #supervisor-form) > .form-actions { margin-right: calc(-1
 .ai-count strong { position: relative; display: block; min-width: 50px; height: 42px; overflow: hidden; color: #fff; font-size: 38px; font-weight: 700; font-variant-numeric: tabular-nums; letter-spacing: -.02em; line-height: 42px; }
 .ai-count strong span { display: block; }
 .ai-count strong .is-old { position: absolute; inset: 0; }
-.ai-rows { position: relative; display: grid; gap: 6px; margin-top: 12px; }
-.ai-row { position: relative; min-width: 0; padding: 1.5px; overflow: hidden; border-radius: 15px; background: #e8eaf1; }
+.ai-rows { position: relative; display: grid; gap: 8px; margin-top: 12px; }
+/* Each state has its own ground: green when finished, indigo while working, amber while it waits for an answer. */
+.ai-row { position: relative; min-width: 0; padding: 1.5px; overflow: hidden; border-radius: 18px; background: #a9dfc9; }
 .ai-row.is-leaving { position: absolute; right: 0; left: 0; }
 .ai-row::before { position: absolute; top: 50%; left: 50%; width: 520px; height: 520px; margin: -260px; opacity: 0; background: conic-gradient(transparent 0 48%, #4f5bce 66%, #59d8ff 84%, #9a7bff 95%, transparent); content: ""; }
-.ai-row.is-working { background: #dfe3fb; box-shadow: 0 8px 22px rgb(79 91 206 / 16%); }
+.ai-row.is-working { background: #b4bdf8; box-shadow: 0 8px 22px rgb(79 91 206 / 24%); }
+.ai-row.is-asking::before { display: none; }
+.ai-row.is-asking { background: #f0cf96; box-shadow: 0 8px 22px rgb(190 130 30 / 18%); }
 .ai-row.is-working::before { opacity: 1; animation: ai-turn 2.8s linear infinite; }
 @keyframes ai-turn { to { transform: rotate(1turn); } }
-.ai-card { position: relative; display: grid; grid-template-columns: 60px minmax(0, 1fr) auto; align-items: center; gap: 12px; min-height: 66px; padding: 3px 14px 3px 9px; overflow: hidden; border-radius: 13.5px; background: #fff; }
-.ai-row.is-working .ai-card { background: linear-gradient(100deg, #f6f7ff, #fff 62%); }
-.ai-robot { width: 60px; height: 60px; color: #6674f2; }
+.ai-card { position: relative; display: grid; grid-template-columns: 80px minmax(0, 1fr) auto; align-items: center; gap: 10px; min-height: 76px; padding: 0 14px 0 6px; overflow: hidden; isolation: isolate; border-radius: 16.5px; background: linear-gradient(100deg, #b5ebd5, #dcf6ec 58%, #e9faf3); }
+.ai-card::before { position: absolute; inset: 0; z-index: -1; opacity: 0; background: linear-gradient(100deg, #bcc5ff, #dfe3ff 58%, #edefff); transition: opacity .9s; content: ""; }
+.ai-row.is-working .ai-card::before { opacity: 1; }
+.ai-row.is-asking .ai-card::before { background: linear-gradient(100deg, #ffdca3, #ffeccb 58%, #fff4e1); }
+.ai-robot { width: 78px; height: 78px; margin: 0 1px -2px; color: #5b69ea; }
 .ai-text { min-width: 0; }
-.ai-text strong { display: block; overflow: hidden; font-size: 15px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
-.ai-text small { display: flex; align-items: center; gap: 5px; margin-top: 2px; color: var(--text-muted); font-size: 12px; }
+.ai-text strong { display: block; overflow: hidden; font-size: 15.5px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.ai-text small { display: flex; align-items: center; gap: 6px; margin-top: 3px; color: #4b566b; font-size: 12.5px; }
 .ai-where { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ai-app { display: grid; flex: none; place-items: center; width: 16px; height: 16px; overflow: hidden; border-radius: 4.5px; }
-.ai-app svg { display: block; width: 16px; height: 16px; }
-.ai-app.is-codex svg { width: 24px; height: 24px; margin: -4px; }
-.ai-app img { width: 20px; height: 20px; margin: -2px; }
-.ai-state { display: grid; justify-items: end; color: #12936a; font-size: 13px; font-weight: 600; white-space: nowrap; }
-.ai-state small { min-height: 17px; margin-top: 1px; color: var(--text-muted); font-size: 12px; font-weight: 400; font-variant-numeric: tabular-nums; }
+.ai-app { display: grid; flex: none; place-items: center; width: 19px; height: 19px; overflow: hidden; border-radius: 5.5px; }
+.ai-app svg { display: block; width: 19px; height: 19px; }
+.ai-app.is-codex svg { width: 28px; height: 28px; margin: -4.5px; }
+.ai-app img { width: 23px; height: 23px; margin: -2px; }
+.ai-state { display: grid; justify-items: end; color: #0b7350; font-size: 13px; font-weight: 600; white-space: nowrap; }
+.ai-state small { min-height: 17px; margin-top: 1px; color: #4b566b; font-size: 12px; font-weight: 400; font-variant-numeric: tabular-nums; }
 .ai-check { width: 13px; height: 13px; margin-right: 3px; vertical-align: -1.5px; }
 .ai-check path { fill: none; stroke: currentColor; stroke-width: 3.2; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 1; }
 .ai-row.is-working .ai-check { display: none; }
 /* Transform and opacity only, here and in the robots: anything else would paint the whole page on every frame. */
-.ai-row.is-working .ai-word { color: #4f5bce; animation: ai-breathe 1.1s ease-in-out infinite alternate; }
-.ai-row.is-asking .ai-word { color: #a8660f; animation: none; }
+.ai-row.is-working .ai-word { color: #3a46bd; animation: ai-breathe 1.1s ease-in-out infinite alternate; }
+.ai-row.is-asking .ai-word { color: #8a4f06; animation: none; }
 @keyframes ai-breathe { from { opacity: 1; } to { opacity: .5; } }
-.ai-sweep { position: absolute; inset: 0; transform: translateX(-110%); background: linear-gradient(100deg, transparent 20%, rgb(46 204 148 / 30%) 48%, rgb(180 255 226 / 55%) 54%, transparent 78%); pointer-events: none; }
+.ai-sweep { position: absolute; inset: 0; transform: translateX(-110%); background: linear-gradient(100deg, transparent 20%, rgb(46 204 148 / 40%) 48%, rgb(225 255 243 / 85%) 54%, transparent 78%); pointer-events: none; }
 .ai-sparks { position: absolute; inset: 0; z-index: 3; pointer-events: none; }
 .ai-sparks i { position: absolute; border-radius: 50%; box-shadow: 0 0 9px rgb(35 192 140 / 45%); }
 .ai-empty { margin: 26px 0; color: var(--text-muted); font-size: 13px; text-align: center; }
@@ -5173,6 +5178,7 @@ dialog :is(#role-form, #supervisor-form) > .form-actions { margin-right: calc(-1
 .robot-z text{opacity:0;animation:robot-snore 3.6s linear infinite}
 .robot-z :nth-child(2){animation-delay:1.2s}
 .robot-z :nth-child(3){animation-delay:2.4s}
+.ai-robot .robot-z{transform:translate(5px,6px)}
 @keyframes robot-snore{0%{opacity:0;transform:translate(-2px,5px) scale(.5)}18%{opacity:1}70%{opacity:.85}100%{opacity:0;transform:translate(9px,-15px) scale(1.15) rotate(14deg)}}
 .robot .robot-sway{transform-origin:50% 100%;animation:robot-sway 2.8s ease-in-out infinite alternate}
 @keyframes robot-sway{from{transform:rotate(-2.5deg)}to{transform:rotate(2.5deg)}}
@@ -5185,7 +5191,7 @@ dialog :is(#role-form, #supervisor-form) > .form-actions { margin-right: calc(-1
 @keyframes robot-groove{from{transform:rotate(-6deg)}to{transform:rotate(6deg)}}
 .robot-note{animation:robot-note 2.4s ease-in-out infinite}
 .robot-note.n2{animation-delay:1.2s}
-@keyframes robot-note{0%{opacity:0;transform:translateY(8px) scale(.6)}25%{opacity:1}75%{opacity:.9}100%{opacity:0;transform:translateY(-11px) rotate(16deg)}}
+@keyframes robot-note{0%{opacity:0;transform:translateY(8px) scale(.6)}25%{opacity:1}75%{opacity:.9}100%{opacity:0;transform:translateY(-4px) rotate(16deg)}}
 .robot-jump{animation:robot-jump .42s cubic-bezier(.3,0,.5,1) infinite alternate}
 @keyframes robot-jump{from{transform:translateY(2px)}to{transform:translateY(-9px)}}
 .robot .robot-w1{transform-origin:100% 100%;animation:robot-lift-left .21s ease-in-out infinite alternate}

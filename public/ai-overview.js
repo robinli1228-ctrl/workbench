@@ -119,7 +119,7 @@ export function createAiOverview({ api, getData, agentIcon, onError = () => {}, 
     return holder;
   }
   function paint(row, item) {
-    row.item = item; const { node } = row, state = item.state === 'running' ? t('Working') : item.state === 'waiting' ? t('Waiting for your answer') : t('Completed');
+    row.item = item; const { node } = row, state = item.state === 'running' ? t('Working') : item.state === 'waiting' ? t('Needs you') : t('Completed');
     node.classList.toggle('is-working', busy(item)); node.classList.toggle('is-asking', item.state === 'waiting');
     row.title.textContent = item.title; row.state.textContent = state;
     row.where.textContent = item.app === 'workbench' ? ['Workbench', item.via.map(name => VIA[name] || name).join(', ')].filter(Boolean).join(' · ') : t(OUTSIDE[item.app] || item.app); time(row);
@@ -181,7 +181,6 @@ export function createAiOverview({ api, getData, agentIcon, onError = () => {}, 
     burst(middle(row.robot));
     move(row.node.querySelector('.ai-check path'), [{ strokeDashoffset: 1 }, { strokeDashoffset: 0 }], { duration: 460, delay: 120, fill: 'backwards' });
     move(row.node.querySelector('.ai-sweep'), [{ transform: 'translateX(-110%)' }, { transform: 'translateX(110%)' }], { duration: 900, easing: 'ease-out' });
-    move(row.node.querySelector('.ai-card'), [{ backgroundColor: '#e2f9f0' }, { backgroundColor: '#fff' }], { duration: 3800, easing: 'ease-in' });
   }
   /** Shows the latest answer; one that comes while something still plays is shown after it. */
   async function play() {

@@ -2538,6 +2538,7 @@ export default {
   '{n} sessions working': '{n} 个会话正在工作',
   'Done today': '今日完成',
   'Connection interrupted': '连接中断',
+  'Needs you': '等你回答',
   'No sessions yet': '还没有会话记录',
   'Just now': '刚刚',
   '{n} min ago': '{n} 分钟前',
