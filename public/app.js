@@ -38,7 +38,7 @@ import {chatRoleModel,createGroupConversationUI} from './group-conversations.js'
 import {createProjectTeamCopyUI} from './project-team-copy.js';
 import { agentIconEl, agentWatermarkEl, machineIconEl, quotaForRole, roleActivity, roleNameQuota, UI_ICON, deviceIconEl, workerDisplayName, workerKind, setActionIcon, projectIconAssignments, projectIconEl, closeIcon, bindDescriptionNotes, stateBlock } from './role-icons.js';
 import {fastButton,fastNote,roleFast} from './fast-replies.js';
-import { activateSettingsTab, normalizeSettingsTab, settingsView, initProjectSettingsTabs } from './settings-page.js';
+import { activateSettingsTab, showSelectedTab, normalizeSettingsTab, settingsView, initProjectSettingsTabs } from './settings-page.js';
 import { supervisorSettings } from './supervisor-settings.js';
 import { roleTemplatesUI } from './role-templates.js';
 import { rememberSupervisorChoice, projectSetupUI } from './project-setup.js';
@@ -414,6 +414,7 @@ function openSettings(value = 'general') {
   if (tab === 'prompts') renderPlatformPrompts();
   mobilePanel('chat');
   renderWorkspace();
+  showSelectedTab(dom.settingsPage);
 }
 
 function closeSettings() {

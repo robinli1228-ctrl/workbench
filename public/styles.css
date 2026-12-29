@@ -1950,7 +1950,7 @@ dialog.role-switch-dialog { width: min(640px, calc(100vw - 32px)); }
 #settings-page > .settings-page-heading :is(.icon-button, .action-icon-button) { display: inline-flex; align-items: center; justify-content: center; width: 32px; min-width: 32px; height: 32px; min-height: 32px; padding: 6px; border: 0; border-radius: 8px; color: var(--text-muted); background: transparent; box-shadow: none; }
 #settings-page > .settings-page-heading :is(.icon-button, .action-icon-button):hover { color: #262626; background: #f2f3f5; }
 #settings-page > .settings-page-heading :is(.icon-button, .action-icon-button) svg { width: 20px; height: 20px; }
-#settings-page > .settings-page-heading > .settings-tabs { position: static; flex: 1 1 0; min-width: 0; max-width: none; width: auto; margin: 0; gap: 20px; padding: 0; border: 0; border-radius: 0; background: #fff; box-shadow: none; scrollbar-width: thin; scrollbar-color: #cdd2db transparent; }
+#settings-page > .settings-page-heading > .settings-tabs { position: static; flex: 1 1 0; min-width: 0; max-width: none; width: auto; margin: 0; gap: 20px; padding: 0; border: 0; border-radius: 0; background: #fff; box-shadow: none; }
 #settings-page .settings-tabs button { min-height: 48px; padding: 0 4px; border: 0; border-radius: 0; color: var(--text-muted); background: transparent; font-size: 14px; font-weight: 500; }
 #settings-page .settings-tabs button:hover { color: var(--page-blue); }
 #settings-page .settings-tabs button[aria-selected="true"] { color: var(--page-blue); background: transparent; box-shadow: inset 0 -2px var(--page-blue); }
@@ -2596,9 +2596,15 @@ dialog .dialog-heading { border-bottom: var(--hairline); }
 
 /* Scrollbars: thin and neutral everywhere. */
 * { scrollbar-width: thin; scrollbar-color: #cdd2db transparent; }
-::-webkit-scrollbar { width: 8px; height: 8px; }
-::-webkit-scrollbar-thumb { border: 2px solid transparent; border-radius: 8px; background: #cdd2db padding-box; }
-::-webkit-scrollbar-track { background: transparent; }
+/* Not on touch screens: a styled bar stands there all the time and takes room, the system's own shows only while scrolling. */
+@media not all and (pointer: coarse) {
+  ::-webkit-scrollbar { width: 8px; height: 8px; }
+  ::-webkit-scrollbar-thumb { border: 2px solid transparent; border-radius: 8px; background: #cdd2db padding-box; }
+  ::-webkit-scrollbar-track { background: transparent; }
+}
+/* Rows that slide sideways when they do not fit show no bar: the cut-off tab at the edge tells there is more. */
+:is(.settings-tabs, .run-tab-list, .git-version-tabs), #settings-page > .settings-page-heading > .settings-tabs, #run-dialog .run-usage { overflow-y: hidden; scrollbar-width: none; }
+:is(.settings-tabs, .run-tab-list, .git-version-tabs, .run-usage)::-webkit-scrollbar { display: none; }
 
 /* Selection and links */
 ::selection { background: rgb(79 91 206 / 18%); }
@@ -4024,7 +4030,7 @@ dialog.media-lightbox .media-nav-next { right: 10px; }
 #run-dialog .run-copy svg { width: 16px; height: 16px; }
 #run-dialog .detail-column { display: flex; flex-direction: column; overflow: hidden; }
 #run-dialog .detail-body { display: flex; flex-direction: column; flex: 1; min-height: 0; padding: 0; overflow: hidden; }
-#run-dialog .run-usage { display: flex; align-items: center; flex: none; flex-wrap: nowrap; gap: 20px; margin: 0; padding: 8px 26px 14px; background: #fff; border: 0; white-space: nowrap; overflow-x: auto; scrollbar-width: thin; }
+#run-dialog .run-usage { display: flex; align-items: center; flex: none; flex-wrap: nowrap; gap: 20px; margin: 0; padding: 8px 26px 14px; background: #fff; border: 0; white-space: nowrap; overflow-x: auto; }
 .run-usage-label { flex: none; color: #7d8799; font-size: 12px; }
 .run-usage-item { display: inline-flex; flex: none; align-items: baseline; gap: 6px; font-size: 12px; color: #7d8799; }
 .run-usage-item strong { font-size: 12px; font-weight: 400; font-variant-numeric: tabular-nums; color: inherit; }
@@ -4501,8 +4507,10 @@ html[data-share-mode="ro"] #chat-form, html[data-share-mode="ro"] .native-sessio
 .run-meta-item { display: inline-flex; align-items: center; gap: 5px; color: var(--text-muted); font-size: 13px; }
 .run-meta-item b { color: var(--text-body); font-weight: 500; }
 .run-meta-item code { padding: 1px 6px; border-radius: 6px; background: #eef0f4; color: var(--text-body); font-size: 12px; }
-#run-dialog .run-tab-list { gap: 22px; padding: 0 24px; background: #fff; border-bottom: 1px solid var(--line); }
-#run-dialog .run-tab { min-height: 0; margin-bottom: -1px; padding: 10px 2px; border-radius: 0; border-bottom: 2px solid transparent; color: var(--text-muted); background: transparent; font-size: 14px; font-weight: 500; }
+/* The divider is drawn inside the row and the selected tab's line covers it. A tab reaching over the row's edge made the row
+   one pixel too high, and a row that can scroll sideways then shows an upright scroll bar. */
+#run-dialog .run-tab-list { gap: 22px; padding: 0 24px; background: #fff; border-bottom: 0; box-shadow: inset 0 -1px 0 var(--line); }
+#run-dialog .run-tab { min-height: 0; padding: 10px 2px; border-radius: 0; border-bottom: 2px solid transparent; color: var(--text-muted); background: transparent; font-size: 14px; font-weight: 500; }
 #run-dialog .run-tab:hover { color: var(--text-body); background: transparent; }
 #run-dialog .run-tab.active { color: var(--accent-dark); background: transparent; border-bottom-color: var(--accent); font-weight: 600; }
 #run-dialog .run-tab-icon { display: none; }
