@@ -1260,14 +1260,14 @@ const hasProcess=turn=>{const rows=processRows(turn);return rows.some(r=>r.kind=
    for(const old of root.querySelectorAll('.native-turn-anchored,.nt-system-detail'))old.remove();
    for(const row of root.querySelectorAll('[data-native-live-hidden]')){row.hidden=false;delete row.dataset.nativeLiveHidden;}
    for(const row of root.querySelectorAll('[data-history-duration]')){if(row.dataset.historyDuration)row.dataset.duration=row.dataset.historyDuration;else delete row.dataset.duration;delete row.dataset.historyDuration;}}
-  function detach(){suspend();clearFeedMarks(historyEl);current=null;turns=[];historyEl=null;historyAnchors.clear();feedSignature='';liveReplies.clear();feed.replaceChildren();shell.remove();revokeUrls();}
+  function detach(){suspend();if(queueDialog.open)queueDialog.close();clearFeedMarks(historyEl);current=null;turns=[];historyEl=null;historyAnchors.clear();feedSignature='';liveReplies.clear();feed.replaceChildren();shell.remove();revokeUrls();}
   // 切换导航只暂停读取，保留底部和历史布局，返回时不必等异步刷新才能显示。
   function suspend(){fetchTicket++;refreshRequest=null;clearInterval(poll);poll=null;clearTimeout(soonTimer);soonTimer=null;again=false;}
   function resume(){if(current)void refresh();}
   function attach(value,{readable,historyAt:at,history}){bindConversation(value);const same=current&&k()===`${value.nodeId}/${value.runtime}/${value.sessionId}`;current=value;historyAt=at;historyEl=history;if(!same){suspend();turns=[];settings={model:null,effort:null};historyAnchors.clear();feed.replaceChildren();}
    const worker=getData().workers?.find(w=>w.id===value.nodeId);supported=worker?.capabilities?.nativeTurns===3;
    const eligible=readable&&value.canResume!==false&&!value.canReopen&&Boolean(value.workspace);
-   if(!eligible){shell.remove();clearFeedMarks(historyEl);feedSignature='';markLatestDuration();return;}
+   if(!eligible){if(queueDialog.open)queueDialog.close();shell.remove();clearFeedMarks(historyEl);feedSignature='';markLatestDuration();return;}
    // The timeline may have moved its cached nodes and removed our saved-reply overlay even when their IDs are unchanged.
    feedSignature='';if(shell.parentNode!==content)content.append(shell);render();void refresh();recheck();
   }
@@ -1467,7 +1467,9 @@ const hasProcess=turn=>{const rows=processRows(turn);return rows.some(r=>r.kind=
     if(inDialog){const close=closeIcon(el('button','icon-button message-queue-close'),t('Close'));close.type='button';close.onclick=()=>queueDialog.close();head.push(close);}
     else head.push(iconButton('fullscreen','View all',e=>{e.preventDefault();e.stopPropagation();openQueue();},'message-queue-all'));
     return head;};
-   queueSummary.replaceChildren(...titleBar(false));if(queueDialogKey===k()&&queueList.parentElement===queueDialog)queueDialogHead.replaceChildren(...titleBar(true));
+   queueSummary.replaceChildren(...titleBar(false));
+   // A focused button in the dialog's title bar keeps the focus when the bar is drawn again.
+   if(queueDialogKey===k()&&queueList.parentElement===queueDialog){const focused=queueDialogHead.contains(document.activeElement)?[...document.activeElement.classList].find(name=>name.startsWith('message-queue-')):null;queueDialogHead.replaceChildren(...titleBar(true));if(focused)queueDialogHead.querySelector(`.${focused}`)?.focus();}
    const orderable=Boolean(queueState)&&waiting.filter(x=>!x.steer).length>1;queueList.classList.toggle('is-orderable',orderable);
    waiting.forEach((turn,i)=>{const row=el('div','message-queue-item'),info=el('div','message-queue-info');
     if(orderable&&!turn.steer){row.dataset.orderId=turn.id;const grip=el('span','message-queue-grip');grip.innerHTML=GRIP;grip.title=t('Drag to reorder');row.append(grip);}
@@ -1480,7 +1482,7 @@ const hasProcess=turn=>{const rows=processRows(turn);return rows.some(r=>r.kind=
     const busy=queuePending.has(turn.id)||Boolean(turn.supplementing),live=activeTurn(),adds=['claude','codex'].includes(turn.runtime)&&live?.status==='running'&&!live.control,steer=el('button',`icon-button message-queue-steer${busy||turn.steer?' is-active':''}`);steer.type='button';steer.innerHTML="<svg width=\"18\" height=\"18\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M21 3 10.5 13.5\"/><path d=\"M21 3 14.5 21l-4-7.5L3 9.5z\"/><path d=\"M3.5 17.5H7M2.5 21H6\"/></svg>";steer.title=t(turn.supplementing?'Adding this message to the current reply':busy?(adds?'Sending this message':'Interrupting and starting this message'):turn.steer?(adds?'Send this message first':'Refresh session state and retry this message'):adds?'Add this message to the current reply without interrupting it':'Interrupt the current reply and send this message now');steer.setAttribute('aria-label',steer.title);steer.disabled=busy;
     steer.onclick=async()=>{queuePending.add(turn.id);queueSignature='';renderQueue();try{await api(`${turnsUrl()}/${encodeURIComponent(turn.id)}/steer`,{method:'POST',json:{}});await refresh();}catch(error){operation().message=t(error.message);render();}finally{queuePending.delete(turn.id);renderQueue();}};
     row.append(steer);
-    if(queueState){const edit=iconButton('edit','Edit: back to the input box',()=>void editQueued(turn),'message-queue-edit');edit.disabled=busy||Boolean(operation().editing);row.append(edit);}
+    if(queueState){const edit=iconButton('edit','Edit: back to the input box',()=>{if(queueDialog.open)queueDialog.close();void editQueued(turn);},'message-queue-edit');edit.disabled=busy||Boolean(operation().editing);row.append(edit);}
     const remove=iconButton('trash','Delete',()=>void withdrawQueued(turn),'message-queue-delete');// A message Claude has not read yet can still be taken back from its queue.
     remove.disabled=queuePending.has(turn.id)||Boolean(turn.supplementing)&&(turn.runtime!=='claude'||Boolean(turn.withdrawing));row.append(remove);
     queueList.append(row);});

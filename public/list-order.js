@@ -83,7 +83,8 @@ export function createListOrder({container,scope,onEnd=()=>{},onError=()=>{},per
   container.addEventListener('pointerdown',event=>{
     if(gesture){finish(false);return;}
     suppressClickUntil=0;
-    if(!event.isPrimary||event.button!==0||document.querySelector('dialog[open]'))return;
+    // An open dialog blocks the page behind it, not a list shown inside that dialog (the queue's View all).
+    if(!event.isPrimary||event.button!==0||[...document.querySelectorAll('dialog[open]')].some(dialog=>!dialog.contains(container)))return;
     const item=event.target.closest('[data-order-id]');if(!item||item.parentElement!==container||items().length<2)return;
     const control=event.target.closest('button,a,input,textarea,select,summary,[contenteditable="true"],[role="button"]');
     if(control&&control!==item)return;
