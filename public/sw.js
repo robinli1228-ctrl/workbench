@@ -1,4 +1,4 @@
-const CACHE = 'agent-workbench-static-v272-assistant-tasks-aligned';
+const CACHE = 'agent-workbench-static-v275-tab-row';
 const STATIC = [
   '/render-budget.js', '/device-transport.js',
   '/native-side-ask.js', '/group-side-ask.js', '/source-sync-audit.js',
