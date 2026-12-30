@@ -2,14 +2,14 @@ import {t} from './i18n.js';
 import {setActionIcon} from './role-icons.js';
 
 /**
- * Remote access as one card: status, relay server, public address and password state, with an on/off switch. Server settings
- * and the password are changed in a dialog; a status refresh never overwrites a field being edited and never stores a password.
+ * Remote access as one card: status, relay server, public address and password state; its switch is the plugin's, in the list
+ * above. Server settings and the password are changed in a dialog; a status refresh never overwrites a field being edited and never stores a password.
  */
 export function createRemoteAccessSettingsUI({root,api}) {
   if(!root)return {refresh:async()=>{}};
   const prefix='/api/settings/remote-access', local=['127.0.0.1','localhost','[::1]'].includes(location.hostname);
   const $=selector=>root.querySelector(selector);
-  const dialog=$('[data-relay-dialog]'),form=$('[data-relay-config]'),toggle=$('[data-relay-toggle]'),notice=$('[data-relay-notice]');
+  const dialog=$('[data-relay-dialog]'),form=$('[data-relay-config]'),notice=$('[data-relay-notice]');
   const feedback=$('[data-relay-dialog-feedback]'),dirty=new Set();
   let state=null,busy=false,loading=null;
   setActionIcon($('[data-relay-refresh]'),'refresh',t('Refresh status'));
@@ -31,8 +31,6 @@ export function createRemoteAccessSettingsUI({root,api}) {
   function paint(){
     const ready=available();
     chip($('[data-relay-status]'),phase());
-    toggle.checked=state?.tunnel?.enabled===true;toggle.disabled=busy||!ready;
-    const label=t(toggle.checked?'Disable remote access':'Enable remote access');toggle.setAttribute('aria-label',label);toggle.closest('label').title=label;
     $('[data-relay-edit]').disabled=busy||!ready;
     $('[data-relay-refresh]').disabled=busy||!local;
     $('[data-relay-host]').textContent=ready&&state.host?state.host:t('Not set');
@@ -90,11 +88,15 @@ export function createRemoteAccessSettingsUI({root,api}) {
       if(enable&&!(await call('/status')).tunnel?.enabled)await call('/start',{});
     },{report:dialogMessage}).then(done=>{if(done){dialog.close();message(enable?'Remote access status updated.':'Settings saved.');}});
   });
-  toggle.addEventListener('change',()=>void action(async()=>{await call(state?.tunnel?.enabled?'/stop':'/start',{});message('Remote access status updated.');}));
   $('[data-relay-refresh]').addEventListener('click',()=>void refresh());
   $('[data-relay-edit]').addEventListener('click',()=>{dirty.clear();dialogMessage('');paint();dialog.showModal();form.elements.host.focus();});
   for(const button of [$('[data-relay-cancel]'),$('#close-remote-access-dialog')])button.addEventListener('click',()=>dialog.close());
   dialog.addEventListener('close',()=>{form.elements.password.value='';dirty.clear();paint();});
   paint();
-  return {refresh};
+  /** The plugin's switch: Home takes the relay down before it counts as off, and brings it up again when it is set up. */
+  async function plugin(enabled){
+    let reason='';
+    if(!await action(()=>call('/plugin',{enabled}),{report:value=>{reason=value;}})&&reason)throw new Error(t(reason));
+  }
+  return {refresh,plugin,local};
 }

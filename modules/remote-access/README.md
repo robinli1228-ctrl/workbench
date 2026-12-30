@@ -2,7 +2,7 @@
 
 This optional Node.js 22 module relays trusted browsers to an existing Home through HTTPS and a dedicated SSH reverse tunnel (with SSH compression, for the uncompressed event streams and API replies). It runs separately from Home and Workers; importing it does not start a process.
 
-The normal management surface is **Settings → Basic Settings → Remote Access** on the Home machine. It displays the server address, password and enable/disable controls. Home/token/key paths stay private; domain and exceptional SSH settings are advanced controls.
+The normal management surface is **Settings → Plugins → Remote Access** on the Home machine. Its switch connects and disconnects the relay; the card below the list holds the server address and password. After a first installation, switch the plugin on there. Home/token/key paths stay private; domain and exceptional SSH settings are advanced controls.
 
 ## Installation and recovery
 
@@ -21,7 +21,7 @@ node src/cli.mjs open-settings --config xxxxx
 
 ## Phone notifications (optional)
 
-`ops/install-push.sh` installs the push server phones subscribe to, on this same relay: `sudo bash install-push.sh`. It runs ntfy on loopback behind the existing site at `/wb-push/`, with token-only access, and prints one `wbpush:` line to paste into Home: Settings → Basic Settings → Phone notifications. The Android app then turns notifications on for that phone. Running it again keeps the same topic and tokens; `--rotate` revokes every old token and prints a new code.
+`ops/install-push.sh` installs the push server phones subscribe to, on this same relay: `sudo bash install-push.sh`. It runs ntfy on loopback behind the existing site at `/wb-push/`, with token-only access, and prints one `wbpush:` line to paste into Home: Settings → Plugins → Phone notifications. The Android app then turns notifications on for that phone. Running it again keeps the same topic and tokens; `--rotate` revokes every old token and prints a new code.
 
 ## Security and behavior
 
