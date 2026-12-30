@@ -1423,7 +1423,8 @@ const hasProcess=turn=>{const rows=processRows(turn);return rows.some(r=>r.kind=
   queueDialog.addEventListener('click',e=>{if(e.target===queueDialog)queueDialog.close();});
   // While a question waits the queue stays folded: its title bar opens the full list in the dialog instead.
   queueSummary.addEventListener('click',e=>{if(foldedByQuestion!==null&&!e.target.closest('button')){e.preventDefault();openQueue();}});
-  const queuePending=new Set();
+  // Messages with a request on its way, and of those the ones being sent now.
+  const queuePending=new Set(),queueSending=new Set();
   /** The queue above the composer: pause/resume at the right of its title, and per message a drag grip, the text with its send
    * time on hover, then steer, edit (back to the input box) and delete. Rebuilt only when the queue itself changed, so a press on
    * one of its buttons survives the 1s refresh; a drag in progress defers the rebuild. */
@@ -1479,8 +1480,14 @@ const hasProcess=turn=>{const rows=processRows(turn);return rows.some(r=>r.kind=
     if(turn.waitingReason==='device_capacity')info.append(el('span','message-queue-note',t(turn.deferReason==='fs_stalled'?'Worker file operations are stalled; new work is paused':'Waiting for a free CLI slot on the device')));
     row.append(info);
     // Claude and Codex take a steered message into the reply that is running; other CLIs interrupt the reply first.
-    const busy=queuePending.has(turn.id)||Boolean(turn.supplementing),live=activeTurn(),adds=['claude','codex'].includes(turn.runtime)&&live?.status==='running'&&!live.control,steer=el('button',`icon-button message-queue-steer${busy||turn.steer?' is-active':''}`);steer.type='button';steer.innerHTML="<svg width=\"18\" height=\"18\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M21 3 10.5 13.5\"/><path d=\"M21 3 14.5 21l-4-7.5L3 9.5z\"/><path d=\"M3.5 17.5H7M2.5 21H6\"/></svg>";steer.title=t(turn.supplementing?'Adding this message to the current reply':busy?(adds?'Sending this message':'Interrupting and starting this message'):turn.steer?(adds?'Send this message first':'Refresh session state and retry this message'):adds?'Add this message to the current reply without interrupting it':'Interrupt the current reply and send this message now');steer.setAttribute('aria-label',steer.title);steer.disabled=busy;
-    steer.onclick=async()=>{queuePending.add(turn.id);queueSignature='';renderQueue();try{await api(`${turnsUrl()}/${encodeURIComponent(turn.id)}/steer`,{method:'POST',json:{}});await refresh();}catch(error){operation().message=t(error.message);render();}finally{queuePending.delete(turn.id);renderQueue();}};
+    const asking=queueSending.has(turn.id),busy=queuePending.has(turn.id)||Boolean(turn.supplementing),live=activeTurn(),adds=['claude','codex'].includes(turn.runtime)&&live?.status==='running'&&!live.control;
+    // From the press until the message leaves the queue the plane is a spinner, so it is clear that one press was enough.
+    const sending=asking||Boolean(turn.supplementing||turn.steer)&&!turn.withdrawing,steer=el('button',`icon-button message-queue-steer${sending?' is-active':''}`);steer.type='button';steer.setAttribute('aria-busy',String(sending));
+    steer.innerHTML=sending?UI_ICON.spinner:"<svg width=\"18\" height=\"18\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M21 3 10.5 13.5\"/><path d=\"M21 3 14.5 21l-4-7.5L3 9.5z\"/><path d=\"M3.5 17.5H7M2.5 21H6\"/></svg>";
+    steer.title=t(turn.supplementing?'Adding this message to the current reply':asking?(adds?'Sending this message':'Interrupting and starting this message'):turn.steer?(adds?'Send this message first':'Refresh session state and retry this message'):adds?'Add this message to the current reply without interrupting it':'Interrupt the current reply and send this message now');steer.setAttribute('aria-label',steer.title);steer.disabled=busy;
+    steer.onclick=async()=>{const id=k();queuePending.add(turn.id);queueSending.add(turn.id);queueSignature='';renderQueue();try{const next=await api(`${turnsUrl()}/${encodeURIComponent(turn.id)}/steer`,{method:'POST',json:{}});
+     // The answer goes in at once: the read after it is skipped while another one is under way, and the plane must not come back meanwhile.
+     if(k()===id){turns=turns.map(x=>x.id===next?.id&&x.status==='waiting'?next:x);await refresh();}}catch(error){operation().message=t(error.message);render();}finally{queuePending.delete(turn.id);queueSending.delete(turn.id);renderQueue();}};
     row.append(steer);
     if(queueState){const edit=iconButton('edit','Edit: back to the input box',()=>{if(queueDialog.open)queueDialog.close();void editQueued(turn);},'message-queue-edit');edit.disabled=busy||Boolean(operation().editing);row.append(edit);}
     const remove=iconButton('trash','Delete',()=>void withdrawQueued(turn),'message-queue-delete');// A message Claude has not read yet can still be taken back from its queue.

@@ -1,4 +1,4 @@
-const CACHE = 'agent-workbench-static-v283-builtin-plugins';
+const CACHE = 'agent-workbench-static-v284-queue-plugins';
 const STATIC = [
   '/render-budget.js', '/device-transport.js',
   '/native-side-ask.js', '/group-side-ask.js', '/source-sync-audit.js',
