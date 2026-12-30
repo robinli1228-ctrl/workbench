@@ -105,7 +105,7 @@ Optional features: `WB_DISCUSSION_PREVIEW=1` with `WB_DISCUSSION_VALIDATED_CONFI
 
 For a Worker inside WSL, the desktop belongs to the Windows host. Use a Windows edition supporting Remote Desktop, enable network level authentication and restrict inbound access. Forward an unused Mac loopback port over trusted SSH to the **Windows host's** loopback RDP service. For example, use `ssh -NT -o ExitOnForwardFailure=yes -L 127.0.0.1:3391:127.0.0.1:3389 xxxxx` with your existing SSH host alias. Keep the forward available and do not expose the RDP listener publicly.
 
-Set `WINDOWS_DESKTOP_LOCAL_PORT=3391` on that Worker and restart it. Use the same port as the Mac forward, from 1024 to 65535. This setting takes precedence over `REMOTE_DESKTOP_URL`. It does not enable Remote Desktop, create firewall rules, or store credentials. On the local Mac Home page, select the computer in **Open remote desktop**. If the browser does not launch Windows App, copy the address into Add PC.
+Set `WINDOWS_DESKTOP_LOCAL_PORT=3391` on that Worker, restart it, and switch on the Remote desktop plugin under Settings → Plugins. Use the same port as the Mac forward, from 1024 to 65535. This setting takes precedence over `REMOTE_DESKTOP_URL`. It does not enable Remote Desktop, create firewall rules, or store credentials. On the local Mac Home page, select the computer in **Open remote desktop**. If the browser does not launch Windows App, copy the address into Add PC.
 
 ## 6. Several devices
 

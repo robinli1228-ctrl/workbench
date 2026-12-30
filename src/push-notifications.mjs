@@ -44,18 +44,21 @@ export function plainLine(text, limit = TEXT_LIMIT) {
 }
 
 export class PushNotifications {
-  constructor({ db, sessionTitle = () => null, covers = () => false, fetch = globalThis.fetch, now = () => new Date(), schedule = (fn, ms) => setTimeout(fn, ms), log = console } = {}) {
-    Object.assign(this, { db, sessionTitle, covers, fetch, now, schedule, log });
-    this.presences = new Map(); this.sent = []; this.reported = false;
+  /** `enabled` is the switch in Settings → Plugins; off, nothing is read or sent and the code is kept. */
+  constructor({ db, enabled = () => true, sessionTitle = () => null, covers = () => false, fetch = globalThis.fetch, now = () => new Date(), schedule = (fn, ms) => setTimeout(fn, ms), log = console } = {}) {
+    Object.assign(this, { db, enabled, sessionTitle, covers, fetch, now, schedule, log });
+    this.presences = new Map(); this.sent = []; this.reported = false; this.switches = 0;
   }
 
   #config() { return this.db.get('pushNotifications', 'config'); }
+  /** The code in use: none while the plugin is off. */
+  #live() { const config = this.enabled() ? this.#config() : null; return config?.url ? config : null; }
   #state() { return this.db.get('pushNotifications', 'state') || { id: 'state', seq: 0, approvals: [] }; }
 
   /** What the settings page may see: never a token. */
   view() {
     const config = this.#config();
-    return { configured: Boolean(config?.url), url: config?.url || null, events: { ...Object.fromEntries(PUSH_EVENTS.map(kind => [kind, true])), ...(config?.events || {}) } };
+    return { configured: Boolean(this.#live()), url: config?.url || null, events: { ...Object.fromEntries(PUSH_EVENTS.map(kind => [kind, true])), ...(config?.events || {}) } };
   }
 
   /** Paste a code (or '' to stop sending) and/or switch events; applies at once. A new code starts from the current point. */
@@ -69,8 +72,7 @@ export class PushNotifications {
       const parsed = parsePushCode(code);
       this.db.transaction(() => {
         this.db.put('pushNotifications', { id: 'config', ...parsed, events: merged, configuredAt: this.now().toISOString() });
-        // Cards already waiting and messages already there count as seen: only what comes next is sent.
-        this.db.put('pushNotifications', { id: 'state', seq: this.db.latestReceiptSeq(), approvals: this.db.pendingApprovals().map(item => item.id) });
+        this.#fromHere();
       });
       return this.view();
     }
@@ -78,10 +80,15 @@ export class PushNotifications {
     return this.view();
   }
 
+  /** Cards already waiting and messages already there count as seen: only what comes next is sent. */
+  #fromHere() { this.db.put('pushNotifications', { id: 'state', seq: this.db.latestReceiptSeq(), approvals: this.db.pendingApprovals().map(item => item.id) }); }
+  /** The plugin was switched on or off: what happened while it was off is not sent afterwards. */
+  switched(on) { this.switches++; if (on) this.#fromHere(); }
+
   /** The address, topic and read-only token a phone app subscribes with. */
   subscription() {
-    const config = this.#config();
-    if (!config?.url) throw new Error(tr('push.notConfigured'));
+    const config = this.#live();
+    if (!config) throw new Error(tr('push.notConfigured'));
     return { url: config.url, topic: config.topic, token: config.read };
   }
 
@@ -104,8 +111,8 @@ export class PushNotifications {
   }
   /** One notification from the assistant, under the same switches. */
   notify(item) {
-    const config = this.#config();
-    if (!config?.url || config.events?.[item.kind] === false) return false;
+    const config = this.#live();
+    if (!config || config.events?.[item.kind] === false) return false;
     void this.#deliver(config, item); return true;
   }
 
@@ -118,8 +125,8 @@ export class PushNotifications {
 
   /** Reads what arrived since the cursor and queues the notifications; returns how many were queued. */
   scan() {
-    const config = this.#config();
-    if (!config?.url) return 0;
+    const config = this.#live();
+    if (!config) return 0;
     const state = this.#state(), items = [];
     // Messages: Home's own arrival sequence, so nothing is skipped or repeated across restarts.
     const receipts = this.db.receiptsSince(state.seq, 200);
@@ -274,7 +281,7 @@ export class PushNotifications {
   }
 
   /** Sends one notification; a failed send is retried twice (while the same code is set), then dropped. Never logs a token. */
-  async #deliver(config, item, { retry = true, attempt = 0 } = {}) {
+  async #deliver(config, item, { retry = true, attempt = 0, switches = this.switches } = {}) {
     if (attempt === 0 && item.kind === 'reply') {
       const at = this.now().getTime();
       this.sent = this.sent.filter(time => at - time < 60000);
@@ -285,8 +292,8 @@ export class PushNotifications {
       this.limited = false; this.sent.push(at);
     }
     if (attempt > 0) {
-      const current = this.#config();
-      if (!current?.url || current.configuredAt !== config.configuredAt) return false;
+      const current = this.#live();
+      if (!current || switches !== this.switches || current.configuredAt !== config.configuredAt) return false;
     }
     try {
       const response = await this.fetch(`${config.url}/`, { method: 'POST', headers: { authorization: `Bearer ${config.send}`, 'content-type': 'application/json' },
@@ -297,7 +304,7 @@ export class PushNotifications {
     } catch (error) {
       if (!this.reported) { this.reported = true; this.log.error?.(tr('push.sendFailedLog'), error instanceof Error ? error.message : String(error)); }
       if (retry && attempt < RETRIES.length) {
-        const timer = this.schedule(() => { void this.#deliver(config, item, { retry, attempt: attempt + 1 }); }, RETRIES[attempt]);
+        const timer = this.schedule(() => { void this.#deliver(config, item, { retry, attempt: attempt + 1, switches }); }, RETRIES[attempt]);
         timer?.unref?.();
       }
       return false;

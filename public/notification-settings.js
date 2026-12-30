@@ -1,14 +1,14 @@
 import { t } from './i18n.js';
 
 /**
- * Settings → Basic Settings → Phone notifications. The code printed by the relay's push install script is pasted once; event
+ * Settings → Plugins → Phone notifications. The code printed by the relay's push install script is pasted once; event
  * switches apply on change. Inside the Android app (window.WorkbenchApp with enablePush) a row turns notifications on for this
  * phone: Home hands over the read-only subscription and the app keeps its own connection to the push server.
  * The page also tells Home which group chat or session it shows while visible, so one being watched is not notified.
  */
 const APP = () => (typeof window !== 'undefined' && window.WorkbenchApp && typeof window.WorkbenchApp.enablePush === 'function') ? window.WorkbenchApp : null;
 
-export function createNotificationSettings({ api, root = document.querySelector('#push-settings') }) {
+export function createNotificationSettings({ api, enabled = () => true, root = document.querySelector('#push-settings') }) {
   if (!root) return { refresh() {} };
   const code = root.querySelector('#push-code'), status = root.querySelector('[data-push-status]'), notice = root.querySelector('[data-push-notice]');
   const remove = root.querySelector('[data-push-remove]');
@@ -66,8 +66,8 @@ export function createNotificationSettings({ api, root = document.querySelector(
     try { view = await api('/api/notifications'); render(); return view; } catch { return null; }
   }
   // A code pasted on another device is noticed here within five minutes (the page then starts reporting what it shows).
-  setInterval(() => { if (document.visibilityState === 'visible') void refresh(); }, 300000);
-  return { refresh, configured: () => Boolean(view?.configured) };
+  setInterval(() => { if (enabled() && document.visibilityState === 'visible') void refresh(); }, 300000);
+  return { refresh, configured: () => enabled() && Boolean(view?.configured) };
 }
 
 const IDLE_MS = 180000;

@@ -351,7 +351,7 @@ export class AssistantReports {
   /** wb call --wechat: words of the assistant for the user's phone, at once and from any turn; its conversation keeps them. */
   async tellUser(run, text) {
     const words = await pageScript(String(text || '').trim()); if (!words || words.length > 12000) throw new Error(tr('assistantReports.relayUsage'));
-    if (!this.active()) throw new Error(tr('assistantReports.unbound'));
+    if (!this.active()) throw new Error(tr(this.channel.view().off ? 'wechat.off' : 'assistantReports.unbound'));
     const id = relayId(this.db, [run.id, 'wechat', words]);
     if (!this.db.get('roomMessages', id)) { const state = this.#state(); this.#say(state, id, words, 'reply'); this.db.put(STATE, state); this.change(); }
     // One more pass when a send was already on its way as this one was added.

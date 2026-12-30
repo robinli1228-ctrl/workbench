@@ -1,6 +1,6 @@
 # Remote access in Basic Settings
 
-Status: design and implementation plan approved on 2026-10-23; implementation in progress. The independent gateway already exists; this document does not claim that Home integration, a pull request or a Home update is complete.
+Status: design and implementation plan approved on 2026-10-23; implementation in progress. The independent gateway already exists; this document does not claim that Home integration, a pull request or a Home update is complete. Since 2026-12-30 the card stands under Settings → Plugins and the plugin's switch replaces its own; see ARCHITECTURE.md.
 
 ## User-facing outcome
 

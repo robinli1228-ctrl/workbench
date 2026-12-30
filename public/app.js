@@ -101,7 +101,7 @@ const dom = {
 dom.settingsHomeVersion = document.querySelector('#settings-home-version');
 
 const app = {
-  data: { projects: [], roles: [], roleTemplates: [], conversationRoleModels: [], conversationRoleFast: [], nativeFast: {}, tasks: [], runs: [], workers: [], approvals: [], settings: {}, promptDefaults: {}, version: '' },
+  data: { projects: [], roles: [], roleTemplates: [], conversationRoleModels: [], conversationRoleFast: [], nativeFast: {}, tasks: [], runs: [], workers: [], approvals: [], settings: {}, promptDefaults: {}, version: '', builtinPlugins: [] },
   selectedProjectId: sessionStorage.getItem('agent-workbench.project') || null,
   selectedConversationId:sessionStorage.getItem('agent-workbench.conversation')||sessionStorage.getItem('agent-workbench.project')||null,
   selectedTaskId: sessionStorage.getItem('agent-workbench.task') || null,
@@ -226,11 +226,15 @@ const setupUI = projectSetupUI({ api, getData: () => app.data, getProject: getCu
 const platformUI = platformAdminUI({api,getData:()=>app.data,refreshState,create});
 const spacesUI = projectSpaceUI({api,getData:()=>app.data,getProject:getCurrentProject,refreshState,create,openFolder:(...args)=>projectsUI.openFolder(...args)});
 const memoryUI = platformMemoryUI({api,getData:()=>app.data,create,formatTime,visible:()=>app.view==='settings'&&app.settingsTab==='memory'});
-const pluginsPage = pluginsUI({api,create,formatTime});
+const pluginsPage = pluginsUI({api,create,formatTime,getData:()=>app.data,refreshState,remoteAccess:()=>remoteAccessUI,visible:()=>app.view==='settings'&&app.settingsTab==='plugins',switched:id=>{
+  if(id==='remote-access')void remoteAccessUI.refresh();
+  if(id==='push')void notificationUI.refresh();
+  if(id==='wechat')assistantPage.showWechat();
+}});
 const tokenUI = tokenUsageUI({api,getData:()=>app.data,create});
 const dataUI = createDataSettingsUI({api});
 const assistantPage = assistantUI({api,getData:()=>app.data,refreshState,create,openSettings,unread:{has:row=>unread.has(row)},
-  isOpen:()=>document.body.dataset.navigationMode==='groups'&&app.view!=='settings'&&isAssistant(getCurrentProject()),isShown:()=>app.view==='settings'&&app.settingsTab==='assistant',formatTime,
+  isOpen:()=>document.body.dataset.navigationMode==='groups'&&app.view!=='settings'&&isAssistant(getCurrentProject()),isShown:()=>app.view==='settings'&&app.settingsTab==='assistant',wechatShown:()=>app.view==='settings'&&app.settingsTab==='plugins',formatTime,
   open:async projectId=>{
     // Chosen before the mode changes, or the chat shown last would count as read.
     selectProject(projectId);if(nativeSessionUI.active())document.querySelector('button[data-mode="groups"]').click();
@@ -347,7 +351,7 @@ function viewportHeight() { document.documentElement.style.setProperty('--app-he
 window.visualViewport?.addEventListener('resize', viewportHeight); window.addEventListener('resize', viewportHeight); viewportHeight();
 
 const remoteAccessUI=createRemoteAccessSettingsUI({root:document.querySelector('#remote-access-settings'),api});
-const notificationUI=createNotificationSettings({api});
+const notificationUI=createNotificationSettings({api,enabled:()=>app.data.builtinPlugins.includes('push')});
 const desktopAttention=createDesktopAttention({api,openChat:showChat,openSession:showSession,sessionInView:()=>reading('sessions')?nativeSessionUI.current():null});
 async function showChat(item){
   // Chosen before the mode changes, or the chat shown last would count as read.
@@ -418,10 +422,10 @@ function openSettings(value = 'general') {
   platformUI.refresh(); spacesUI.refresh(); tokenUI.refresh(); void notificationUI.refresh();
   if (tab === 'usage') tokenUI.show({resetScroll:true});
   if (tab === 'data') dataUI.show();
-  if (tab === 'plugins') void pluginsPage.load();
+  if (tab === 'plugins') { void pluginsPage.load(); void remoteAccessUI.refresh(); assistantPage.showWechat(); }
   if (tab === 'memory') { renderMemoryOrganizer(); void memoryUI.load(); }
   // Both read panels set up near the end of this module; a call during start-up simply skips them.
-  if (tab === 'general') { void remoteAccessUI.refresh(); try { fillOwnerName(); } catch {} }
+  if (tab === 'general') try { fillOwnerName(); } catch {}
   if (tab === 'project') try { refreshProjectShare(); } catch {}
   if (tab === 'timers') schedulesUI.show();
   if (tab === 'assistant') assistantPage.show();
@@ -825,7 +829,7 @@ function adoptState() {
       attachmentTransfers:data.attachmentTransfers||[],
       repositories: data.repositories || [], repositoryWorkspaces: data.repositoryWorkspaces || [], setupProposals: data.setupProposals || [], projectGitVersions:data.projectGitVersions||[],
       hostingAccounts:data.hostingAccounts||[],devices:data.devices||[],repositoryOperations:data.repositoryOperations||[],
-      version: data.version || '', homePlatform: data.homePlatform || ''
+      version: data.version || '', homePlatform: data.homePlatform || '', builtinPlugins: data.builtinPlugins || []
     };
     // The copy drawn while the page opens is old: only what Home says counts.
     if(app.opened&&!document.documentElement.dataset.share)unread.update(app.data.sidebarExecutions,app.data.workers);
@@ -876,7 +880,7 @@ function render() {
   projectsUI.refreshConcurrent();
   projectsUI.refreshNotes();
   setupUI.refresh();
-  platformUI.refresh(); spacesUI.refresh(); memoryUI.refresh(); assistantPage.render();
+  platformUI.refresh(); spacesUI.refresh(); memoryUI.refresh(); assistantPage.render(); pluginsPage.render();
   // The open usage page follows devices going on or offline and devices being added or removed.
   if (app.view === 'settings' && app.settingsTab === 'usage') tokenUI.refresh();
   if(!nativeSessionUI.active())void room.refresh(app.data, app.selectedProjectId,app.selectedConversationId).then(reportChatRead);
@@ -955,7 +959,7 @@ function renderOnlineDevices() {
     const row = create('button', 'sidebar-device');
     row.type = 'button';
     const name = workerDisplayName(worker);
-    const desktopDevice = windowsDesktop(worker) || (app.data.homePlatform === 'darwin' && workerKind(worker) === 'cloud' ? (app.data.devices || []).find(device => device.nodeId === worker.id) : null);
+    const desktopDevice = windowsDesktop(worker) || (desktopReady() && workerKind(worker) === 'cloud' ? (app.data.devices || []).find(device => device.nodeId === worker.id) : null);
     const local=workerKind(worker)==='local';
     row.title = local ? t('Open project folder on {name}',{name}) : desktopDevice ? t('Open remote desktop for {name}', { name }) : name;
     row.setAttribute('aria-label',row.title);
@@ -974,9 +978,10 @@ function renderOnlineDevices() {
   }
 }
 
-/** Only a Home on macOS can launch the local Windows App; a cloud Home does not show an unusable shortcut. */
+/** Only a Home on macOS can launch the local Windows App; a cloud Home, or one without the plugin, shows no shortcut. */
+function desktopReady() { return app.data.homePlatform === 'darwin' && app.data.builtinPlugins.includes('remote-desktop'); }
 function renderDesktopShortcut() {
-  document.querySelector('#show-remote-desktop').hidden = app.data.homePlatform !== 'darwin';
+  document.querySelector('#show-remote-desktop').hidden = !desktopReady();
 }
 
 function setDesktopStep(name, state, note) {
@@ -1002,7 +1007,7 @@ function windowsForwardPort(url) {
 }
 
 function windowsDesktop(worker) {
-  if(app.data.homePlatform!=='darwin'||!['localhost','127.0.0.1','[::1]'].includes(location.hostname))return null;
+  if(!desktopReady()||!['localhost','127.0.0.1','[::1]'].includes(location.hostname))return null;
   const port=windowsForwardPort(worker.remoteDesktopUrl);
   if(!port)return null;
   return {id:`windows:${worker.id}`,nodeId:worker.id,name:worker.name||'Windows',windowsPort:port};
@@ -1461,7 +1466,7 @@ function renderSettingsDevices() {
     head.append(edit);
     if (!worker.online) head.append(platformUI.deleteDeviceButton(entry));
     const hostDesktop=windowsDesktop(worker);
-    if (hostDesktop || (app.data.homePlatform === 'darwin' && workerKind(worker) === 'cloud' && device)) {
+    if (hostDesktop || (desktopReady() && workerKind(worker) === 'cloud' && device)) {
       const desktop = create('button', 'secondary compact device-open-desktop', 'Open remote desktop');
       desktop.type = 'button';
       setActionIcon(desktop,'desktop',t('Open remote desktop for {v}', { v: workerDisplayName(worker) }));
@@ -1477,7 +1482,7 @@ function renderSettingsDevices() {
     if (entry.worker) card.append(platformUI.capacityRow(worker));
     const detail = platformUI.deviceDetails(entry);
     const actions = create('div', 'device-actions');
-    const remoteDesktopUrl = typeof worker.remoteDesktopUrl === 'string' ? worker.remoteDesktopUrl.trim() : '';
+    const remoteDesktopUrl = app.data.builtinPlugins.includes('remote-desktop') && typeof worker.remoteDesktopUrl === 'string' ? worker.remoteDesktopUrl.trim() : '';
     if (remoteDesktopUrl && !windowsForwardPort(remoteDesktopUrl)) {
       const remoteDesktop = create('a', 'secondary compact device-remote-desktop', 'Open remote desktop');
       remoteDesktop.href = remoteDesktopUrl;

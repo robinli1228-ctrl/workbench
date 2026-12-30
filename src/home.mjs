@@ -69,6 +69,7 @@ import { folderName,assertProjectReady } from './project-space.mjs';
 import {folderAccessFor,nativeFolderAccess,FolderPreparations,runOpenablePath} from './folder-access.mjs';
 import { CredentialStore, Hosting } from './hosting.mjs';
 import { Plugins } from './plugins.mjs';
+import { BuiltinPlugins } from './builtin-plugins.mjs';
 import { ProjectAdmin } from './project-admin.mjs';
 import { DeviceAdmin } from './device-admin.mjs';
 import { WechatChannel } from './wechat-channel.mjs';
@@ -117,7 +118,8 @@ initLanguage(data); // load the saved language (data/language.json) before any t
 const host = process.env.HOST || '127.0.0.1';
 const port = Number(process.env.PORT || 4317);
 const apiToken = process.env.API_TOKEN || '';
-const remoteAccessSettings=createRemoteAccessSettings({configFile:resolve(process.env.REMOTE_ACCESS_CONFIG||join(data,'remote-access','config.json')),homeOrigin:`http://${host==='::1'?'[::1]':host}:${port}`});
+const remoteAccessSettings=createRemoteAccessSettings({configFile:resolve(process.env.REMOTE_ACCESS_CONFIG||join(data,'remote-access','config.json')),homeOrigin:`http://${host==='::1'?'[::1]':host}:${port}`,
+  plugin:{on:()=>builtinPlugins.on('remote-access'),set:enabled=>{builtinPlugins.set('remote-access',enabled);change();}}});
 if (!['127.0.0.1', 'localhost', '::1'].includes(host) && !apiToken) throw new Error(tr('home.nonLoopbackListeningRequiresApi'));
 await mkdir(data, { recursive: true, mode: 0o700 });
 let workerToken = process.env.WORKER_TOKEN;
@@ -209,7 +211,7 @@ const proactiveFollowup=new ProactiveFollowup(db,rooms);
 const timerAgent = new TimerAgentActions(db,scheduledJobs);
 /** What the assistant tells the user by itself (assistant-reports.mjs); set once its parts exist. */
 let assistantReports = null;
-const pushNotifications = new PushNotifications({db,covers:item=>Boolean(assistantReports?.covers(item)),sessionTitle:(nodeId,runtime,sessionId)=>ownedNativeSession(nodeId,runtime,sessionId)?.title});
+const pushNotifications = new PushNotifications({db,enabled:()=>builtinPlugins.on('push'),covers:item=>Boolean(assistantReports?.covers(item)),sessionTitle:(nodeId,runtime,sessionId)=>ownedNativeSession(nodeId,runtime,sessionId)?.title});
 const executionPlans = new ExecutionPlans(db,calls,workerQuery,{
   request:(run,items)=>deliveries.request(run,{requestId:'planned-handoff',commit:items[0].commit,items,summary:tr('home.supervisorStageDeliveryContinueWith')}),
   receive:async(nodeId,repositories,records,projectId)=>{
@@ -313,6 +315,14 @@ const setup = new ProjectSetup(db, rooms, workerQuery, online, change);
 const credentials = new CredentialStore(join(data, 'credentials'));
 const hosting = new Hosting(db, credentials);
 const plugins = new Plugins({ db, credentials });
+// Settings → Plugins, the parts of Workbench itself: what was set up before there was a switch starts switched on.
+const builtinPlugins = new BuiltinPlugins({ db, features: {
+  'remote-access': { used: () => remoteAccessSettings.wasOn() },
+  wechat: { used: async () => Boolean((await credentials.get('wechat'))?.token), switched: on => wechat.switched(on) },
+  push: { used: () => Boolean(db.get('pushNotifications', 'config')?.url), switched: on => pushNotifications.switched(on) },
+  'remote-desktop': { used: () => db.list('devices').some(device => device.desktopUser) || db.list('workers').some(worker => worker.remoteDesktopUrl) }
+} });
+await builtinPlugins.start();
 const projectsAdmin = new ProjectAdmin(db, workerQuery, hosting, change);
 const projectGitVersions = new ProjectGitVersions({db,query:workerQuery,hosting,online,change});
 const repositoryDevices = new RepositoryDevices({db,admin:projectsAdmin,query:workerQuery,hosting,online,change,versions:projectGitVersions});
@@ -340,7 +350,7 @@ void devicesAdmin.startTunnels();
 process.once('exit', () => devicesAdmin.stopTunnels());
 setup.projectsAdmin = projectsAdmin;
 const assistant = new PlatformAssistant({db,online,change,projects:projectsAdmin,refreshRuntimes:nodeId=>workerQuery({nodeId},'runtimes',null,25000),historyIndex,tasks:nativeTaskList,sessions:{find:findNativeSession,search:assistantSessions,read:readNativeSessionPage}});
-const wechat = new WechatChannel({store:credentials,version:softwareVersion.version,onMessage:message=>assistantReports.receive(message),onChange:()=>change()});
+const wechat = new WechatChannel({store:credentials,enabled:()=>builtinPlugins.on('wechat'),version:softwareVersion.version,onMessage:message=>assistantReports.receive(message),onChange:()=>change()});
 assistantReports = new AssistantReports({db,rooms,channel:wechat,online,change:()=>change(),schedule:()=>scheduleChat(),watched:place=>pushNotifications.watched(place),notify:item=>pushNotifications.notify(item),
   sessionTitle:(nodeId,runtime,sessionId)=>ownedNativeSession(nodeId,runtime,sessionId)?.title,sessionQuestions:()=>pushNotifications.sessionQuestions(),
   answers:{run:answerRunQuestion,approval:respondApproval,session:(nodeId,id,input)=>nativeTurns.turns.answer(nodeId,id,input)},
@@ -581,7 +591,7 @@ function snapshot(scope=null) {
   }
   // Keep fixed supervisors separate from editable work roles.
   const projects=pageProjects(db),supervisorIds=new Map(projects.filter(p=>p.supervisorRoleId).map(p=>[p.id,p.supervisorRoleId]));
-  return { [WORKSPACE_SUMMARY]:page?progress:null,version: tr('home.040ProjectWorkspace'), language: getLanguage(), capabilities: {nativeCatalogCache:1,roleSteering:2,groupSupplement:1,groupConversations:1,projectFolderShare:1,projectFolderBranch:1,projectTeamCopy:1,queueOrder:1,queuePause:1}, homePlatform: process.platform, queuedWaits: queuedWaits(db), queuedSenders: queuedSenders(db,tasks), projects, assistant:assistantView(), projectCopies:db.list('projectCopyOperations').map(projectCopyView), conversations:projects.flatMap(p=>new GroupConversations(db).list(p.id)),  roles: db.list('roles').filter(r => !r.systemSupervisor), rooms: db.list('rooms'), workspaces: db.list('workspaces'), tasks, runs:page?[...runs,...page.otherActiveRuns]:runs,
+  return { [WORKSPACE_SUMMARY]:page?progress:null,version: tr('home.040ProjectWorkspace'), language: getLanguage(), capabilities: {nativeCatalogCache:1,roleSteering:2,groupSupplement:1,groupConversations:1,projectFolderShare:1,projectFolderBranch:1,projectTeamCopy:1,queueOrder:1,queuePause:1}, homePlatform: process.platform, builtinPlugins: builtinPlugins.list().filter(plugin=>plugin.enabled).map(plugin=>plugin.id), queuedWaits: queuedWaits(db), queuedSenders: queuedSenders(db,tasks), projects, assistant:assistantView(), projectCopies:db.list('projectCopyOperations').map(projectCopyView), conversations:projects.flatMap(p=>new GroupConversations(db).list(p.id)),  roles: db.list('roles').filter(r => !r.systemSupervisor), rooms: db.list('rooms'), workspaces: db.list('workspaces'), tasks, runs:page?[...runs,...page.otherActiveRuns]:runs,
     conversationRoleModels:page?db.listProject('conversationRoleModels',scope.projectId):db.list('conversationRoleModels'),
     // Page sessions with a fast choice, by the key the page uses; pushed with the state, so every open page shows a switch at once.
     nativeFast:Object.fromEntries(db.db.prepare("SELECT json_extract(data,'$.nodeId')||'/'||json_extract(data,'$.runtime')||'/'||json_extract(data,'$.sessionId') AS session,json_extract(data,'$.fast') AS fast FROM records WHERE kind='nativeSessionSettings' AND json_extract(data,'$.fast') IS NOT NULL").all().map(r=>[r.session,r.fast===1])),
@@ -1476,6 +1486,7 @@ const server = http.createServer(async (req, res) => {
       if(deleteDevice&&req.method==='DELETE')return json(res,await devicesAdmin.remove({[deleteDevice[1]==='devices'?'deviceId':'nodeId']:decodeURIComponent(deleteDevice[2])}));
       const desktopAction = pathname.match(/^\/api\/devices\/([^/]+)\/desktop\/(prepare|launch|open)$/);
       if (desktopAction && req.method === 'POST') {
+        if (!builtinPlugins.on('remote-desktop')) throw new Error(tr('plugins.desktopOff'));
         const action = { prepare: 'prepareDesktop', launch: 'launchDesktop', open: 'openDesktop' }[desktopAction[2]];
         return json(res, await devicesAdmin[action](desktopAction[1]));
       }
@@ -1757,7 +1768,12 @@ const server = http.createServer(async (req, res) => {
         if(id&&req.method==='PUT'){const result=platformMemory.save({...await body(req),id});change();return json(res,result);}
         if(id&&req.method==='DELETE'){const result=platformMemory.remove(id);change();return json(res,result);}
       }
-      // Plugins: Settings → Plugins adds, checks, turns off and deletes them.
+      // Plugins: Settings → Plugins adds, checks, turns off and deletes them; Workbench's own ones have a switch only.
+      if((m=pathname.match(/^\/api\/plugins\/builtin\/([a-z-]+)$/))&&req.method==='PUT') {
+        // Remote access is switched where it can be proven that the request comes from the Home computer itself.
+        if(m[1]==='remote-access')return json(res,{error:tr('plugins.remoteAccessLocal')},403);
+        const result=builtinPlugins.set(m[1],(await body(req,1000)).enabled);change();return json(res,result);
+      }
       if((m=pathname.match(/^\/api\/plugins(?:\/([^/]+?)(\/check)?)?$/))) {
         const id=m[1]&&decodeURIComponent(m[1]);
         if(!id&&req.method==='GET')return json(res,plugins.list());

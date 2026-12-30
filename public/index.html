@@ -340,6 +340,48 @@
                 </form>
                 <p id="assistant-feedback" class="settings-list-note" role="status" hidden></p>
               </section>
+              <section class="settings-list" id="assistant-rules-card" aria-labelledby="assistant-rules-title" hidden>
+                <header class="settings-list-head"><div><h3 id="assistant-rules-title">Assistant instructions</h3><p>It follows these every time; what you tell it in the conversation is added here once a day</p></div></header>
+                <form id="assistant-rules-form" class="form-grid settings-list-form"><label class="full-width"><textarea name="rules" rows="6" maxlength="4000" aria-labelledby="assistant-rules-title"></textarea></label></form>
+                <p id="assistant-rules-feedback" class="settings-list-note" role="status" hidden></p>
+              </section>
+            </section>
+            <section class="settings-panel" data-settings-panel="plugins" data-layout="list" id="settings-plugins-panel" hidden>
+              <section class="settings-list" aria-labelledby="plugins-heading">
+                <header class="settings-list-head"><div><h3 id="plugins-heading">Plugins</h3><p>What is off takes no place and does nothing. An MCP server added here serves every role on every device, but no share-link guest</p></div>
+                  <span class="settings-list-actions"><button class="icon-button" id="add-plugin" type="button" aria-label="Add plugin"></button></span></header>
+                <div id="builtin-plugin-rows"></div>
+                <div id="plugin-rows"></div>
+                <p id="plugin-feedback" class="settings-list-note" role="status" hidden></p>
+              </section>
+              <section class="settings-list" id="remote-access-settings" aria-labelledby="remote-access-title" hidden>
+                <header class="settings-list-head">
+                  <div><h3 id="remote-access-title">Remote Access</h3><p>Open this workbench in a browser from outside</p></div>
+                  <span class="settings-list-actions"><button class="icon-button" type="button" data-relay-refresh aria-label="Refresh status"></button><button class="icon-button" type="button" data-relay-edit aria-label="Edit remote access"></button></span>
+                </header>
+                <div class="settings-row"><span class="settings-row-label">Status</span><span class="settings-row-value"><span class="settings-chip" data-relay-status role="status">Loading…</span></span></div>
+                <div class="settings-row"><span class="settings-row-label">Relay server</span><span class="settings-row-value" data-relay-host>—</span></div>
+                <div class="settings-row" data-relay-link-row hidden><span class="settings-row-label">Public address</span><span class="settings-row-value"><a data-relay-link target="_blank" rel="noreferrer"></a></span></div>
+                <div class="settings-row"><span class="settings-row-label">Access password</span><span class="settings-row-value" data-relay-password-state>—</span></div>
+                <p data-relay-notice class="settings-list-note" role="status" aria-live="polite" hidden></p>
+                <dialog class="settings-edit-dialog" data-relay-dialog aria-labelledby="remote-access-dialog-title">
+                  <div class="dialog-heading"><h3 id="remote-access-dialog-title">Edit remote access</h3><button class="icon-button" id="close-remote-access-dialog" type="button" aria-label="Close">×</button></div>
+                  <form data-relay-config class="settings-dialog-form">
+                    <p class="settings-dialog-status"><span class="settings-chip" data-relay-dialog-status></span><span data-relay-dialog-hint></span></p>
+                    <p data-relay-upgrade class="workspace-note" hidden>Update the remote access service before editing server settings.</p>
+                    <label>Relay server address<input name="host" autocomplete="off" placeholder="IP or domain name" required></label>
+                    <details><summary>Advanced settings (public address, SSH user and port)</summary><div class="remote-access-advanced">
+                      <label>Public HTTPS address<input name="publicOrigin" type="url" autocomplete="off"></label>
+                      <label>SSH user<input name="user" autocomplete="off"></label>
+                      <label>SSH port<input name="port" type="number" min="1" max="65535"></label>
+                    </div></details>
+                    <label>Access password<input name="password" type="password" minlength="12" maxlength="1024" autocomplete="new-password" data-relay-password-input></label>
+                    <p class="workspace-note">Leave blank to keep the current password. Home connection and keys are managed automatically; changing the server does not install it.</p>
+                    <p class="form-feedback" data-relay-dialog-feedback role="status" hidden></p>
+                    <div class="form-actions"><button class="secondary" type="button" data-relay-cancel>Cancel</button><button class="secondary" type="submit" data-relay-save>Save</button><button class="primary" type="submit" data-relay-enable hidden>Save and enable</button></div>
+                  </form>
+                </dialog>
+              </section>
               <section class="settings-list" id="assistant-wechat-card" aria-labelledby="assistant-wechat-title" hidden>
                 <header class="settings-list-head"><div><h3 id="assistant-wechat-title">WeChat</h3><p>Talk to the assistant in WeChat, and it tells you there what you should know; what WeChat does not take goes out as a phone notification</p></div></header>
                 <div class="settings-row"><span class="settings-row-label">Status</span><span class="settings-row-value"><span id="assistant-wechat-status" class="settings-chip off"></span></span><button class="secondary" id="assistant-wechat-bind" type="button">Scan to connect</button><button class="secondary" id="assistant-wechat-unbind" type="button" hidden>Disconnect</button></div>
@@ -361,18 +403,17 @@
                 </form>
                 <p id="assistant-tell-feedback" class="settings-list-note" role="status" hidden></p>
               </section>
-              <section class="settings-list" id="assistant-rules-card" aria-labelledby="assistant-rules-title" hidden>
-                <header class="settings-list-head"><div><h3 id="assistant-rules-title">Assistant instructions</h3><p>It follows these every time; what you tell it in the conversation is added here once a day</p></div></header>
-                <form id="assistant-rules-form" class="form-grid settings-list-form"><label class="full-width"><textarea name="rules" rows="6" maxlength="4000" aria-labelledby="assistant-rules-title"></textarea></label></form>
-                <p id="assistant-rules-feedback" class="settings-list-note" role="status" hidden></p>
-              </section>
-            </section>
-            <section class="settings-panel" data-settings-panel="plugins" data-layout="list" id="settings-plugins-panel" hidden>
-              <section class="settings-list" aria-labelledby="plugins-heading">
-                <header class="settings-list-head"><div><h3 id="plugins-heading">Plugins</h3><p>Connect an MCP server once; every role on every device can then use its tools. Share-link guests cannot</p></div>
-                  <span class="settings-list-actions"><button class="icon-button" id="add-plugin" type="button" aria-label="Add plugin"></button></span></header>
-                <div id="plugin-rows"></div>
-                <p id="plugin-feedback" class="settings-list-note" role="status" hidden></p>
+              <section class="settings-list" id="push-settings" aria-labelledby="push-title" hidden>
+                <header class="settings-list-head">
+                  <div><h3 id="push-title">Phone notifications</h3><p>Sent through your own push server on the relay; the Android app shows them</p></div>
+                </header>
+                <div class="settings-row"><span class="settings-row-label">Status</span><span class="settings-row-value"><span class="settings-chip" data-push-status role="status">Not set</span><button class="secondary compact danger-text" type="button" data-push-remove hidden>Stop sending</button></span></div>
+                <div class="settings-row"><span class="settings-row-label"><label for="push-code">Push server code</label><small>Printed by the install script on the relay; it is kept on Home only</small></span><span class="settings-row-value"><input id="push-code" type="password" autocomplete="off" spellcheck="false"></span></div>
+                <div class="settings-row"><span class="settings-row-label">A role is waiting for your answer</span><span class="settings-row-value"></span><label class="settings-switch" title="A role is waiting for your answer"><input type="checkbox" data-push-event="answer" aria-label="A role is waiting for your answer"><span aria-hidden="true"></span></label></div>
+                <div class="settings-row"><span class="settings-row-label">A role replied in a group chat</span><span class="settings-row-value"></span><label class="settings-switch" title="A role replied in a group chat"><input type="checkbox" data-push-event="reply" aria-label="A role replied in a group chat"><span aria-hidden="true"></span></label></div>
+                <div class="settings-row"><span class="settings-row-label">A turn failed or a device dropped</span><span class="settings-row-value"></span><label class="settings-switch" title="A turn failed or a device dropped"><input type="checkbox" data-push-event="failure" aria-label="A turn failed or a device dropped"><span aria-hidden="true"></span></label></div>
+                <div class="settings-row" data-push-device-row hidden><span class="settings-row-label">This phone</span><span class="settings-row-value"><span class="settings-chip" data-push-device-state></span><button class="secondary compact" type="button" data-push-device>Turn on</button></span></div>
+                <p data-push-notice class="settings-list-note" role="status" aria-live="polite" hidden></p>
               </section>
               <dialog id="plugin-dialog" class="settings-edit-dialog" aria-labelledby="plugin-dialog-title">
                 <div class="dialog-heading"><h3 id="plugin-dialog-title">Add plugin</h3><button class="icon-button" id="close-plugin" type="button" aria-label="Close">×</button></div>
@@ -550,47 +591,6 @@
                 <header class="settings-list-head"><div><h3 id="home-status-title">Home</h3></div></header>
                 <div class="settings-row"><span class="settings-row-label">Version</span><span class="settings-row-value" id="settings-home-version">—</span></div>
                 <div class="settings-row"><span class="settings-row-label">Connection</span><span class="settings-row-value"><span id="settings-connection-note" class="connection-note settings-connection-note" role="status">Connecting to Home…</span></span></div>
-              </section>
-              <section class="settings-list" id="remote-access-settings" aria-labelledby="remote-access-title">
-                <header class="settings-list-head">
-                  <div><h3 id="remote-access-title">Remote Access</h3><p>Open this workbench in a browser from outside</p></div>
-                  <span class="settings-list-actions"><button class="icon-button" type="button" data-relay-refresh aria-label="Refresh status"></button><button class="icon-button" type="button" data-relay-edit aria-label="Edit remote access"></button></span>
-                </header>
-                <div class="settings-row"><span class="settings-row-label">Status</span><span class="settings-row-value"><span class="settings-chip" data-relay-status role="status">Loading…</span></span>
-                  <label class="settings-switch" title="Enable remote access"><input type="checkbox" data-relay-toggle aria-label="Enable remote access"><span aria-hidden="true"></span></label></div>
-                <div class="settings-row"><span class="settings-row-label">Relay server</span><span class="settings-row-value" data-relay-host>—</span></div>
-                <div class="settings-row" data-relay-link-row hidden><span class="settings-row-label">Public address</span><span class="settings-row-value"><a data-relay-link target="_blank" rel="noreferrer"></a></span></div>
-                <div class="settings-row"><span class="settings-row-label">Access password</span><span class="settings-row-value" data-relay-password-state>—</span></div>
-                <p data-relay-notice class="settings-list-note" role="status" aria-live="polite" hidden></p>
-                <dialog class="settings-edit-dialog" data-relay-dialog aria-labelledby="remote-access-dialog-title">
-                  <div class="dialog-heading"><h3 id="remote-access-dialog-title">Edit remote access</h3><button class="icon-button" id="close-remote-access-dialog" type="button" aria-label="Close">×</button></div>
-                  <form data-relay-config class="settings-dialog-form">
-                    <p class="settings-dialog-status"><span class="settings-chip" data-relay-dialog-status></span><span data-relay-dialog-hint></span></p>
-                    <p data-relay-upgrade class="workspace-note" hidden>Update the remote access service before editing server settings.</p>
-                    <label>Relay server address<input name="host" autocomplete="off" placeholder="IP or domain name" required></label>
-                    <details><summary>Advanced settings (public address, SSH user and port)</summary><div class="remote-access-advanced">
-                      <label>Public HTTPS address<input name="publicOrigin" type="url" autocomplete="off"></label>
-                      <label>SSH user<input name="user" autocomplete="off"></label>
-                      <label>SSH port<input name="port" type="number" min="1" max="65535"></label>
-                    </div></details>
-                    <label>Access password<input name="password" type="password" minlength="12" maxlength="1024" autocomplete="new-password" data-relay-password-input></label>
-                    <p class="workspace-note">Leave blank to keep the current password. Home connection and keys are managed automatically; changing the server does not install it.</p>
-                    <p class="form-feedback" data-relay-dialog-feedback role="status" hidden></p>
-                    <div class="form-actions"><button class="secondary" type="button" data-relay-cancel>Cancel</button><button class="secondary" type="submit" data-relay-save>Save</button><button class="primary" type="submit" data-relay-enable hidden>Save and enable</button></div>
-                  </form>
-                </dialog>
-              </section>
-              <section class="settings-list" id="push-settings" aria-labelledby="push-title">
-                <header class="settings-list-head">
-                  <div><h3 id="push-title">Phone notifications</h3><p>Sent through your own push server on the relay; the Android app shows them</p></div>
-                </header>
-                <div class="settings-row"><span class="settings-row-label">Status</span><span class="settings-row-value"><span class="settings-chip" data-push-status role="status">Not set</span><button class="secondary compact danger-text" type="button" data-push-remove hidden>Stop sending</button></span></div>
-                <div class="settings-row"><span class="settings-row-label"><label for="push-code">Push server code</label><small>Printed by the install script on the relay; it is kept on Home only</small></span><span class="settings-row-value"><input id="push-code" type="password" autocomplete="off" spellcheck="false"></span></div>
-                <div class="settings-row"><span class="settings-row-label">A role is waiting for your answer</span><span class="settings-row-value"></span><label class="settings-switch" title="A role is waiting for your answer"><input type="checkbox" data-push-event="answer" aria-label="A role is waiting for your answer"><span aria-hidden="true"></span></label></div>
-                <div class="settings-row"><span class="settings-row-label">A role replied in a group chat</span><span class="settings-row-value"></span><label class="settings-switch" title="A role replied in a group chat"><input type="checkbox" data-push-event="reply" aria-label="A role replied in a group chat"><span aria-hidden="true"></span></label></div>
-                <div class="settings-row"><span class="settings-row-label">A turn failed or a device dropped</span><span class="settings-row-value"></span><label class="settings-switch" title="A turn failed or a device dropped"><input type="checkbox" data-push-event="failure" aria-label="A turn failed or a device dropped"><span aria-hidden="true"></span></label></div>
-                <div class="settings-row" data-push-device-row hidden><span class="settings-row-label">This phone</span><span class="settings-row-value"><span class="settings-chip" data-push-device-state></span><button class="secondary compact" type="button" data-push-device>Turn on</button></span></div>
-                <p data-push-notice class="settings-list-note" role="status" aria-live="polite" hidden></p>
               </section>
               <section class="settings-list" aria-labelledby="language-section-title">
                 <header class="settings-list-head"><div><h3>Interface</h3></div></header>

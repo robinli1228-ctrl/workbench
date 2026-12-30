@@ -1,4 +1,5 @@
 import { randomBytes, createHash } from 'node:crypto';
+import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { loadConfig } from '../modules/remote-access/src/config.mjs';
 import { readPrivateJson } from '../modules/remote-access/src/private-json.mjs';
@@ -11,7 +12,7 @@ const digest = value => createHash('sha256').update(value).digest('hex');
 const failure = (message, status = 503) => Object.assign(new Error(message), { status });
 
 /** Local management is separate from public Home authentication: the gateway cannot forward or receive this cookie. */
-export function createRemoteAccessSettings({ configFile, homeOrigin, now = Date.now }) {
+export function createRemoteAccessSettings({ configFile, homeOrigin, now = Date.now, plugin = { on: () => true, set: () => {} } }) {
   const local = new URL(homeOrigin), proofs = new Map();
   let pending = Promise.resolve();
 
@@ -69,10 +70,12 @@ export function createRemoteAccessSettings({ configFile, homeOrigin, now = Date.
         json(res, 200, { ok: true }, { 'set-cookie': `${cookieName}=${value}; Path=${prefix}; HttpOnly; SameSite=Strict; Max-Age=900` });
         return true;
       }
-      if (!proof(req)) { json(res, 403, { error: 'Reopen Basic Settings on the Home computer.' }); return true; }
+      if (!proof(req)) { json(res, 403, { error: 'Reopen Settings on the Home computer.' }); return true; }
       if (route === '/status' && req.method === 'GET') {
         try {
           const config = await loadConfig(configFile), state = await call(config, 'status');
+          // Connected from the service's own page: the switch follows, so it never says off while the workbench is open to outside.
+          if (state.tunnel?.enabled === true && !plugin.on()) plugin.set(true);
           json(res, 200, { available: true, configurationEditable: state.capabilities?.configPatch === 1, passwordConfigured: state.passwordConfigured === true,
             tunnel: { enabled: state.tunnel?.enabled === true, phase: String(state.tunnel?.phase || 'unknown') },
             host: config.ssh.host, publicOrigin: config.publicOrigin, user: config.ssh.user, port: config.ssh.port });
@@ -80,6 +83,21 @@ export function createRemoteAccessSettings({ configFile, homeOrigin, now = Date.
         return true;
       }
       if (req.method !== 'POST') { json(res, 405, { error: 'Unsupported request method.' }); return true; }
+      // The switch in Settings → Plugins. It needs the same local proof as everything here, so nobody outside cuts themselves off.
+      if (route === '/plugin') {
+        const input = await readJson(req, 4096);
+        if (typeof input?.enabled !== 'boolean') throw failure('Unsupported relay settings.', 400);
+        await serialize(async () => {
+          const config = existsSync(configFile) ? await loadConfig(configFile) : null;
+          // Off is recorded only once the tunnel is down: the page never says off while the workbench is still open to outside.
+          if (!input.enabled) { if (config) await call(config, 'stop', {}); plugin.set(false); return; }
+          plugin.set(true);
+          const status = config && await call(config, 'status');
+          if (status?.passwordConfigured === true && status.tunnel?.enabled !== true) await call(config, 'start', {});
+        });
+        json(res, 200, { ok: true }); return true;
+      }
+      if (!plugin.on()) throw failure('Turn on Remote Access under Plugins first.', 409);
       if (route === '/config') {
         const patch = await readJson(req, 4096);
         if (!patch || Array.isArray(patch) || typeof patch !== 'object' || Object.keys(patch).some(key => !['host', 'publicOrigin', 'user', 'port'].includes(key))) throw failure('Unsupported relay settings.', 400);
@@ -119,6 +137,8 @@ export function createRemoteAccessSettings({ configFile, homeOrigin, now = Date.
    */
   async function shares(action, input = {}) {
     const config = await loadConfig(configFile).catch(() => { throw failure('Set up remote access first; share links open through it.', 409); });
+    // Links made before it was switched off can still be seen and revoked.
+    if (action === 'create' && !plugin.on()) throw failure('Turn on Remote Access under Plugins first.', 409);
     if (action === 'list') return (await call(config, 'shares')).items || [];
     if (action === 'create') return call(config, 'shares', { scope: input.scope, mode: input.mode, ttlMs: input.ttlMs });
     if (action === 'revoke') return call(config, 'shares/revoke', { id: input.id });
@@ -129,5 +149,10 @@ export function createRemoteAccessSettings({ configFile, homeOrigin, now = Date.
     const config = await loadConfig(configFile).catch(() => { throw failure('Set up remote access first; links open through it.', 409); });
     return call(config, 'status').catch(() => { throw failure('The remote access service on the Home computer is not running or does not answer; links open through it.'); });
   }
-  return { handle, shares, status };
+  /** Whether the relay connection was left on; the service keeps this itself, so it is known while the service starts. */
+  async function wasOn() {
+    if (!existsSync(configFile)) return false;
+    return (await readPrivateJson(join((await loadConfig(configFile)).stateDir, 'enabled.json')))?.enabled === true;
+  }
+  return { handle, shares, status, wasOn };
 }
