@@ -43,6 +43,72 @@ export function createAiOverview({ api, getData, agentIcon, onError = () => {}, 
   const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
   const move = (target, frames, options) => target.animate(frames, { easing: 'cubic-bezier(.22,1,.36,1)', ...options, duration: calm() ? 1 : options.duration });
 
+  const chanceInterval = 12000, jumpChance = .18;
+  // Keep the lane clock and the sprite together. Don't decode a strip until the card is visible.
+  let observer, flight = null, nextChance = 0, lastScroll = 0;
+  function loadStrips(node) {
+    if (!open || document.hidden || !node.classList.contains('in-view')) return;
+    for (const image of node.querySelectorAll('img[data-strip]:not([src])')) image.src = image.dataset.strip;
+  }
+  function watch(card) {
+    if (observer) observer.observe(card);
+    else { card.classList.add('in-view'); loadStrips(card); }
+  }
+  function visibility() {
+    if (!open) return;
+    dialog.classList.toggle('is-background', document.hidden);
+    if (document.hidden) { land(); return; }
+    nextChance = performance.now() + chanceInterval;
+    for (const node of dialog.querySelectorAll('.in-view')) loadStrips(node);
+  }
+  function land() {
+    if (!flight) return;
+    const { row, layer, animation } = flight;
+    flight = null;
+    animation?.cancel(); layer.remove(); row.node.classList.remove('is-airborne');
+  }
+  // A single decorative leap uses the existing effects layer so the spinning card border stays clipped.
+  async function leap(row) {
+    if (!open || flight || calm() || document.hidden || row.item.state !== 'running') return;
+    const layer = el('span', 'crew-flight');
+    layer.innerHTML = robots.strip('leap', row.model);
+    const image = layer.querySelector('img');
+    const current = { row, layer };
+    flight = current;
+    image.src = image.dataset.strip;
+    try {
+      await image.decode();
+      if (current !== flight || !row.node.isConnected || row.item.state !== 'running' || !open || document.hidden || calm()) return;
+      const bounds = row.robot.getBoundingClientRect(), field = $('.ai-sparks').getBoundingClientRect();
+      // The jet pack already flies over to the status. Wait until it has landed.
+      if (row.pose === 'rocket' && row.robot.querySelector('.robot-lift').getBoundingClientRect().bottom < bounds.bottom - 4) return;
+      const rise = row.node === $('.ai-rows').firstElementChild ? 41 : 23;
+      if (bounds.top - rise < $('header').getBoundingClientRect().bottom || bounds.bottom > dialog.getBoundingClientRect().bottom) return;
+      layer.style.left = (bounds.left - field.left) + 'px'; layer.style.top = (bounds.top - field.top) + 'px';
+      $('.ai-sparks').append(layer); row.node.classList.add('is-airborne');
+      current.animation = move(layer, [
+        { transform: 'none' },
+        { transform: 'translateY(2px) scale(1.04,.91)', offset: .15, easing: 'ease-out' },
+        { transform: `translate(-3px,-${rise}px) rotate(-5deg) scale(1.05)`, offset: .43 },
+        { transform: `translate(-1px,-${rise - 3}px) rotate(4deg) scale(1.04)`, offset: .60, easing: 'ease-in' },
+        { transform: 'translateY(2px) scale(1.06,.90)', offset: .81, easing: 'ease-out' },
+        { transform: 'none' }
+      ], { duration: 1500, easing: 'linear' });
+      await current.animation.finished;
+    } catch { /* A cancelled jump or missing optional strip never interrupts the session. */ }
+    finally { if (current === flight) land(); }
+  }
+  function tick() {
+    times();
+    const now = performance.now();
+    if (now < nextChance || document.hidden) return;
+    nextChance = now + chanceInterval;
+    if (playing || flight || calm() || now - lastScroll < 1500 || Math.random() >= jumpChance) return;
+    const ready = [...rows.values()].filter(row => row.item.state === 'running' && row.node.classList.contains('in-view')
+      && row.robot.querySelector('img')?.naturalWidth);
+    if (ready.length) void leap(ready[Math.floor(Math.random() * ready.length)]);
+  }
+
   function renderEntry() {
     const n = workingCount(getData().sidebarExecutions), title = n ? `${t('AI overview')} · ${t(n === 1 ? '{n} session working' : '{n} sessions working', { n })}` : t('AI overview');
     if (button.dataset.working === String(n) && button.title === title) return;
@@ -58,12 +124,31 @@ export function createAiOverview({ api, getData, agentIcon, onError = () => {}, 
       <div class="ai-count" data-count="running"><div class="ai-scene"></div><div><strong></strong><span></span></div></div><div class="ai-count" data-count="done"><div class="ai-scene">${robots.robot('moon', 'rest')}</div><div><strong></strong><span></span></div></div></section>
       <div class="ai-rows" role="list"></div><p class="ai-empty" hidden></p><div class="ai-sparks" aria-hidden="true"></div></div>`;
     $('h2').textContent = t('AI overview'); $('.ai-overview-close').title = t('Close'); $('.ai-overview-close').setAttribute('aria-label', t('Close'));
-    $('[data-count="running"] div > span').textContent = t('Working'); $('[data-count="done"] div > span').textContent = t('Done today');
+    $('[data-count="running"] strong + span').textContent = t('Working'); $('[data-count="done"] strong + span').textContent = t('Done today');
     dialog.setAttribute('aria-label', t('AI overview')); $('.ai-overview-close').addEventListener('click', close);
     dialog.addEventListener('cancel', event => { event.preventDefault(); close(); });
+    // Retain a static face when a strip cannot be loaded on a weak connection.
+    dialog.addEventListener('error', event => {
+      const image = event.target;
+      if (!image.matches?.('img[data-strip]')) return;
+      image.removeAttribute('src');
+      image.closest('.crew-strip').classList.add('unavailable');
+    }, true);
+    dialog.addEventListener('load', event => {
+      if (event.target.matches?.('img[data-strip]')) event.target.closest('.crew-strip').classList.remove('unavailable');
+    }, true);
     document.body.append(dialog);
     matchMedia(WIDE).addEventListener('change', event => { if (event.matches && open) close(); });
-    document.addEventListener('visibilitychange', () => { if (open && !document.hidden) void load(); });
+    if ('IntersectionObserver' in window) observer = new IntersectionObserver(entries => {
+      for (const { target, isIntersecting } of entries) {
+        target.classList.toggle('in-view', isIntersecting);
+        if (isIntersecting) loadStrips(target);
+      }
+    }, { root: dialog });
+    watch($('.ai-sky'));
+    dialog.addEventListener('scroll', () => { lastScroll = performance.now(); land(); }, { passive: true });
+    matchMedia('(prefers-reduced-motion: reduce)').addEventListener('change', land);
+    document.addEventListener('visibilitychange', () => { visibility(); if (open && !document.hidden) void load(); });
   }
 
   /** The page grows out of the entry and goes back into it. */
@@ -75,16 +160,23 @@ export function createAiOverview({ api, getData, agentIcon, onError = () => {}, 
   async function show() {
     if (open) return; open = true;
     try { robots ||= await import('./ai-robots.js'); } catch (error) { open = false; throw error; }
+    if (!open) return;
     if (!dialog) build();
     // What was last seen stays until the first answer, so a second opening is not empty.
-    devices(); times(); dialog.showModal(); dialog.focus(); dialog.scrollTop = 0; const growing = grow(true); growing.finished.then(() => growing.cancel(), () => {});
-    signature = marks(); timer = setInterval(() => { if (!document.hidden) void load(); }, EVERY); ticker = setInterval(times, 1000);
+    devices(); times(); dialog.showModal(); visibility(); dialog.focus(); dialog.scrollTop = 0; const growing = grow(true); growing.finished.then(() => growing.cancel(), () => {});
+    signature = marks(); timer = setInterval(() => { if (!document.hidden) void load(); }, EVERY); ticker = setInterval(tick, 1000);
     await load();
   }
   function close() {
-    if (!open) return; open = false; clearInterval(timer); clearInterval(ticker);
+    if (!open) return; open = false; clearInterval(timer); clearInterval(ticker); land();
+    if (!dialog) return;
     const shrinking = grow(false); // Opened again meanwhile (the browser may close a dialog by itself): then it stays.
-    const over = () => { if (!open) dialog.close(); shrinking.cancel(); }; shrinking.finished.then(over, () => { if (!open) dialog.close(); });
+    const over = () => {
+      if (open) return;
+      dialog.close();
+      for (const image of dialog.querySelectorAll('img[data-strip]')) image.removeAttribute('src');
+    };
+    shrinking.finished.then(() => { over(); shrinking.cancel(); }, over);
   }
 
   const marks = () => JSON.stringify((getData().sidebarExecutions || []).map(item => [item.id, item.waiting === true]));
@@ -110,8 +202,15 @@ export function createAiOverview({ api, getData, agentIcon, onError = () => {}, 
   function times() { if (document.hidden) return; const now = new Date(); put($('.ai-devices time span'), dayText(now)); put($('.ai-devices time b'), hourText(now)); for (const row of rows.values()) time(row); }
   /** Robot, lane and state start together, so what the robot sends arrives when the state moves. */
   function pose(row, name) {
-    if (row.pose === name) return; row.pose = name; const tone = row.item.app === 'workbench' ? 'bench' : row.item.app === 'workbuddy' ? 'buddy' : 'codex';
-    row.robot.innerHTML = robots.robot(name, tone); row.lane.innerHTML = robots.lane(name); row.end.innerHTML = robots.end(name, tone); row.node.dataset.pose = name;
+    if (row.pose === name) return;
+    if (flight?.row === row) land();
+    row.pose = name;
+    const tone = row.item.app === 'workbench' ? 'bench' : row.item.app === 'workbuddy' ? 'buddy' : 'codex';
+    row.robot.innerHTML = robots.robot(name, tone, row.model);
+    row.lane.innerHTML = robots.lane(name);
+    row.end.innerHTML = robots.end(name, tone, row.model);
+    row.node.dataset.pose = name;
+    loadStrips(row.node);
   }
   /** What the robot does now. Of the poses that fit, the one fewest others have, so a list of eight is not all sleepers. */
   function settle(row) {
@@ -138,8 +237,8 @@ export function createAiOverview({ api, getData, agentIcon, onError = () => {}, 
   function add(item) {
     const node = el('div', 'ai-row'); node.setAttribute('role', 'listitem');
     node.innerHTML = `<div class="ai-card"><span class="ai-robot"></span><div class="ai-text"><strong translate="no"></strong><small><span class="ai-where" translate="no"></span></small></div><div class="ai-lane" translate="no" aria-hidden="true"></div><div class="ai-state"><span class="ai-spot"><span class="ai-mark"><i class="ai-hit"></i><svg class="ai-check" viewBox="0 0 24 24" aria-hidden="true">${BOLT}</svg><span class="ai-word"></span></span><span class="ai-end" translate="no" aria-hidden="true"></span></span><small></small></div><div class="ai-sweep"></div></div>`;
-    const row = { node, robot: node.querySelector('.ai-robot'), lane: node.querySelector('.ai-lane'), end: node.querySelector('.ai-end'), mark: node.querySelector('.ai-mark'), title: node.querySelector('.ai-text strong'), where: node.querySelector('.ai-where'), state: node.querySelector('.ai-word'), time: node.querySelector('.ai-state small') };
-    row.where.before(icon(item.app)); node.style.setProperty('--d', `-${number(item.id) % 60 / 10}s`); rows.set(item.id, row); paint(row, item); settle(row); return row;
+    const row = { node, model: robots.robotFor(item.id), robot: node.querySelector('.ai-robot'), lane: node.querySelector('.ai-lane'), end: node.querySelector('.ai-end'), mark: node.querySelector('.ai-mark'), title: node.querySelector('.ai-text strong'), where: node.querySelector('.ai-where'), state: node.querySelector('.ai-word'), time: node.querySelector('.ai-state small') };
+    row.where.before(icon(item.app)); node.style.setProperty('--d', `-${number(item.id) % 60 / 10}s`); rows.set(item.id, row); paint(row, item); settle(row); watch(node); return row;
   }
 
   function count(which, value) {
@@ -148,12 +247,22 @@ export function createAiOverview({ api, getData, agentIcon, onError = () => {}, 
     const up = value > Number(old.textContent) ? 1 : -1; for (const other of [...box.children].slice(0, -1)) { other.classList.add('is-old'); move(other, [{ transform: 'none', opacity: 1 }, { transform: `translateY(${-100 * up}%)`, opacity: 0 }], { duration: 520, fill: 'forwards' }).onfinish = () => other.remove(); }
     move(next, [{ transform: `translateY(${100 * up}%)`, opacity: 0 }, { transform: 'none', opacity: 1 }], { duration: 520 });
   }
-  function working(n) { count('running', n); const scene = $('[data-count="running"] .ai-scene'), name = n ? 'type' : 'coffee'; if (scene.dataset.pose !== name) { scene.dataset.pose = name; scene.innerHTML = `${robots.robot(name, 'hero')}<div class="ai-lane">${n ? robots.lane(name) : ''}</div>`; } }
+  function working(n) {
+    count('running', n);
+    const scene = $('[data-count="running"] .ai-scene'), name = n ? 'type' : 'coffee';
+    if (scene.dataset.pose === name) return;
+    scene.dataset.pose = name;
+    scene.innerHTML = `${robots.robot(name, 'hero', 'ox')}<div class="ai-lane">${n ? robots.lane(name) : ''}</div>`;
+    loadStrips($('.ai-sky'));
+  }
 
   /** Rows glide to their new places; new ones drop in on top, those past the eighth fade out. */
   function arrange(items, done = new Set()) {
+    if (flight && items.findIndex(item => item.id === flight.row.item.id) !== [...$('.ai-rows').children].indexOf(flight.row.node)) land();
     const list = $('.ai-rows'), before = new Map([...rows.values()].map(row => [row, row.node.isConnected ? row.node.getBoundingClientRect().top : null])), top = list.getBoundingClientRect().top, wanted = new Set(items.map(item => item.id));
     for (const [id, row] of rows) if (!wanted.has(id)) {
+      if (flight?.row === row) land();
+      observer?.unobserve(row.node);
       rows.delete(id); if (!shown) { row.node.remove(); continue; }
       row.node.style.top = `${before.get(row) - top}px`; row.node.classList.add('is-leaving'); move(row.node, [{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'translateY(30px) scale(.94)' }], { duration: 480, fill: 'forwards' }).onfinish = () => row.node.remove();
     }
