@@ -797,7 +797,7 @@ function pageFileMap() {
   files['/create-folder.js']='create-folder.js';
   files['/list-order.js']='list-order.js';files['/select-controls.js']='select-controls.js';files['/model-usage.js']='model-usage.js';
   files['/mention-input.js']='mention-input.js';
-  files['/context-usage.js']='context-usage.js';files['/ai-overview.js']='ai-overview.js';files['/ai-robots.js']='ai-robots.js';
+  files['/context-usage.js']='context-usage.js';files['/ai-overview.js']='ai-overview.js';files['/ai-robots.js']='ai-robots.js';files['/ai-robot-props.js']='ai-robot-props.js';
   files['/vendor/opencc-t2cn.js']='vendor/opencc-t2cn.js';
   files['/load-bar.js']='load-bar.js';
   files['/locales/zh.js']='locales/zh.js';
@@ -2229,7 +2229,7 @@ const server = http.createServer(async (req, res) => {
     if (req.method !== 'GET') return json(res, { error: tr('home.unsupportedRequest') }, 405);
     const files = pageFileMap();
     // Optional phone-only strips: keep these images out of the page install and /healthz file scans.
-    const strip = pathname === '/ai-crew/ox-charge.webp' || /^\/ai-crew\/(ox|human|fox|hare|panda)-(type|kick|portal|rocket|ask|sleep|coffee|music|fish|bubble|throw|cheer|leap)\.webp$/.test(pathname);
+    const strip = pathname === '/ai-crew/ox-charge.webp' || /^\/ai-crew\/(ox|human|fox|hare|panda)-(ready|throw|cheer|leap|(?:to-)?(?:type|portal|rocket|ask|sleep|coffee|music|fish|bubble))\.webp$/.test(pathname);
     const file = strip ? pathname.slice(1) : files[pathname]; if (!file) return json(res, { error: tr('home.pageNotFound') }, 404);
     let bytes = await readFile(join(base, 'public', file));
     // The service worker's cache name carries a fingerprint of every page file, so any change installs a fresh cache.

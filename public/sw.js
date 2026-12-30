@@ -1,11 +1,11 @@
-const CACHE = 'agent-workbench-static-v284-queue-plugins';
+const CACHE = 'agent-workbench-static-v285-crew-turn';
 const STATIC = [
   '/render-budget.js', '/device-transport.js',
   '/native-side-ask.js', '/group-side-ask.js', '/source-sync-audit.js',
   '/conversation-tasks.js', '/conversation-task-state.js',
   '/remote-access-settings.js',
   '/share-mode.js', '/jump-to-bottom.js', '/last-place.js', '/auto-save.js', '/assistant.js', '/notification-settings.js', '/back-navigation.js', '/boot-cache.js', '/share-settings.js',
-  '/group-conversations.js', '/fast-replies.js', '/queue-route.js', '/turn-calls.js', '/unread-marks.js', '/ai-overview.js', '/ai-robots.js',
+  '/group-conversations.js', '/fast-replies.js', '/queue-route.js', '/turn-calls.js', '/unread-marks.js', '/ai-overview.js', '/ai-robots.js', '/ai-robot-props.js',
   '/model-usage.js',
   '/quota-state.js',
   '/chat-card-state.js',
@@ -31,7 +31,7 @@ const STATIC = [
 ];
 const staticPaths = new Set(STATIC);
 // These optional assets are cached only if requested, so first install cannot starve state/chat reads over SSH.
-const precache = STATIC.filter(path => !['/app-icon.png', '/agent-codex.png', '/ai-robots.js'].includes(path));
+const precache = STATIC.filter(path => !['/app-icon.png', '/agent-codex.png', '/ai-robots.js', '/ai-robot-props.js'].includes(path));
 
 self.addEventListener('install', event => {
   event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(precache)).catch(async error => {
@@ -96,7 +96,9 @@ self.addEventListener('fetch', event => {
   if (request.method !== 'GET') return;
   const url = new URL(request.url);
   // Cache public static assets only; APIs carrying chats, tasks and credentials always go to Home.
-  if (url.origin !== self.location.origin || !staticPaths.has(url.pathname)) return;
+  if (url.origin !== self.location.origin) return;
+  // Only cache the phone strips the user has seen. A new build retires them with its other page assets.
+  if (!staticPaths.has(url.pathname) && !(url.pathname.startsWith('/ai-crew/') && url.pathname.endsWith('.webp'))) return;
   // Opening the page: through remote access the gateway answers a navigation itself (a share link's address, the owner
   // leaving a share address, the notice for an expired link, the login page), so a navigation goes to the network first and
   // the cached page is only the offline fallback. The one exception is the owner's own page on a browser that page marked
