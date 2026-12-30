@@ -5230,7 +5230,7 @@ dialog :is(#role-form, #supervisor-form) > .form-actions { margin-right: calc(-1
 .ai-overview h2 { margin: 0; font-size: 17px; font-weight: 600; }
 .ai-overview-close { display: grid; place-items: center; width: 44px; height: 44px; margin-right: -7px; padding: 0; border: 0; border-radius: 50%; background: none; color: #5b6472; }
 .ai-overview-close svg { width: 30px; height: 30px; padding: 7px; border-radius: 50%; background: #f1f2f6; }
-.ai-overview-body { position: relative; max-width: 480px; margin: 0 auto; padding: 12px 12px calc(20px + env(safe-area-inset-bottom)); }
+.ai-overview-body { --robot-size: calc(88px * 1.3); position: relative; max-width: 480px; margin: 0 auto; padding: 12px 12px calc(20px + env(safe-area-inset-bottom)); }
 .ai-sky { position: relative; display: flex; flex-wrap: wrap; justify-content: space-around; padding: 0 8px 16px; overflow: hidden; border-radius: 20px; background: #0d1030; box-shadow: 0 14px 34px rgb(20 24 72 / 26%); }
 .ai-sky > i { position: absolute; width: 240px; height: 240px; border-radius: 50%; opacity: .75; }
 .ai-sky > i:nth-of-type(1) { top: -120px; left: -70px; background: radial-gradient(circle, #4452e6 0, transparent 68%); animation: ai-drift 9s ease-in-out infinite alternate; }
@@ -5256,26 +5256,30 @@ dialog :is(#role-form, #supervisor-form) > .form-actions { margin-right: calc(-1
 @keyframes ai-live { from { transform: none; opacity: .7; } to { transform: scale(3.2); opacity: 0; } }
 .ai-count { position: relative; display: flex; align-items: center; gap: 12px; color: rgb(255 255 255 / 74%); font-size: 12.5px; }
 .ai-scene { position: relative; width: 86px; height: 86px; color: #cfd6ff; }
+.ai-scene .crew-type { width: 130%; height: 130%; left: -19%; top: -20%; }
 .ai-scene > .ai-lane { position: absolute; top: 0; left: calc(100% + 2px); width: 6px; }
 @media (max-width: 379px) { .ai-scene { width: 72px; height: 72px; } .ai-count { gap: 8px; } }
 .ai-count strong { position: relative; display: block; min-width: 50px; height: 42px; overflow: hidden; color: #fff; font-size: 38px; font-weight: 700; font-variant-numeric: tabular-nums; letter-spacing: -.02em; line-height: 42px; }
 .ai-count strong span { display: block; }
 .ai-count strong .is-old { position: absolute; inset: 0; }
-.ai-rows { position: relative; display: grid; gap: 8px; margin-top: 12px; }
+.ai-rows { position: relative; display: grid; gap: 9.6px; margin-top: 12px; }
 /* Each state has its own ground: green when finished, indigo while working, amber while it waits for an answer. */
-.ai-row { position: relative; min-width: 0; padding: 1.5px; overflow: hidden; border-radius: 18px; background: #a9dfc9; }
+.ai-row { position: relative; min-width: 0; isolation: isolate; border-radius: 18px; background: #a9dfc9; }
+/* Only the frame clips the spinning border and sweep. Ears and horns can clear the rim. */
+.ai-frame { position: relative; padding: 1.5px; overflow: hidden; border-radius: inherit; }
 .ai-row.is-leaving { position: absolute; right: 0; left: 0; }
-.ai-row::before { position: absolute; top: 50%; left: 50%; width: 520px; height: 520px; margin: -260px; opacity: 0; background: conic-gradient(transparent 0 48%, #4f5bce 66%, #59d8ff 84%, #9a7bff 95%, transparent); content: ""; }
+.ai-frame::before { position: absolute; top: 50%; left: 50%; width: 520px; height: 520px; margin: -260px; opacity: 0; background: conic-gradient(transparent 0 48%, #4f5bce 66%, #59d8ff 84%, #9a7bff 95%, transparent); content: ""; }
 .ai-row.is-working { background: #b4bdf8; box-shadow: 0 8px 22px rgb(79 91 206 / 24%); }
-.ai-row.is-asking::before { display: none; }
+.ai-row.is-asking .ai-frame::before { display: none; }
 .ai-row.is-asking { background: #f0cf96; box-shadow: 0 8px 22px rgb(190 130 30 / 18%); }
-.ai-row.is-working::before { opacity: 1; animation: ai-turn 2.8s linear infinite; }
+.ai-row.is-working .ai-frame::before { opacity: 1; animation: ai-turn 2.8s linear infinite; }
 @keyframes ai-turn { to { transform: rotate(1turn); } }
-.ai-card { position: relative; display: grid; grid-template-columns: 88px minmax(0, 1fr) auto; align-items: center; gap: 9px; min-height: 86px; padding: 0 14px 0 4px; overflow: hidden; isolation: isolate; border-radius: 16.5px; background: linear-gradient(100deg, #b5ebd5, #dcf6ec 58%, #e9faf3); }
+.ai-card { position: relative; display: grid; grid-template-columns: 102px minmax(0, 1fr) auto; align-items: center; gap: 9px; min-height: 96px; padding: 0 14px 0 4px; overflow: hidden; isolation: isolate; border-radius: 16.5px; background: linear-gradient(100deg, #b5ebd5, #dcf6ec 58%, #e9faf3); }
 .ai-card::before { position: absolute; inset: 0; z-index: -1; opacity: 0; background: linear-gradient(100deg, #bcc5ff, #dfe3ff 58%, #edefff); transition: opacity .9s; content: ""; }
 .ai-row.is-working .ai-card::before { opacity: 1; }
 .ai-row.is-asking .ai-card::before { background: linear-gradient(100deg, #ffdca3, #ffeccb 58%, #fff4e1); }
-.ai-robot { grid-area: 1 / 1; width: 88px; height: 88px; margin: 0 0 -2px; color: #5b69ea; }
+.ai-robot { position: absolute; z-index: 1; top: -9px; left: -2px; color: #5b69ea; }
+.ai-card > .ai-lane { margin-block: 5px; }
 .ai-text { position: relative; z-index: 1; grid-area: 1 / 2; min-width: 0; }
 .ai-text strong { display: block; overflow: hidden; font-size: 15.5px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
 .ai-text small { display: flex; align-items: center; gap: 6px; margin-top: 3px; color: #4b566b; font-size: 12.5px; }
@@ -5307,11 +5311,13 @@ dialog :is(#role-form, #supervisor-form) > .form-actions { margin-right: calc(-1
 .crew-strip img { display: block; width: 1200%; max-width: none; height: 100%; animation: crew-frames var(--period) steps(12) var(--d,0s) infinite; }
 .crew-strip img:not([src]) { visibility: hidden; }
 .crew-strip.unavailable::before { content: ""; position: absolute; inset: 27% 20%; border-radius: 45%; background: radial-gradient(ellipse at 35% 54%, #88efff 5%, transparent 6%), radial-gradient(ellipse at 65% 54%, #88efff 5%, transparent 6%), #162944; border: 4px solid #f2f6ff; }
-.robot .crew-type { transform: translateY(3%); }
+.ai-robot .crew-type { transform: translateY(-3%); }
 .robot .crew-coffee, .robot .crew-fish { transform: translateX(-4%); }
 .robot .crew-ask { transform: scale(.94); }
-.robot .robot-lap { transform: translateY(-2px); }
+.ai-scene .robot-lap { transform: translate(-2px, 2px) scale(1.18); }
+.ai-robot .robot-lap { transform: translateY(-4px) scale(.9); }
 .robot.quadruped .crew-strip { transform: scale(1.05) translate(-2%, 2%); }
+.robot.quadruped .crew-type { transform: scale(1.05) translate(-2%, -2%); }
 .robot.quadruped :is(.crew-coffee, .crew-fish) { transform: scale(.93) translate(-10%, 3%); }
 @keyframes crew-frames { to { transform: translateX(-100%); } }
 .crew-throw img { animation-iteration-count: 1; animation-delay: 0s; }
@@ -5374,18 +5380,19 @@ dialog :is(#role-form, #supervisor-form) > .form-actions { margin-right: calc(-1
   46% { transform: translateX(-58.333333%); animation-timing-function: steps(5); }
   100% { transform: translateX(-100%); }
 }
-.robot-swing .crew-strip { width: 72%; height: 72%; left: 11%; top: 13%; }
+.robot-swing .crew-strip { width: 93.6%; height: 93.6%; left: .2%; top: -5%; }
 /* Keep a landing pad visible while the pilot is over the status mark. */
-[data-pose="rocket"] .ai-robot { position: relative; }
-[data-pose="rocket"] .ai-robot::before { content: ""; position: absolute; inset: auto 22% 4%; height: 9%; border: 1px solid #677be4; border-radius: 50%; background: radial-gradient(ellipse, #f6ffff, #6aeaff66 60%, transparent 63%); }
-.ai-robot, .crew-flight { pointer-events: none; }
-.crew-flight { position: absolute; width: 88px; height: 88px; transform-origin: 50% 90%; }
+[data-pose="rocket"] .ai-robot { overflow: hidden; }
+@keyframes crew-takeoff { 0%,12%,85%,100% { opacity: 1; } 19%,79% { opacity: 0; } }
+[data-pose="rocket"] .ai-robot::before { content: ""; position: absolute; inset: auto 22% 7%; height: 9%; border: 1px solid #677be4; border-radius: 50%; background: radial-gradient(ellipse, #f6ffff, #6aeaff66 60%, transparent 63%); }
+.ai-robot, .crew-flight { width: var(--robot-size); height: var(--robot-size); pointer-events: none; }
+.crew-flight { position: absolute; transform-origin: 50% 90%; }
 .ai-row.awaiting-robot :is(.ai-robot svg, .ai-lane, .ai-end),
 .ai-row.is-airborne :is(.ai-robot, .ai-lane, .ai-end) { visibility: hidden; }
-.ai-row.is-airborne .ai-card::after { content: ""; position: absolute; bottom: 2px; left: 14px; width: 65px; height: 12px; background: radial-gradient(ellipse closest-side, #28407455, transparent); }
+.ai-row.is-airborne .ai-card::after { content: ""; position: absolute; bottom: 2px; left: 12px; width: 84px; height: 12px; background: radial-gradient(ellipse closest-side, #28407455, transparent); }
 .ai-overview.is-background *, .ai-overview.is-background *::before,
 .ai-overview :is(.ai-row:not(.in-view), .ai-sky:not(.in-view), .awaiting-robot, .is-airborne) *,
-.ai-overview :is(.ai-row:not(.in-view), .is-airborne)::before { animation-play-state: paused !important; }
+.ai-overview :is(.ai-row:not(.in-view), .is-airborne) .ai-frame::before { animation-play-state: paused !important; }
 .robot .robot-breath{transform-origin:50% 100%;animation:robot-breathe 3s ease-in-out infinite alternate}
 @keyframes robot-breathe{from{transform:scale(1,.97)}to{transform:scale(1.015,1.02)}}
 .robot-z text{opacity:0;animation:robot-snore 3.6s linear infinite}
@@ -5446,19 +5453,19 @@ dialog :is(#role-form, #supervisor-form) > .form-actions { margin-right: calc(-1
   83% { transform: translateX(-83.333333%); }
   92% { transform: translateX(-91.666667%); }
 }
-.ai-robot:has(.model-ox) ~ .ai-lane .go-ball { --foot: -25px; }
-.ai-robot:has(.model-fox, .model-panda) ~ .ai-lane .go-ball { --foot: -27px; }
+.ai-row:has(.model-fox) .go-ball { --foot: -28px; }
+.ai-row:has(.model-panda) .go-ball { --foot: -21px; }
 .robot .robot-lean{transform-origin:50% 100%;animation:robot-lean 2.8s ease-in-out var(--d,0s) infinite}
 @keyframes robot-lean{0%{transform:none}12%{transform:rotate(-8deg)}17%{transform:rotate(4deg)}30%{transform:none}42%{transform:none}46%{transform:translateY(-5px)}52%,100%{transform:none}}
 .go-ball{animation:go-ball 2.8s linear var(--d,0s) infinite}
 /* Clear the title before crossing the card. The rebound travels below the app name. */
 @keyframes go-ball{
-  0%,18%{opacity:1;transform:translateX(var(--foot,-31px))}
+  0%,18%{opacity:1;transform:translateX(var(--foot,-25px))}
   24%{transform:translateX(-10px)}
   39%{transform:translateX(calc(100% - 8px))}
   42%{transform:translateX(calc(100% + 1px))}
   49%{transform:translateX(calc(100% - 11px));animation-timing-function:ease-out}
-  76%,100%{opacity:1;transform:translateX(var(--foot,-31px))}
+  76%,100%{opacity:1;transform:translateX(var(--foot,-25px))}
 }
 .go-ball>b{animation:go-ball-up 2.8s linear var(--d,0s) infinite}
 @keyframes go-ball-up{
@@ -5497,8 +5504,8 @@ dialog :is(#role-form, #supervisor-form) > .form-actions { margin-right: calc(-1
 @keyframes state-pat{0%,13.5%{transform:none}16%{transform:scale(1.08,.68)}20%{transform:scale(.98,1.06)}24.5%{transform:none}27%{transform:scale(1.08,.68)}31%{transform:scale(.98,1.06)}35.5%{transform:none}38%{transform:scale(1.1,.62)}43%{transform:scale(.95,1.14) translateY(-2px)}50%,100%{transform:none}}
 
 /* Jet pack, 5.2 s: off at 10 %, on the state from 32 to 61 %, back on the ground at 88 %. */
-.robot .robot-lift{transform-origin:50% 100%;animation:robot-lift 5.2s linear var(--d,0s) infinite}
-@keyframes robot-lift{0%{transform:none;animation-timing-function:ease-in-out}7%{transform:scale(1.06,.9)}10%{transform:none;animation-timing-function:cubic-bezier(.6,0,.9,.5)}25%,70%{transform:translateY(-82px);animation-timing-function:cubic-bezier(.15,.6,.45,1)}87%{transform:translateY(-1px)}90%{transform:scale(1.07,.88)}94%{transform:scale(.98,1.03)}97%,100%{transform:none}}
+.robot .robot-lift{transform-origin:50% 100%;animation:robot-lift 5.2s linear var(--d,0s) infinite,crew-takeoff 5.2s ease-in-out var(--d,0s) infinite}
+@keyframes robot-lift{0%{transform:none;animation-timing-function:ease-in-out}7%{transform:scale(1.06,.9)}10%{transform:none;animation-timing-function:cubic-bezier(.6,0,.9,.5)}25%,70%{transform:translateY(-105%);animation-timing-function:cubic-bezier(.15,.6,.45,1)}87%{transform:translateY(-1px)}90%{transform:scale(1.07,.88)}94%{transform:scale(.98,1.03)}97%,100%{transform:none}}
 .robot-burn{animation:robot-burn 5.2s linear var(--d,0s) infinite}
 @keyframes robot-burn{0%,5%{opacity:0}8%,26%{opacity:1}27%,69%{opacity:0}70%,85%{opacity:1}89%,100%{opacity:0}}
 .robot .robot-flame{transform-origin:50% 0;animation:robot-flame .11s linear infinite alternate}
@@ -5507,8 +5514,8 @@ dialog :is(#role-form, #supervisor-form) > .form-actions { margin-right: calc(-1
 @keyframes robot-puff{0%,8%{opacity:0;transform:scale(.4)}12%{opacity:.95}24%,82%{opacity:0;transform:scale(1.9,1.2)}82.1%{opacity:0;transform:scale(.4)}87%{opacity:.95}98%,100%{opacity:0;transform:scale(1.8,1.1)}}
 [data-pose="rocket"] .robot-shadow{animation:robot-shadow 5.2s ease-in-out var(--d,0s) infinite}
 @keyframes robot-shadow{0%,10%{opacity:1;transform:none}25%,72%{opacity:0;transform:scale(.4)}88%,100%{opacity:1;transform:none}}
-.ai-end>.at-rider{width:29px;height:29px;bottom:calc(100% - 6px);left:50%;margin-left:-14.5px;animation:at-rider 5.2s linear var(--d,0s) infinite}
-@keyframes at-rider{0%,25%{opacity:0;transform:translateY(-44px)}26%{opacity:1;transform:translateY(-44px);animation-timing-function:ease-in}32%{transform:translateY(10px) scale(1.1,.86);animation-timing-function:ease-out}37%{transform:translateY(-5px);animation-timing-function:ease-in}42%{transform:translateY(10px) scale(1.1,.86);animation-timing-function:ease-out}47%{transform:translateY(-7px) rotate(180deg);animation-timing-function:ease-in}52%{transform:translateY(10px) rotate(360deg) scale(1.1,.86);animation-timing-function:ease-out}56%{transform:translateY(0) rotate(360deg);animation-timing-function:ease-in}61%{transform:translateY(12px) rotate(360deg) scale(1.14,.8);animation-timing-function:ease-out}69%{opacity:1;transform:translateY(-46px) rotate(360deg)}70%,100%{opacity:0;transform:translateY(-46px) rotate(360deg)}}
+.ai-end>.at-rider{width:37.7px;height:37.7px;bottom:calc(100% - 11px);left:50%;margin-left:-18.85px;animation:at-rider 5.2s linear var(--d,0s) infinite}
+@keyframes at-rider{0%,25%{opacity:0;transform:translateY(-12px) scale(.2)}26%{opacity:1;transform:translateY(-12px) scale(.2);animation-timing-function:ease-in}32%{transform:translateY(7px) scale(1.1,.86);animation-timing-function:ease-out}37%{transform:scale(.87);animation-timing-function:ease-in}42%{transform:translateY(7px) scale(1.1,.86);animation-timing-function:ease-out}47%{transform:rotate(180deg) scale(.8);animation-timing-function:ease-in}52%{transform:translateY(7px) rotate(360deg) scale(1.1,.86);animation-timing-function:ease-out}56%{transform:scale(.86) rotate(360deg);animation-timing-function:ease-in}61%{transform:translateY(9px) rotate(360deg) scale(1.14,.8);animation-timing-function:ease-out}69%{opacity:1;transform:translateY(-12px) rotate(360deg) scale(.2)}70%,100%{opacity:0;transform:translateY(-12px) rotate(360deg) scale(.2)}}
 [data-pose="rocket"] .ai-mark{transform-origin:50% 100%;animation:state-trampoline 5.2s ease-out var(--d,0s) infinite}
 @keyframes state-trampoline{0%,31%{transform:none}33%{transform:translateY(8px) scale(1.08,.74)}37%{transform:translateY(5px)}41%{transform:translateY(6px)}43%{transform:translateY(8px) scale(1.08,.74)}47%{transform:translateY(5px)}51%{transform:translateY(6px)}53%{transform:translateY(8px) scale(1.08,.74)}56%{transform:translateY(6px)}60%{transform:translateY(7px)}62%{transform:translateY(9px) scale(1.12,.66)}67%{transform:translateY(-5px) scale(.96,1.12)}73%{transform:translateY(2px)}78%,100%{transform:none}}
 
@@ -5519,7 +5526,7 @@ dialog :is(#role-form, #supervisor-form) > .form-actions { margin-right: calc(-1
 .robot-wave.w2{animation-delay:calc(var(--d,0s) + .3s)}
 .robot-wave.w3{animation-delay:calc(var(--d,0s) + .6s)}
 @keyframes robot-wave{0%,19%{opacity:0;transform:scale(.5)}20%{opacity:.95}36%,100%{opacity:0;transform:scale(2.3)}}
-.robot-say{animation:robot-say 3s ease-out var(--d,0s) infinite}
+.robot-say{translate:-2px 6px;animation:robot-say 3s ease-out var(--d,0s) infinite}
 @keyframes robot-say{0%,51%{opacity:0;transform:scale(0) rotate(-24deg)}58%{opacity:1;transform:scale(1.16) rotate(4deg)}63%,72%{opacity:1;transform:none}78%{transform:translateY(-2px)}84%,93%{opacity:1;transform:none}99%,100%{opacity:0;transform:scale(0)}}
 .ai-end>.at-bang{top:-12px;right:-9px;animation:at-bang 3s ease-out var(--d,0s) infinite}
 @keyframes at-bang{0%,52%{opacity:0;transform:scale(0)}60%{opacity:1;transform:scale(1.3)}65%,72%{opacity:1;transform:none}78%{transform:translateY(-3px)}84%,93%{opacity:1;transform:none}99%,100%{opacity:0;transform:scale(0)}}

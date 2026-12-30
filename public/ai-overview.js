@@ -79,8 +79,8 @@ export function createAiOverview({ api, getData, agentIcon, onError = () => {}, 
     const clear = { transform: 'translateY(-13px)' }, rest = { transform: 'none' };
     const lift = [rest, { ...clear, offset: .16 }], settle = [{ ...clear, offset: .84 }, rest];
     current.reactions = [
-      move(row.node.querySelector('.ai-text'), [rest, { transform: 'translateY(-17px)', offset: .16 },
-        { transform: 'translateY(-17px)', offset: .84 }, rest], options),
+      move(row.node.querySelector('.ai-text'), [rest, { transform: 'translateY(-19px)', offset: .16 },
+        { transform: 'translateY(-19px)', offset: .84 }, rest], options),
       move(state, [...lift, { ...clear, offset: .4375 },
         { transform: 'translate(4px,-18px) rotate(7deg)', offset: .48 },
         { transform: 'translate(-2px,-11px) rotate(-4deg)', offset: .54 },
@@ -118,8 +118,8 @@ export function createAiOverview({ api, getData, agentIcon, onError = () => {}, 
       current.animation = action === 'charge' ? charge(current, bounds) : move(layer, [
         { transform: 'none' },
         { transform: 'translateY(2px) scale(1.04,.91)', offset: .15, easing: 'ease-out' },
-        { transform: `translate(-3px,-${rise}px) rotate(-5deg) scale(1.05)`, offset: .43 },
-        { transform: `translate(-1px,-${rise - 3}px) rotate(4deg) scale(1.04)`, offset: .60, easing: 'ease-in' },
+        { transform: `translate(1px,-${rise}px) rotate(-3deg) scale(1.03)`, offset: .43 },
+        { transform: `translate(-2px,-${rise - 3}px) rotate(3deg) scale(1.02)`, offset: .60, easing: 'ease-in' },
         { transform: 'translateY(2px) scale(1.06,.90)', offset: .81, easing: 'ease-out' },
         { transform: 'none' }
       ], { duration: 1500, easing: 'linear' });
@@ -271,7 +271,7 @@ export function createAiOverview({ api, getData, agentIcon, onError = () => {}, 
   }
   function add(item) {
     const node = el('div', 'ai-row'); node.setAttribute('role', 'listitem');
-    node.innerHTML = `<div class="ai-card"><span class="ai-robot"></span><div class="ai-text"><strong translate="no"></strong><small><span class="ai-where" translate="no"></span></small></div><div class="ai-lane" translate="no" aria-hidden="true"></div><div class="ai-state"><span class="ai-spot"><span class="ai-mark"><i class="ai-hit"></i><svg class="ai-check" viewBox="0 0 24 24" aria-hidden="true">${BOLT}</svg><span class="ai-word"></span></span><span class="ai-end" translate="no" aria-hidden="true"></span></span><small></small></div><div class="ai-sweep"></div></div>`;
+    node.innerHTML = `<span class="ai-robot"></span><div class="ai-frame"><div class="ai-card"><div class="ai-text"><strong translate="no"></strong><small><span class="ai-where" translate="no"></span></small></div><div class="ai-lane" translate="no" aria-hidden="true"></div><div class="ai-state"><span class="ai-spot"><span class="ai-mark"><i class="ai-hit"></i><svg class="ai-check" viewBox="0 0 24 24" aria-hidden="true">${BOLT}</svg><span class="ai-word"></span></span><span class="ai-end" translate="no" aria-hidden="true"></span></span><small></small></div><div class="ai-sweep"></div></div></div>`;
     const row = { node, model: robots.robotFor(item.id), robot: node.querySelector('.ai-robot'), lane: node.querySelector('.ai-lane'), end: node.querySelector('.ai-end'), mark: node.querySelector('.ai-mark'), title: node.querySelector('.ai-text strong'), where: node.querySelector('.ai-where'), state: node.querySelector('.ai-word'), time: node.querySelector('.ai-state small') };
     row.where.before(icon(item.app)); node.style.setProperty('--d', `-${number(item.id) % 60 / 10}s`); rows.set(item.id, row); paint(row, item); settle(row); watch(node); return row;
   }
@@ -334,7 +334,7 @@ export function createAiOverview({ api, getData, agentIcon, onError = () => {}, 
   async function cheer(row, item) {
     const done = () => { paint(row, item); pose(row, 'cheer'); }; if (calm()) return done();
     pose(row, 'throw');
-    const [x, y] = middle(row.robot), [u, v] = middle(row.mark), origin = robots.quadruped(row.model) ? [x + 28, y + 2] : [x + 19, y - 3], check = el('i', 'ai-thrown'), at = (dx, dy, rest) => ({ transform: `translate(${dx}px,${dy}px) ${rest}` });
+    const [x, y] = middle(row.robot), [u, v] = middle(row.mark), origin = robots.quadruped(row.model) ? [x + 36, y + 3] : [x + 25, y - 4], check = el('i', 'ai-thrown'), at = (dx, dy, rest) => ({ transform: `translate(${dx}px,${dy}px) ${rest}` });
     check.innerHTML = `<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="#fff" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round">${BOLT}</svg>`;
     check.style.cssText = `left:${origin[0] - 13}px;top:${origin[1] - 13}px;width:26px;height:26px`; $('.ai-sparks').append(check);
     const way = Array.from({ length: 11 }, (_, k) => ({ ...at((u - origin[0]) * k / 10, (v - origin[1]) * k / 10 - 30 * Math.sin(k / 10 * Math.PI), `rotate(${72 * k}deg) scale(${1.15 - k * .03})`), offset: .55 + k * .045 }));
