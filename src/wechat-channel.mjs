@@ -65,16 +65,16 @@ export class WechatChannel {
     Object.assign(this, { store, fetch, now, enabled, onMessage, onChange, log });
     this.wait = wait || ((ms, signal) => new Promise(resolve => { const timer = setTimeout(done, ms); timer.unref?.(); function done() { clearTimeout(timer); signal?.removeEventListener('abort', done); resolve(); } signal?.addEventListener('abort', done, { once: true }); }));
     this.agent = `AgentWorkbench/${String(version).replace(/[^0-9A-Za-z.-]/g, '') || '0'}`;
-    this.saved = null; this.ready = false; this.state = 'off'; this.login = null; this.poll = null; this.writing = Promise.resolve();
+    this.saved = null; this.ready = false; this.state = 'off'; this.login = null; this.poll = null; this.writing = Promise.resolve(); this.switches = 0;
   }
 
   async start() { this.saved = await this.store.get(FILE); this.ready = true; if (this.saved?.token) this.#listen(); return this.view(); }
   stop() { this.login?.stop.abort(); this.poll?.abort(); this.poll = null; }
   /** The account in use; none while the plugin is off. */
   get #account() { return this.enabled() ? this.saved : null; }
-  /** The plugin was switched on or off. What the user wrote while it was off is not acted on later. */
+  /** The plugin was switched on or off: what was being sent goes no further, and what the user wrote while it was off is not acted on later. */
   switched(on) {
-    const account = this.saved;
+    const account = this.saved; this.switches++;
     if (!on) { this.stop(); this.login = null; this.#set('off'); if (account?.token) this.#silence(account); }
     else if (account?.token) { void this.#save(account, { since: new Date(this.now()).toISOString() }); this.#listen(); }
     this.onChange();
@@ -260,9 +260,13 @@ export class WechatChannel {
    * Nothing is sent twice: a request that failed on the way may have arrived, so it is reported and left to the caller.
    */
   async send(text, { ref = null } = {}) {
-    const account = this.#account; if (!account?.token) return { delivered: false, reason: 'unbound' };
+    const account = this.#account, { switches } = this; if (!account?.token) return { delivered: false, reason: 'unbound' };
     let reason = null;
-    for (const part of chunks(text)) { ({ reason } = await this.#deliver(account, { type: 1, text_item: { text: part } }, ref)); if (reason) break; }
+    for (const part of chunks(text)) {
+      // Parts already handed over stay sent; the text as a whole did not arrive.
+      if (this.switches !== switches) return { delivered: false, reason: tr('wechat.stopped') };
+      ({ reason } = await this.#deliver(account, { type: 1, text_item: { text: part } }, ref)); if (reason) break;
+    }
     return this.#sent(account, reason);
   }
   /**
@@ -271,8 +275,9 @@ export class WechatChannel {
    * there is thrown. Only the account bound since `boundAt` gets it. `doubt`: no answer came, so it may have arrived.
    */
   async sendFile({ name, size, md5, as }, { ref = null, boundAt, upload }) {
-    const account = this.#account, here = () => account?.token && this.#account === account && account.boundAt === boundAt;
-    if (!here()) return { delivered: false, reason: 'unbound' };
+    const account = this.#account, { switches } = this, here = () => account?.token && this.#account === account && account.boundAt === boundAt && this.switches === switches;
+    const gone = () => ({ delivered: false, reason: this.switches === switches ? 'unbound' : tr('wechat.stopped') });
+    if (!here()) return gone();
     let url, key;
     try {
       key = randomBytes(16).toString('hex'); const filekey = randomBytes(16).toString('hex');
@@ -281,8 +286,8 @@ export class WechatChannel {
       if (!wechatHost(url)) throw new Error(refusal(place) || 'no upload address');
     } catch (error) { return { delivered: false, reason: error.name === 'TimeoutError' ? 'timeout' : error.message }; }
     // Requesting the destination can take longer than unbinding or switching the account.
-    if (!here()) return { delivered: false, reason: 'unbound' };
-    const param = await upload({ url, key }), encrypted = cipherSize(size); if (!here()) return { delivered: false, reason: 'unbound' };
+    if (!here()) return gone();
+    const param = await upload({ url, key }), encrypted = cipherSize(size); if (!here()) return gone();
     // The interface wants the key's hex digits in Base64, not its bytes.
     const media = { encrypt_query_param: param, aes_key: Buffer.from(key).toString('base64'), encrypt_type: 1 };
     const item = { image: { type: 2, image_item: { media, mid_size: encrypted } }, video: { type: 5, video_item: { media, video_size: encrypted } }, file: { type: 4, file_item: { media, file_name: name, len: String(size) } } }[as];

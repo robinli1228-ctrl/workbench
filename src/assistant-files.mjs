@@ -33,18 +33,21 @@ export class AssistantFiles {
   }
   #current(job) {
     const { bound, boundAt } = this.channel.view();
-    return bound && boundAt === job.boundAt;
+    return bound && boundAt === job.boundAt && !this.#switched(job);
   }
+  /** WeChat was switched off since it began, even if it is on again. One read back after a restart carries no count. */
+  #switched(job) { return job.switches !== undefined && job.switches !== this.channel.switches; }
+  #gone(job) { return new Error(tr(this.#switched(job) ? 'wechat.stopped' : 'assistantFiles.unbound')); }
   #pending() { return this.db.get(STATE, PENDING)?.items || []; }
   #keep(items) { if (items.length) this.db.put(STATE, { id: PENDING, items }); else this.db.remove(STATE, PENDING); }
 
   /** `slot(work)` gives each device a few uploads at a time; `as` is 'file' to keep the original instead of a picture or video. */
   async send(run, { nodeId, device, scope, path, as = null, slot = work => work() }) {
     const { bound, boundAt } = this.channel.view(); if (!bound) throw new Error(tr(this.channel.view().off ? 'wechat.off' : 'assistantFiles.unbound'));
-    const key = JSON.stringify([nodeId, path, as, boundAt]);
+    const { switches } = this.channel, key = JSON.stringify([nodeId, path, as, boundAt, switches]);
     let job = this.jobs.get(key);
     if (!job) {
-      job = { run, boundAt, nodeId, device, scope, path, as, id: randomUUID(), name: basename(String(path).replace(/\\/g, '/')), size: null, sent: 0, late: false };
+      job = { run, boundAt, switches, nodeId, device, scope, path, as, id: randomUUID(), name: basename(String(path).replace(/\\/g, '/')), size: null, sent: 0, late: false };
       this.jobs.set(key, job);
       job.done = slot(() => this.#work(job)).finally(() => { this.jobs.delete(key); if (job.late) this.#keep(this.#pending().filter(item => item.id !== job.id)); });
       job.done.catch(error => {
@@ -61,7 +64,7 @@ export class AssistantFiles {
   }
 
   async #work(job) {
-    if (!this.#current(job)) throw new Error(tr(this.channel.view().off ? 'wechat.off' : 'assistantFiles.unbound'));
+    if (!this.#current(job)) throw this.#gone(job);
     const ask = (step, input = {}) => this.query({ nodeId: job.nodeId }, 'device_send', { id: job.id, step, ...input }, 20000);
     try {
       const file = await this.#follow(job, ask, await ask('prepare', { scope: job.scope, path: job.path }), 'ready');
@@ -79,7 +82,7 @@ export class AssistantFiles {
   /** Asks until the device's job is in the state `goal`. A link that drops meanwhile is waited for: the device goes on. */
   async #follow(job, ask, status, goal, place = null) {
     for (let heard = Date.now(); ;) {
-      if (!this.#current(job)) throw new Error(tr(this.channel.view().off ? 'wechat.off' : 'assistantFiles.unbound'));
+      if (!this.#current(job)) throw this.#gone(job);
       if (status.state === goal) return status;
       if (status.state === 'failed') throw new Error(place ? tr('assistantFiles.upload', { device: job.device, reason: status.error }) : status.error);
       if (status.state === 'unknown') throw new Error(tr('assistantFiles.stopped', { device: job.device }));

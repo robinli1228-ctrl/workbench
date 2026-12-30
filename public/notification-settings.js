@@ -9,7 +9,7 @@ import { t } from './i18n.js';
 const APP = () => (typeof window !== 'undefined' && window.WorkbenchApp && typeof window.WorkbenchApp.enablePush === 'function') ? window.WorkbenchApp : null;
 
 export function createNotificationSettings({ api, enabled = () => true, root = document.querySelector('#push-settings') }) {
-  if (!root) return { refresh() {} };
+  if (!root) return { refresh() {}, sync() {} };
   const code = root.querySelector('#push-code'), status = root.querySelector('[data-push-status]'), notice = root.querySelector('[data-push-notice]');
   const remove = root.querySelector('[data-push-remove]');
   const deviceRow = root.querySelector('[data-push-device-row]'), deviceState = root.querySelector('[data-push-device-state]'), device = root.querySelector('[data-push-device]');
@@ -62,12 +62,17 @@ export function createNotificationSettings({ api, enabled = () => true, root = d
   }));
   window.addEventListener('wb-push-state', render);
 
+  // Nothing is asked of Home while the plugin is off.
   async function refresh() {
+    if (!enabled()) return null;
     try { view = await api('/api/notifications'); render(); return view; } catch { return null; }
   }
   // A code pasted on another device is noticed here within five minutes (the page then starts reporting what it shows).
-  setInterval(() => { if (enabled() && document.visibilityState === 'visible') void refresh(); }, 300000);
-  return { refresh, configured: () => enabled() && Boolean(view?.configured) };
+  setInterval(() => { if (document.visibilityState === 'visible') void refresh(); }, 300000);
+  /** Called with each page state: once the plugin is on, here or on another page, its settings are read. */
+  let on = false;
+  function sync() { const was = on; on = enabled(); if (on && !was) void refresh(); }
+  return { refresh, sync, configured: () => enabled() && Boolean(view?.configured) };
 }
 
 const IDLE_MS = 180000;

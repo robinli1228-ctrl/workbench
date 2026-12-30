@@ -226,11 +226,7 @@ const setupUI = projectSetupUI({ api, getData: () => app.data, getProject: getCu
 const platformUI = platformAdminUI({api,getData:()=>app.data,refreshState,create});
 const spacesUI = projectSpaceUI({api,getData:()=>app.data,getProject:getCurrentProject,refreshState,create,openFolder:(...args)=>projectsUI.openFolder(...args)});
 const memoryUI = platformMemoryUI({api,getData:()=>app.data,create,formatTime,visible:()=>app.view==='settings'&&app.settingsTab==='memory'});
-const pluginsPage = pluginsUI({api,create,formatTime,getData:()=>app.data,refreshState,remoteAccess:()=>remoteAccessUI,visible:()=>app.view==='settings'&&app.settingsTab==='plugins',switched:id=>{
-  if(id==='remote-access')void remoteAccessUI.refresh();
-  if(id==='push')void notificationUI.refresh();
-  if(id==='wechat')assistantPage.showWechat();
-}});
+const pluginsPage = pluginsUI({api,create,formatTime,getData:()=>app.data,refreshState,remoteAccess:()=>remoteAccessUI,visible:()=>app.view==='settings'&&app.settingsTab==='plugins',switched:id=>{if(id==='wechat')assistantPage.showWechat();}});
 const tokenUI = tokenUsageUI({api,getData:()=>app.data,create});
 const dataUI = createDataSettingsUI({api});
 const assistantPage = assistantUI({api,getData:()=>app.data,refreshState,create,openSettings,unread:{has:row=>unread.has(row)},
@@ -393,7 +389,6 @@ const presence=startPresence({api,configured:()=>!document.documentElement.datas
     if(nativeSessionUI.active()){const session=nativeSessionUI.current();return session?{session:{nodeId:session.nodeId,runtime:session.runtime,sessionId:session.sessionId}}:null;}
     return app.selectedProjectId?{projectId:app.selectedProjectId,conversationId:app.selectedConversationId||app.selectedProjectId}:null;
   }});
-if(!document.documentElement.dataset.share)void notificationUI.refresh();
 // The Android app's Back button asks the page first: close the top layer; at the main chat the app goes to the background.
 const backNavigation=createBackNavigation({layers:[
   {open:()=>app.view==='settings',close:closeSettings},
@@ -419,10 +414,10 @@ function openSettings(value = 'general') {
   app.settingsTab = activateSettingsTab(dom.settingsPage, tab);
   if (dom.apiToken) dom.apiToken.value = app.token;
   renderSettingsDevices();
-  platformUI.refresh(); spacesUI.refresh(); tokenUI.refresh(); void notificationUI.refresh();
+  platformUI.refresh(); spacesUI.refresh(); tokenUI.refresh();
   if (tab === 'usage') tokenUI.show({resetScroll:true});
   if (tab === 'data') dataUI.show();
-  if (tab === 'plugins') { void pluginsPage.load(); void remoteAccessUI.refresh(); assistantPage.showWechat(); }
+  if (tab === 'plugins') { void pluginsPage.load(); void remoteAccessUI.refresh(); void notificationUI.refresh(); assistantPage.showWechat(); }
   if (tab === 'memory') { renderMemoryOrganizer(); void memoryUI.load(); }
   // Both read panels set up near the end of this module; a call during start-up simply skips them.
   if (tab === 'general') try { fillOwnerName(); } catch {}
@@ -861,7 +856,7 @@ function render() {
   else sessionStorage.removeItem('agent-workbench.conversation');
   if (app.selectedTaskId) sessionStorage.setItem('agent-workbench.task', app.selectedTaskId);
   // A microtask: render can run while this module is still starting, before presence exists.
-  rememberPlace();queueMicrotask(()=>presence.changed());
+  rememberPlace();queueMicrotask(()=>{presence.changed();if(!document.documentElement.dataset.share)notificationUI.sync();});
   renderProjects();
   teamCopyUI.sync();
   renderRoles();

@@ -73,9 +73,12 @@ export function createRemoteAccessSettings({ configFile, homeOrigin, now = Date.
       if (!proof(req)) { json(res, 403, { error: 'Reopen Settings on the Home computer.' }); return true; }
       if (route === '/status' && req.method === 'GET') {
         try {
-          const config = await loadConfig(configFile), state = await call(config, 'status');
+          const config = await loadConfig(configFile); let state = await call(config, 'status');
           // Connected from the service's own page: the switch follows, so it never says off while the workbench is open to outside.
-          if (state.tunnel?.enabled === true && !plugin.on()) plugin.set(true);
+          // Asked again in the queue, since this answer may be from before the switch took the relay down.
+          if (state.tunnel?.enabled === true && !plugin.on()) state = await serialize(async () => {
+            const fresh = await call(config, 'status'); if (fresh.tunnel?.enabled === true && !plugin.on()) plugin.set(true); return fresh;
+          });
           json(res, 200, { available: true, configurationEditable: state.capabilities?.configPatch === 1, passwordConfigured: state.passwordConfigured === true,
             tunnel: { enabled: state.tunnel?.enabled === true, phase: String(state.tunnel?.phase || 'unknown') },
             host: config.ssh.host, publicOrigin: config.publicOrigin, user: config.ssh.user, port: config.ssh.port });

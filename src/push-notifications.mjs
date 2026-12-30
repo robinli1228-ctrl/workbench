@@ -58,7 +58,7 @@ export class PushNotifications {
   /** What the settings page may see: never a token. */
   view() {
     const config = this.#config();
-    return { configured: Boolean(this.#live()), url: config?.url || null, events: { ...Object.fromEntries(PUSH_EVENTS.map(kind => [kind, true])), ...(config?.events || {}) } };
+    return { configured: Boolean(this.enabled() && config?.url), url: config?.url || null, events: { ...Object.fromEntries(PUSH_EVENTS.map(kind => [kind, true])), ...(config?.events || {}) } };
   }
 
   /** Paste a code (or '' to stop sending) and/or switch events; applies at once. A new code starts from the current point. */

@@ -8,7 +8,7 @@ import { tr } from './i18n.mjs';
 export const BUILTIN_PLUGINS = Object.freeze(['remote-access', 'wechat', 'push', 'remote-desktop']);
 
 export class BuiltinPlugins {
-  /** `features[id]`: `used()` tells whether it was in use before there was a switch; `switched(on)` follows the switch. */
+  /** `features[id]`: `used()` tells whether it was in use before there was a switch; `switching(on)` runs while the old state still holds, `switched(on)` once the new one does. */
   constructor({ db, features = {}, log = console }) { Object.assign(this, { db, features, log }); this.enabled = new Set(); }
 
   /** Asked every few seconds and for every page state, so it is answered from memory. */
@@ -27,7 +27,11 @@ export class BuiltinPlugins {
   set(id, enabled) {
     if (!BUILTIN_PLUGINS.includes(id)) throw new Error(tr('plugins.notFound'));
     if (typeof enabled !== 'boolean') throw new Error(tr('plugins.switchInvalid'));
-    if (this.on(id) !== enabled) { this.#keep(id, enabled); if (enabled) this.enabled.add(id); else this.enabled.delete(id); this.features[id]?.switched?.(enabled); }
+    if (this.on(id) !== enabled) {
+      this.features[id]?.switching?.(enabled); this.#keep(id, enabled);
+      if (enabled) this.enabled.add(id); else this.enabled.delete(id);
+      this.features[id]?.switched?.(enabled);
+    }
     return { id, enabled };
   }
 }

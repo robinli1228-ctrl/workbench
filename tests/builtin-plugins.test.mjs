@@ -13,6 +13,9 @@ import { BUILTIN_PLUGINS, BuiltinPlugins } from '../src/builtin-plugins.mjs';
 import { pluginLines } from '../src/plugins.mjs';
 import { WechatChannel } from '../src/wechat-channel.mjs';
 import { PushNotifications } from '../src/push-notifications.mjs';
+import { AssistantReports } from '../src/assistant-reports.mjs';
+import { AssistantFiles } from '../src/assistant-files.mjs';
+import { ASSISTANT_PROJECT_ID as A, ASSISTANT_ROLE_ID } from '../src/assistant-matters.mjs';
 import { createRemoteAccessSettings } from '../src/remote-access-settings.mjs';
 import { writePrivateJson } from '../modules/remote-access/src/private-json.mjs';
 import { BUILTIN } from '../public/plugins.js';
@@ -71,6 +74,71 @@ test('WeChat switched off neither listens nor sends and keeps the account; what 
   on = false; const count = calls.length; await channel.start(); assert.deepEqual([channel.view().bound, calls.length], [false, count]);
 });
 
+/** WeChat behind its switch with the reports and the phone, wired as in home.mjs; `answer(n)` answers the n-th message sent. */
+async function wired(answer = () => ({})) {
+  const db = new Store(':memory:'), sent = [], phone = [], account = { token: 'bot-secret', userId: 'me', baseUrl: 'https://ilinkai.weixin.qq.com', cursor: 'c0', boundAt: 'T1', received: [], sent: [] };
+  db.put('roles', { id: ASSISTANT_ROLE_ID, projectId: A, systemSupervisor: true, platformAssistant: true }); db.put('projects', { id: A, systemConfig: true, assistant: true, name: 'Assistant' });
+  db.put('pushNotifications', { id: 'config', url: 'https://relay.example.com/wb-push', topic: 't', send: 's', read: 'r' });
+  let reports; const scan = () => { reports.tick(); push.scan(); }, log = { error: text => assert.fail(text) };
+  const builtin = new BuiltinPlugins({ db, features: { wechat: { used: () => true, switched: on => channel.switched(on), switching: on => { if (on) scan(); } } } });
+  const channel = new WechatChannel({ enabled: () => builtin.on('wechat'), store: { get: async () => account, set: async () => {} }, log, fetch: async (url, init) => {
+    if (url.endsWith('/getupdates')) return new Promise((resolve, reject) => init.signal.addEventListener('abort', () => reject(init.signal.reason), { once: true }));
+    let reply = { upload_full_url: 'https://novac2c.cdn.weixin.qq.com/up' };
+    if (url.endsWith('/sendmessage')) { sent.push(JSON.parse(init.body).msg.item_list[0].text_item?.text || 'file'); reply = await answer(sent.length) || {}; }
+    return new Response(JSON.stringify({ ret: 0, message_id: `m${sent.length}`, ...reply }));
+  } });
+  const push = new PushNotifications({ db, covers: item => reports.covers(item), log, fetch: async (url, init) => { phone.push(JSON.parse(init.body).message); return { ok: true, status: 200 }; } });
+  const rooms = { assistantNotice: ({ id, text }) => db.put('roomMessages', { id, projectId: A, conversationId: A, taskIds: [], sender: 'agent', text, createdAt: new Date().toISOString() }) };
+  reports = new AssistantReports({ db, rooms, channel, online: () => false, notify: item => push.notify(item), log });
+  await builtin.start(); await channel.start(); scan(); await reports.sending; let count = 0;
+  return { db, sent, phone, builtin, channel, reports, rooms, scan, pass: async () => { scan(); await reports.sending; }, flip: on => builtin.set('wechat', on), close() { channel.stop(); db.close(); },
+    /** The reply of a turn one of the assistant's timers started. */
+    timer: text => { const id = `t${++count}`; db.put('roomMessages', { id, projectId: A, conversationId: A, sender: 'human', scheduledJobId: 'job', taskIds: [], text: 'look', createdAt: new Date().toISOString() });
+      db.put('runs', { id: `run-${id}`, projectId: A, sourceMessageId: id, status: 'succeeded', result: text }); db.put('roomMessages', { id: `result-run-${id}`, runId: `run-${id}`, projectId: A, conversationId: A, taskIds: [], sender: 'agent', text, createdAt: new Date().toISOString() }); } };
+}
+
+test('switching WeChat off ends what is being sent, even if it is on again at once, and the phone gets the rest', async () => {
+  for (const again of [false, true]) {
+    let first; const e = await wired(n => n === 1 ? new Promise(resolve => { first = resolve; }) : {});
+    const long = e.channel.send('x'.repeat(7200)); await until(() => first);
+    e.flip(false); if (again) e.flip(true); first();
+    const { delivered, reason } = await long; assert.equal(delivered, false); assert.match(reason, /switched off/); assert.equal(e.sent.length, 1, 'no further part'); assert.equal(e.channel.view().lastSend, null);
+    e.close();
+  }
+  // Two messages of the assistant: the first is on its way, the second waits behind it.
+  for (const [again, arrives] of [[false, true], [true, true], [true, false]]) {
+    let first; const e = await wired(n => n === 1 ? new Promise(resolve => { first = resolve; }) : {});
+    const one = e.reports.tellUser({ id: 'a' }, arrives ? 'one' : 'x'.repeat(7200)); await until(() => first); const two = e.reports.tellUser({ id: 'a' }, 'two'); await until(() => e.db.get('assistantReports', 'state').outbox.length === 2);
+    e.flip(false); if (again) e.flip(true); else e.scan(); first();
+    assert.equal((await one).sent, arrives); const { sent, note } = await two; assert.equal(sent, false); assert.match(note, /switched off/);
+    await e.pass(); assert.equal(e.sent.length, 1); assert.deepEqual(e.phone.map(text => text[0]).sort(), arrives ? ['t'] : ['t', 'x'], 'once each');
+    assert.deepEqual(e.db.get('assistantReports', 'state').outbox, [], 'nothing comes again later'); e.close();
+  }
+});
+
+test('a file for WeChat from before a switch is not sent after it', async () => {
+  for (const phase of ['prepare', 'upload']) {
+    const e = await wired(), steps = []; let go;
+    const files = new AssistantFiles({ db: e.db, rooms: e.rooms, channel: e.channel, say() {}, change() {}, retryMs: 1, query: async (target, action, { step }) => {
+      steps.push(step); if (step === phase) await new Promise(resolve => { go = resolve; });
+      return step === 'prepare' ? { state: 'ready', path: '/v/a.pdf', name: 'a.pdf', size: 3, md5: 'a'.repeat(32), as: 'file' } : { state: 'done', param: 'stored' }; } });
+    const send = () => files.send({ id: 'r' }, { nodeId: 'n', device: 'PC', scope: {}, path: '/v/a.pdf' }), old = send(); old.catch(() => {}); await until(() => go);
+    e.flip(false); e.flip(true); const release = go; go = null; const next = send(); release(); await assert.rejects(old, /switched off/); assert.equal(e.sent.length, 0);
+    // Asked for again, it is a job of its own.
+    await until(() => go); go();
+    assert.equal((await next).sent, true); assert.deepEqual(e.sent, ['file']); e.close();
+  }
+});
+
+test('what the assistant says while WeChat is off goes to the phone, however soon it is on again', async () => {
+  for (const scanned of [false, true]) {
+    const e = await wired(); e.timer('before'); await e.pass(); assert.deepEqual([e.sent, e.phone], [['before'], []]);
+    e.flip(false); e.timer('while off'); e.timer('Nothing to tell'); if (scanned) e.scan(); e.flip(true); await e.pass();
+    assert.deepEqual([e.sent, e.phone], [['before'], ['while off']]);
+    e.timer('after'); await e.pass(); assert.deepEqual([e.sent, e.phone], [['before', 'after'], ['while off']]); e.close();
+  }
+});
+
 test('phone notifications switched off send nothing, and what happened meanwhile is not sent afterwards', async () => {
   const db = new Store(':memory:'), sent = [], retries = []; let on = true, ok = true;
   db.put('projects', { id: 'p', name: 'Demo' });
@@ -90,12 +158,13 @@ test('phone notifications switched off send nothing, and what happened meanwhile
 });
 
 test('remote access is switched on the Home computer only, and counts as off once the relay connection is down', async t => {
-  const dir = mkdtempSync(join(tmpdir(), 'wb-relay-switch-')), relay = { enabled: true, password: true, broken: false, asked: [] }; let on = true;
+  const dir = mkdtempSync(join(tmpdir(), 'wb-relay-switch-')), relay = { enabled: true, password: true, broken: false, asked: [], hold: null }; let on = true;
   const admin = createServer((req, res) => {
     const route = req.url.replace('/api/', ''); if (req.method === 'POST') relay.asked.push(route);
     if (relay.broken) { res.writeHead(500); return res.end('{}'); }
     if (route === 'start') relay.enabled = true; if (route === 'stop') relay.enabled = false;
-    res.end(JSON.stringify({ ok: true, passwordConfigured: relay.password, tunnel: { enabled: relay.enabled, phase: relay.enabled ? 'connected' : 'stopped' }, items: [] }));
+    const answer = JSON.stringify({ ok: true, passwordConfigured: relay.password, tunnel: { enabled: relay.enabled, phase: relay.enabled ? 'connected' : 'stopped' }, items: [] });
+    if (route === 'status' && relay.hold) relay.hold(() => res.end(answer)); else res.end(answer);
   });
   const adminPort = await listen(admin), configFile = join(dir, 'config.json'); let settings;
   const home = createServer(async (req, res) => { if (!await settings.handle(req, res, new URL(req.url, 'http://x').pathname)) res.writeHead(404).end(); }), port = await listen(home), origin = `http://127.0.0.1:${port}`;
@@ -117,8 +186,12 @@ test('remote access is switched on the Home computer only, and counts as off onc
   assert.equal((await settings.status()).tunnel.enabled, false);
   assert.equal((await post('/start', {}, { cookie })).status, 409); assert.equal(relay.enabled, false);
   assert.equal((await flip(true)).status, 200); assert.deepEqual([on, relay.enabled], [true, true]);
+  // An answer from before the switch comes in after it: the relay is down and the switch stays off.
+  const look = () => fetch(`${origin}/api/settings/remote-access/status`, { headers: { cookie } }).then(response => response.json());
+  let late; relay.hold = answer => { late = answer; }; const slow = look(); await until(() => late); relay.hold = null;
+  await flip(false); late(); assert.equal((await slow).tunnel.enabled, false); assert.deepEqual([on, relay.enabled], [false, false]);
   // Connected from the service's own page while the switch was off.
-  await flip(false); relay.enabled = true; assert.equal((await (await fetch(`${origin}/api/settings/remote-access/status`, { headers: { cookie } })).json()).tunnel.enabled, true); assert.equal(on, true);
+  relay.enabled = true; assert.equal((await look()).tunnel.enabled, true); assert.equal(on, true);
   // Without a password there is nothing to start yet; the card is there to set one.
   await flip(false); relay.password = false; relay.asked = []; assert.equal((await flip(true)).status, 200); assert.deepEqual([on, relay.asked], [true, []]);
   assert.equal((await flip('yes')).status, 400);

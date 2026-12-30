@@ -318,7 +318,9 @@ const plugins = new Plugins({ db, credentials });
 // Settings → Plugins, the parts of Workbench itself: what was set up before there was a switch starts switched on.
 const builtinPlugins = new BuiltinPlugins({ db, features: {
   'remote-access': { used: () => remoteAccessSettings.wasOn() },
-  wechat: { used: async () => Boolean((await credentials.get('wechat'))?.token), switched: on => wechat.switched(on) },
+  wechat: { used: async () => Boolean((await credentials.get('wechat'))?.token), switched: on => wechat.switched(on),
+    // What came while it was off is read as such first, so it goes to the phone and not to WeChat.
+    switching: on => { if (on) scanNews(); } },
   push: { used: () => Boolean(db.get('pushNotifications', 'config')?.url), switched: on => pushNotifications.switched(on) },
   'remote-desktop': { used: () => db.list('devices').some(device => device.desktopUser) || db.list('workers').some(worker => worker.remoteDesktopUrl) }
 } });
@@ -2410,11 +2412,12 @@ const maintenanceDaily = setInterval(() => void runHomeMaintenance(), 24 * 36000
 const sessionQueueTimer=setInterval(()=>{try{queuePump.tick();void queuePump.reconcileVerifications().then(changed=>{if(changed)change();}).catch(e=>console.error(e.message));}catch(e){console.error(e.message);}},2000);sessionQueueTimer.unref();
 const terminalMonitor=setInterval(()=>{void reconcileTerminals();},15000);terminalMonitor.unref();
 const sourceSyncTimer=setInterval(()=>{void sourceSync.tick().catch(e=>console.error(e.message));},1000);sourceSyncTimer.unref();
-const pushScanner=setInterval(()=>{
+function scanNews(){
   // The assistant reads first: the events it takes over are then no phone notifications.
   try{assistantReports.tick();}catch(e){console.error(tr('wechat.log',{reason:e.message}));}
   try{pushNotifications.scan();}catch(e){console.error(tr('push.sendFailedLog'),e.message);}
-},3000);pushScanner.unref();
+}
+const pushScanner=setInterval(scanNews,3000);pushScanner.unref();
 void wechat.start().then(()=>assistantFiles.start()).catch(e=>console.error(tr('wechat.log',{reason:e.message})));
 // A quiet turn's silence alert gets one look at its processes on the device (again after ten more quiet minutes), and the
 // supervisor's stall check waits for that look so it carries the facts (run-processes.mjs).

@@ -778,6 +778,7 @@ Execution purpose: {purpose}. {p4}{p5}`,
   'wechat.log': 'WeChat channel: {reason}',
   'wechat.codeInvalid': 'Enter the digits WeChat shows on your phone',
   'wechat.off': 'WeChat notifications are switched off in Settings, Plugins, so nothing goes there',
+  'wechat.stopped': 'WeChat notifications were switched off in Settings, Plugins, before all of it was sent',
   'wechat.unsupported': 'This kind of message cannot be read here; send text, voice, an image or a file.',
   'wechat.mediaFailed': 'The attachment could not be fetched ({reason}); please send it again.',
   // src/page-links.mjs
