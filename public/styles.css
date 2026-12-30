@@ -5232,8 +5232,8 @@ dialog :is(#role-form, #supervisor-form) > .form-actions { margin-right: calc(-1
 .ai-overview h2 { margin: 0; font-size: 17px; font-weight: 600; }
 .ai-overview-close { display: grid; place-items: center; width: 44px; height: 44px; margin-right: -7px; padding: 0; border: 0; border-radius: 50%; background: none; color: #5b6472; }
 .ai-overview-close svg { width: 30px; height: 30px; padding: 7px; border-radius: 50%; background: #f1f2f6; }
-.ai-overview-body { --robot-size: calc(88px * 1.3); position: relative; max-width: 480px; margin: 0 auto; padding: 12px 12px calc(20px + env(safe-area-inset-bottom)); }
-.ai-sky { position: relative; display: flex; flex-wrap: wrap; justify-content: space-around; padding: 0 8px 16px; overflow: hidden; border-radius: 20px; background: #0d1030; box-shadow: 0 14px 34px rgb(20 24 72 / 26%); }
+.ai-overview-body { --robot-size: 137.28px; position: relative; max-width: 480px; margin: 0 auto; padding: 12px 12px calc(20px + env(safe-area-inset-bottom)); }
+.ai-sky { position: relative; display: flex; flex-wrap: wrap; justify-content: space-around; padding: 0 5px 23px; overflow: hidden; border-radius: 20px; background: #0d1030; box-shadow: 0 14px 34px rgb(20 24 72 / 26%); }
 .ai-sky > i { position: absolute; width: 240px; height: 240px; border-radius: 50%; opacity: .75; }
 .ai-sky > i:nth-of-type(1) { top: -120px; left: -70px; background: radial-gradient(circle, #4452e6 0, transparent 68%); animation: ai-drift 9s ease-in-out infinite alternate; }
 .ai-sky > i:nth-of-type(2) { top: -60px; right: -60px; background: radial-gradient(circle, #0c8f78 0, transparent 66%); animation: ai-drift-back 11s ease-in-out infinite alternate; }
@@ -5246,7 +5246,7 @@ dialog :is(#role-form, #supervisor-form) > .form-actions { margin-right: calc(-1
 .ai-sky > b:nth-of-type(3) { top: 78%; left: 51%; animation-delay: -1.3s; }
 .ai-sky > b:nth-of-type(4) { top: 38%; left: 5%; animation-delay: -1.9s; }
 @keyframes ai-twinkle { from { opacity: .12; } to { opacity: .9; } }
-.ai-devices { position: relative; display: flex; flex: 0 0 100%; align-items: center; gap: 9px; height: 41px; margin: 0 0 14px; padding: 0 10px; color: rgb(255 255 255 / 84%); font-size: 13px; font-variant-numeric: tabular-nums; }
+.ai-devices { position: relative; display: flex; flex: 0 0 100%; align-items: center; gap: 9px; height: 41px; margin: 0 0 23px; padding: 0 10px; color: rgb(255 255 255 / 84%); font-size: 13px; font-variant-numeric: tabular-nums; }
 .ai-devices::after { position: absolute; right: 10px; bottom: 0; left: 10px; height: 1px; background: linear-gradient(90deg, rgb(255 255 255 / 8%), rgb(255 255 255 / 30%) 50%, rgb(255 255 255 / 8%)); content: ""; }
 .ai-live, .ai-live::after { width: 7px; height: 7px; border-radius: 50%; background: #35e0a1; }
 .ai-live { position: relative; }
@@ -5256,17 +5256,17 @@ dialog :is(#role-form, #supervisor-form) > .form-actions { margin-right: calc(-1
 .ai-devices.is-off .ai-live { background: #8a90a6; }
 .ai-devices.is-off .ai-live::after { display: none; }
 @keyframes ai-live { from { transform: none; opacity: .7; } to { transform: scale(3.2); opacity: 0; } }
-.ai-count { position: relative; display: flex; align-items: center; gap: 12px; color: rgb(255 255 255 / 74%); font-size: 12.5px; }
-.ai-scene { position: relative; width: 86px; height: 86px; color: #cfd6ff; }
-.ai-scene .crew-type { width: 130%; height: 130%; left: -19%; top: -20%; }
+.ai-count { position: relative; display: flex; align-items: center; gap: 22px; color: rgb(255 255 255 / 74%); font-size: 12.5px; }
+.ai-scene { position: relative; width: 86px; height: 86px; transform: scale(1.2); transform-origin: 53% 55%; color: #cfd6ff; }
+.ai-scene .crew-type { width: 130%; height: 130%; left: -12%; top: -20%; }
 .ai-scene > .ai-lane { position: absolute; top: 0; left: calc(100% + 2px); width: 6px; }
-@media (max-width: 379px) { .ai-scene { width: 72px; height: 72px; } .ai-count { gap: 8px; } }
+@media (max-width: 379px) { .ai-scene { width: 72px; height: 72px; } .ai-count { gap: 14px; } }
 .ai-count strong { position: relative; display: block; min-width: 50px; height: 42px; overflow: hidden; color: #fff; font-size: 38px; font-weight: 700; font-variant-numeric: tabular-nums; letter-spacing: -.02em; line-height: 42px; }
 .ai-count strong span { display: block; }
 .ai-count strong .is-old { position: absolute; inset: 0; }
-.ai-rows { position: relative; display: grid; gap: 9.6px; margin-top: 12px; }
+.ai-rows { position: relative; display: grid; gap: 25px; margin-top: 27px; }
 /* Each state has its own ground: green when finished, indigo while working, amber while it waits for an answer. */
-.ai-row { position: relative; min-width: 0; isolation: isolate; border-radius: 18px; background: #a9dfc9; }
+.ai-row { --robot-y: -24px; position: relative; min-width: 0; isolation: isolate; border-radius: 18px; background: #a9dfc9; }
 /* Only the frame clips the spinning border and sweep. Ears and horns can clear the rim. */
 .ai-frame { position: relative; padding: 1.5px; overflow: hidden; border-radius: inherit; }
 .ai-row.is-leaving { position: absolute; right: 0; left: 0; }
@@ -5276,12 +5276,12 @@ dialog :is(#role-form, #supervisor-form) > .form-actions { margin-right: calc(-1
 .ai-row.is-asking { background: #f0cf96; box-shadow: 0 8px 22px rgb(190 130 30 / 18%); }
 .ai-row.is-working .ai-frame::before { opacity: 1; animation: ai-turn 2.8s linear infinite; }
 @keyframes ai-turn { to { transform: rotate(1turn); } }
-.ai-card { position: relative; display: grid; grid-template-columns: 102px minmax(0, 1fr) auto; align-items: center; gap: 9px; min-height: 96px; padding: 0 14px 0 4px; overflow: hidden; isolation: isolate; border-radius: 16.5px; background: linear-gradient(100deg, #b5ebd5, #dcf6ec 58%, #e9faf3); }
+.ai-card { position: relative; display: grid; grid-template-columns: 108px minmax(0, 1fr) auto; align-items: center; gap: 9px; min-height: 102px; padding: 0 14px 0 4px; overflow: hidden; isolation: isolate; border-radius: 16.5px; background: linear-gradient(100deg, #b5ebd5, #dcf6ec 58%, #e9faf3); }
 .ai-card::before { position: absolute; inset: 0; z-index: -1; opacity: 0; background: linear-gradient(100deg, #bcc5ff, #dfe3ff 58%, #edefff); transition: opacity .9s; content: ""; }
 .ai-row.is-working .ai-card::before { opacity: 1; }
 .ai-row.is-asking .ai-card::before { background: linear-gradient(100deg, #ffdca3, #ffeccb 58%, #fff4e1); }
-.ai-robot { position: absolute; z-index: 1; top: -9px; left: -2px; color: #5b69ea; }
-.ai-card > .ai-lane { margin-block: 5px; }
+.ai-robot { position: absolute; z-index: 1; top: var(--robot-y); left: -9px; color: #5b69ea; }
+.ai-card > .ai-lane { margin-block: 8px; }
 .ai-text { position: relative; z-index: 1; grid-area: 1 / 2; min-width: 0; }
 .ai-text strong { display: block; overflow: hidden; font-size: 15.5px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
 .ai-text small { display: flex; align-items: center; gap: 6px; margin-top: 3px; color: #4b566b; font-size: 12.5px; }
@@ -5295,7 +5295,7 @@ dialog :is(#role-form, #supervisor-form) > .form-actions { margin-right: calc(-1
 .ai-check { width: 13px; height: 13px; margin-right: 3px; vertical-align: -1.5px; }
 .ai-check path { fill: none; stroke: currentColor; stroke-width: 3.2; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 1; }
 .ai-row.is-working .ai-check { display: none; }
-/* Transform and opacity only, here and in the robots: anything else would paint the whole page on every frame. */
+/* Move the card and the WebP strips with transforms. Only the small SVG props need to bend. */
 .ai-row.is-working .ai-word { color: #3a46bd; }
 .ai-row.is-asking .ai-word { color: #8a4f06; }
 .ai-sweep { position: absolute; inset: 0; transform: translateX(-110%); background: linear-gradient(100deg, transparent 20%, rgb(46 204 148 / 40%) 48%, rgb(225 255 243 / 85%) 54%, transparent 78%); pointer-events: none; }
@@ -5305,7 +5305,7 @@ dialog :is(#role-form, #supervisor-form) > .form-actions { margin-right: calc(-1
 /* The robots; each part turns around its own middle, or around the joint its drawing names. */
 .robot-colors { position: absolute; }
 /* Transparent film strips, cut to a square. The props stay on the original 64-unit stage. */
-.robot, .crew-motion, .robot-bounce, .crew-strip { display: block; position: relative; width: 100%; height: 100%; }
+.robot, .crew-motion, .crew-strip { display: block; position: relative; width: 100%; height: 100%; }
 .robot svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
 .robot svg * { transform-box: fill-box; transform-origin: center; }
 .robot-shadow { position: absolute; inset: 84% 16% 2%; background: radial-gradient(ellipse closest-side, #12245950, transparent); }
@@ -5316,8 +5316,8 @@ dialog :is(#role-form, #supervisor-form) > .form-actions { margin-right: calc(-1
 .ai-robot .crew-type { transform: translateY(-3%); }
 .robot .crew-coffee, .robot .crew-fish { transform: translateX(-4%); }
 .robot .crew-ask { transform: scale(.94); }
-.ai-scene .robot-lap { transform: translate(-2px, 2px) scale(1.18); }
-.ai-robot .robot-lap { transform: translateY(-4px) scale(.9); }
+.ai-scene .robot-lap { transform: translate(1px, 2px) scale(1.18); }
+.ai-robot .robot-lap { transform: translateY(-4px) scale(.87); }
 .robot.quadruped .crew-strip { transform: scale(1.05) translate(-2%, 2%); }
 .robot.quadruped .crew-type { transform: scale(1.05) translate(-2%, -2%); }
 .robot.quadruped :is(.crew-coffee, .crew-fish) { transform: scale(.93) translate(-10%, 3%); }
@@ -5382,7 +5382,7 @@ dialog :is(#role-form, #supervisor-form) > .form-actions { margin-right: calc(-1
   46% { transform: translateX(-58.333333%); animation-timing-function: steps(5); }
   100% { transform: translateX(-100%); }
 }
-.robot-swing .crew-strip { width: 93.6%; height: 93.6%; left: .2%; top: -5%; }
+.robot-swing .crew-strip { width: 93.6%; height: 93.6%; left: .2%; top: -1%; }
 /* Keep a landing pad visible while the pilot is over the status mark. */
 [data-pose="rocket"] .ai-robot { overflow: hidden; }
 @keyframes crew-takeoff { 0%,12%,85%,100% { opacity: 1; } 19%,79% { opacity: 0; } }
@@ -5391,18 +5391,14 @@ dialog :is(#role-form, #supervisor-form) > .form-actions { margin-right: calc(-1
 .crew-flight { position: absolute; transform-origin: 50% 90%; }
 .ai-row.awaiting-robot :is(.ai-robot svg, .ai-lane, .ai-end),
 .ai-row.is-airborne :is(.ai-robot, .ai-lane, .ai-end) { visibility: hidden; }
-.ai-row.is-airborne .ai-card::after { content: ""; position: absolute; bottom: 2px; left: 12px; width: 84px; height: 12px; background: radial-gradient(ellipse closest-side, #28407455, transparent); }
+.ai-row.is-airborne .ai-card::after { content: ""; position: absolute; bottom: 2px; left: 10px; width: 99px; height: 12px; background: radial-gradient(ellipse closest-side, #28407455, transparent); }
 .ai-overview.is-background *, .ai-overview.is-background *::before,
 .ai-overview :is(.ai-row:not(.in-view), .ai-sky:not(.in-view), .awaiting-robot, .is-airborne) *,
 .ai-overview :is(.ai-row:not(.in-view), .is-airborne) .ai-frame::before { animation-play-state: paused !important; }
-.robot .robot-breath{transform-origin:50% 100%;animation:robot-breathe 3s ease-in-out infinite alternate}
-@keyframes robot-breathe{from{transform:scale(1,.97)}to{transform:scale(1.015,1.02)}}
 .robot-z text{opacity:0;animation:robot-snore 3.6s linear infinite}
 .robot-z :nth-child(2){animation-delay:1.2s}
 .robot-z :nth-child(3){animation-delay:2.4s}
 @keyframes robot-snore{0%{opacity:0;transform:translate(-2px,5px) scale(.5)}18%{opacity:1}70%{opacity:.85}100%{opacity:0;transform:translate(9px,-15px) scale(1.15) rotate(14deg)}}
-.robot .robot-bob{transform-origin:50% 100%;animation:robot-bob 1.6s ease-in-out infinite alternate}
-@keyframes robot-bob{from{transform:scale(1.02,.975)}to{transform:scale(.99,1.02)}}
 .robot .robot-swing{transform-origin:50% 0;animation:robot-swing 3.4s ease-in-out infinite alternate}
 @keyframes robot-swing{from{transform:rotate(-5deg)}to{transform:rotate(5deg)}}
 .robot-burn,.robot-puff,.robot-pop,.robot-wave{opacity:0}
@@ -5439,55 +5435,6 @@ dialog :is(#role-form, #supervisor-form) > .form-actions { margin-right: calc(-1
 [data-pose="type"] .ai-hit{animation:state-ring .8s ease-out var(--d,0s) infinite}
 @keyframes state-ring{0%,31%{opacity:0;transform:scale(.85)}34%{opacity:.6}100%{opacity:0;transform:scale(1.2,1.6)}}
 
-/* Wind up with a bent knee, plant the instep at 17%, follow through, then stop the return at 76%. */
-.crew-kick img { animation-name: crew-kick; animation-timing-function: step-end; }
-@keyframes crew-kick {
-  0% { transform: translateX(0); }
-  5% { transform: translateX(-8.333333%); }
-  10% { transform: translateX(-16.666667%); }
-  17% { transform: translateX(-25%); }
-  21% { transform: translateX(-33.333333%); }
-  27% { transform: translateX(-41.666667%); }
-  32% { transform: translateX(-50%); }
-  39% { transform: translateX(-58.333333%); }
-  68% { transform: translateX(-66.666667%); }
-  75% { transform: translateX(-75%); }
-  83% { transform: translateX(-83.333333%); }
-  92% { transform: translateX(-91.666667%); }
-}
-.ai-row:has(.model-fox) .go-ball { --foot: -28px; }
-.ai-row:has(.model-panda) .go-ball { --foot: -21px; }
-.robot .robot-lean{transform-origin:50% 100%;animation:robot-lean 2.8s ease-in-out var(--d,0s) infinite}
-@keyframes robot-lean{0%{transform:none}12%{transform:rotate(-8deg)}17%{transform:rotate(4deg)}30%{transform:none}42%{transform:none}46%{transform:translateY(-5px)}52%,100%{transform:none}}
-.go-ball{animation:go-ball 2.8s linear var(--d,0s) infinite}
-/* Clear the title before crossing the card. The rebound travels below the app name. */
-@keyframes go-ball{
-  0%,18%{opacity:1;transform:translateX(var(--foot,-25px))}
-  24%{transform:translateX(-10px)}
-  39%{transform:translateX(calc(100% - 8px))}
-  42%{transform:translateX(calc(100% + 1px))}
-  49%{transform:translateX(calc(100% - 11px));animation-timing-function:ease-out}
-  76%,100%{opacity:1;transform:translateX(var(--foot,-25px))}
-}
-.go-ball>b{animation:go-ball-up 2.8s linear var(--d,0s) infinite}
-@keyframes go-ball-up{
-  0%,18%{transform:translateY(77px) rotate(0deg);animation-timing-function:ease-out}
-  24%{transform:translateY(13px) rotate(130deg)}
-  31%{transform:translateY(10px) rotate(265deg)}
-  39%{transform:translateY(13px) rotate(410deg);animation-timing-function:ease-in}
-  42%{transform:translateY(31px) rotate(460deg);animation-timing-function:ease-in}
-  49%{transform:translateY(77px) rotate(340deg);animation-timing-function:ease-out}
-  56%{transform:translateY(74px) rotate(200deg);animation-timing-function:ease-in}
-  65%{transform:translateY(77px) rotate(80deg)}
-  76%{transform:translateY(77px) rotate(0deg);animation-timing-function:ease-out}
-  82%{transform:translateY(68px) rotate(-50deg);animation-timing-function:ease-in}
-  90%,100%{transform:translateY(77px) rotate(0deg)}
-}
-[data-pose="kick"] .ai-mark{animation:state-knock 2.8s ease-out var(--d,0s) infinite}
-@keyframes state-knock{0%,41.5%{transform:none}45%{transform:translateX(5px) rotate(10deg)}52%{transform:translateX(-2px) rotate(-7deg)}60%{transform:rotate(4deg)}69%,100%{transform:none}}
-[data-pose="kick"] .ai-hit{animation:state-hit 2.8s ease-out var(--d,0s) infinite}
-@keyframes state-hit{0%,41%{opacity:0;transform:scale(.85)}43%{opacity:.7}64%,100%{opacity:0;transform:scale(1.2,1.6)}}
-
 /* Portal: both ends of the portal open and close on the same clock. */
 .robot-gate{animation:at-gate 3.2s ease-in-out var(--d,0s) infinite}
 .ai-end>.at-print{top:-14px;left:50%;margin-left:-10px;animation:at-print 3.2s ease-in-out var(--d,0s) infinite}
@@ -5522,13 +5469,13 @@ dialog :is(#role-form, #supervisor-form) > .form-actions { margin-right: calc(-1
 @keyframes state-trampoline{0%,31%{transform:none}33%{transform:translateY(8px) scale(1.08,.74)}37%{transform:translateY(5px)}41%{transform:translateY(6px)}43%{transform:translateY(8px) scale(1.08,.74)}47%{transform:translateY(5px)}51%{transform:translateY(6px)}53%{transform:translateY(8px) scale(1.08,.74)}56%{transform:translateY(6px)}60%{transform:translateY(7px)}62%{transform:translateY(9px) scale(1.12,.66)}67%{transform:translateY(-5px) scale(.96,1.12)}73%{transform:translateY(2px)}78%,100%{transform:none}}
 
 /* Question, 3 s: steps up to the glass, knocks at 20, 30 and 40 %, then holds up the question from 54 %. */
-.robot .robot-knock{transform-origin:46% 100%;animation:robot-knock 3s ease-in-out var(--d,0s) infinite}
+.robot .robot-knock{transform-origin:50% 70%;animation:robot-knock 3s ease-in-out var(--d,0s) infinite}
 @keyframes robot-knock{0%{transform:none}13%,42%{transform:scale(1.06)}54%{transform:scale(.98)}60%{transform:translateY(-3px)}67%,100%{transform:none}}
 .robot-wave{animation:robot-wave 3s ease-out var(--d,0s) infinite}
 .robot-wave.w2{animation-delay:calc(var(--d,0s) + .3s)}
 .robot-wave.w3{animation-delay:calc(var(--d,0s) + .6s)}
 @keyframes robot-wave{0%,19%{opacity:0;transform:scale(.5)}20%{opacity:.95}36%,100%{opacity:0;transform:scale(2.3)}}
-.robot-say{translate:-2px 6px;animation:robot-say 3s ease-out var(--d,0s) infinite}
+.robot-say{animation:robot-say 3s ease-out var(--d,0s) infinite}
 @keyframes robot-say{0%,51%{opacity:0;transform:scale(0) rotate(-24deg)}58%{opacity:1;transform:scale(1.16) rotate(4deg)}63%,72%{opacity:1;transform:none}78%{transform:translateY(-2px)}84%,93%{opacity:1;transform:none}99%,100%{opacity:0;transform:scale(0)}}
 .ai-end>.at-bang{top:-12px;right:-9px;animation:at-bang 3s ease-out var(--d,0s) infinite}
 @keyframes at-bang{0%,52%{opacity:0;transform:scale(0)}60%{opacity:1;transform:scale(1.3)}65%,72%{opacity:1;transform:none}78%{transform:translateY(-3px)}84%,93%{opacity:1;transform:none}99%,100%{opacity:0;transform:scale(0)}}
@@ -5538,10 +5485,6 @@ dialog :is(#role-form, #supervisor-form) > .form-actions { margin-right: calc(-1
 @keyframes state-ripple{0%,19%{opacity:0;transform:scale(.85)}21%{opacity:.75}29%{opacity:0;transform:scale(1.16,1.5)}29.5%{opacity:0;transform:scale(.85)}31%{opacity:.75}39%{opacity:0;transform:scale(1.16,1.5)}39.5%{opacity:0;transform:scale(.85)}41%{opacity:.75}56%,100%{opacity:0;transform:scale(1.2,1.6)}}
 
 /* Snore, 6 s: robot and check sink lower until the bubble bursts at 76 %, and both start up. */
-.robot .robot-bubble{transform-origin:0 50%;animation:robot-bubble 6s ease-in-out var(--d,0s) infinite}
-@keyframes robot-bubble{0%,5%{opacity:1;transform:scale(0)}16%{transform:scale(.6)}26%{transform:scale(.3)}40%{transform:scale(.95)}50%{transform:scale(.6)}72%{transform:scale(1.4)}75.4%{opacity:1;transform:scale(1.5)}76%,100%{opacity:0;transform:scale(1.8)}}
-.robot-pop{animation:robot-pop 6s ease-out var(--d,0s) infinite}
-@keyframes robot-pop{0%,75.6%{opacity:0;transform:scale(.6)}76.2%{opacity:1}83%,100%{opacity:0;transform:scale(1.7)}}
 .go-zed,.at-zed{--n2:5s;--n3:4s;color:#4f5bce;font:800 14px/1 system-ui,sans-serif}
 .go-zed{animation:go-zed 6s linear var(--d,0s) infinite}
 @keyframes go-zed{0%{opacity:0;transform:translateX(-10px)}6%{opacity:.9}36%{opacity:.75}46%,100%{opacity:0;transform:translateX(-2px)}}
@@ -5556,27 +5499,96 @@ dialog :is(#role-form, #supervisor-form) > .form-actions { margin-right: calc(-1
 @keyframes state-doze{0%,24%{opacity:1;transform:none}70%,75.8%{opacity:.5;transform:translateY(2px)}78.4%{opacity:1;transform:translateY(-5px)}84%,100%{opacity:1;transform:none}}
 
 /* Cup, 6 s: a sip until 36 %, the push at 47 %, the state drinks from 66 %. */
-.robot-nudge{animation:robot-nudge 6s ease-in-out var(--d,0s) infinite}
-@keyframes robot-nudge{0%,42%,56%,100%{transform:translateY(4px)}47%{transform:translate(4px,4px) rotate(5deg)}}
-.robot .robot-sip{transform-origin:0 60%;animation:robot-sip 6s ease-in-out var(--d,0s) infinite}
-@keyframes robot-sip{0%,6%{transform:none}14%,29%{transform:translate(-5px,-10.5px) rotate(-24deg)}36%,42%{transform:none}45%{transform:translate(-3px,1px)}49%{transform:translate(4px,1px) rotate(6deg)}58%,100%{transform:none}}
-.robot-steam>*{animation:robot-steam 1.9s ease-in-out infinite}
-.robot-steam>:nth-child(2){animation-delay:.8s}
-@keyframes robot-steam{0%{opacity:0;transform:translateY(5px)}40%{opacity:.95}100%{opacity:0;transform:translateY(-6px)}}
-.go-cup{animation:go-cup 6s linear var(--d,0s) infinite}
-@keyframes go-cup{0%,45%{opacity:0;transform:translateX(-10px)}47%{opacity:1;transform:translateX(-10px);animation-timing-function:cubic-bezier(.15,.6,.4,1)}66%,84%{opacity:1;transform:translateX(100%)}89%,100%{opacity:0;transform:translateX(100%)}}
-.go-cup>b{animation:go-cup-up 6s ease-in-out var(--d,0s) infinite}
-@keyframes go-cup-up{0%,47%{transform:translateY(76px)}56%{transform:translateY(76px) rotate(-5deg)}66%{transform:translateY(76px)}73%,84%{transform:translateY(42px) rotate(38deg)}91%,100%{transform:translateY(76px)}}
 [data-pose="coffee"] .ai-check{animation:state-cheers 6s ease-out var(--d,0s) infinite}
-@keyframes state-cheers{0%,65%{transform:none}68.5%{transform:translateY(-6px) rotate(-16deg)}72%{transform:none}76%,83%{transform:rotate(-26deg) scale(1.1)}88%{transform:translateY(-4px) scale(1.15)}93%,100%{transform:none}}
+@keyframes state-cheers{0%,65%{transform:none}68.5%{transform:translate(-3px,-3px) rotate(-12deg)}74%{transform:translate(-11px,12px) rotate(-24deg)}78%{transform:translate(-12px,14px) rotate(-30deg) scale(1.04)}83%{transform:translate(-10px,11px) rotate(-24deg)}89%{transform:translateY(-3px) scale(1.1)}94%,100%{transform:none}}
+[data-pose="coffee"] .ai-text small{margin-right:15px}
 [data-pose="coffee"] .ai-hit{animation:state-warm 6s ease-out var(--d,0s) infinite}
 @keyframes state-warm{0%,84%{opacity:0;transform:scale(.85)}87%{opacity:.6}98%,100%{opacity:0;transform:scale(1.2,1.6)}}
 
-/* Music, 5.92 s = 8 beats of .74 s: over onto the head at 50 to 58 %, a whirl from 66 to 76 %, on its feet again at 86 %. */
-.robot-dance{animation:robot-dance 5.92s ease-in-out var(--d,0s) infinite}
-@keyframes robot-dance{0%,47%{transform:none}50%{transform:translateY(2px) scale(1.05,.92)}54%{transform:translateY(-7px) rotate(100deg)}58%{transform:rotate(180deg)}61%{transform:translateY(-4px) rotate(180deg)}64%,66%{transform:rotate(180deg)}76%{transform:rotate(540deg)}78%{transform:translateY(2px) rotate(540deg)}82%{transform:translateY(-8px) rotate(630deg)}86%{transform:rotate(720deg)}88%{transform:rotate(720deg) scale(1.05,.92)}91%,100%{transform:rotate(720deg)}}
-.robot .robot-bounce{transform-origin:50% 100%;animation:robot-bounce .37s cubic-bezier(.3,0,.5,1) var(--d,0s) infinite alternate}
-@keyframes robot-bounce{from{transform:scale(1.02,.96)}to{transform:translateY(-3px)}}
+/* Keep the stage upright. The turn and alternating foot contacts are rendered on the rig. */
+.crew-music img{width:800%;height:800%;animation-name:robot-dance;animation-timing-function:step-end}
+@keyframes robot-dance{
+ 0.000000%{transform:translate(-0%,-0%)}
+ 1.562500%{transform:translate(-12.5%,-0%)}
+ 3.125000%{transform:translate(-25%,-0%)}
+ 4.687500%{transform:translate(-37.5%,-0%)}
+ 6.250000%{transform:translate(-50%,-0%)}
+ 7.812500%{transform:translate(-62.5%,-0%)}
+ 9.375000%{transform:translate(-75%,-0%)}
+ 10.937500%{transform:translate(-87.5%,-0%)}
+ 12.500000%{transform:translate(-0%,-12.5%)}
+ 14.062500%{transform:translate(-12.5%,-12.5%)}
+ 15.625000%{transform:translate(-25%,-12.5%)}
+ 17.187500%{transform:translate(-37.5%,-12.5%)}
+ 18.750000%{transform:translate(-50%,-12.5%)}
+ 20.312500%{transform:translate(-62.5%,-12.5%)}
+ 21.875000%{transform:translate(-75%,-12.5%)}
+ 23.437500%{transform:translate(-87.5%,-12.5%)}
+ 25.000000%{transform:translate(-0%,-0%)}
+ 26.562500%{transform:translate(-12.5%,-0%)}
+ 28.125000%{transform:translate(-25%,-0%)}
+ 29.687500%{transform:translate(-37.5%,-0%)}
+ 31.250000%{transform:translate(-50%,-0%)}
+ 32.812500%{transform:translate(-62.5%,-0%)}
+ 34.375000%{transform:translate(-75%,-0%)}
+ 35.937500%{transform:translate(-87.5%,-0%)}
+ 37.500000%{transform:translate(-0%,-12.5%)}
+ 39.062500%{transform:translate(-12.5%,-12.5%)}
+ 40.625000%{transform:translate(-25%,-12.5%)}
+ 42.187500%{transform:translate(-37.5%,-12.5%)}
+ 43.750000%{transform:translate(-50%,-12.5%)}
+ 45.312500%{transform:translate(-62.5%,-12.5%)}
+ 46.875000%{transform:translate(-75%,-12.5%)}
+ 48.437500%{transform:translate(-87.5%,-12.5%)}
+ 50.000000%{transform:translate(-0%,-25%)}
+ 51.041667%{transform:translate(-12.5%,-25%)}
+ 52.083333%{transform:translate(-25%,-25%)}
+ 53.125000%{transform:translate(-37.5%,-25%)}
+ 54.166667%{transform:translate(-50%,-25%)}
+ 55.208333%{transform:translate(-62.5%,-25%)}
+ 56.250000%{transform:translate(-75%,-25%)}
+ 57.291667%{transform:translate(-87.5%,-25%)}
+ 58.333333%{transform:translate(-0%,-37.5%)}
+ 59.375000%{transform:translate(-12.5%,-37.5%)}
+ 60.416667%{transform:translate(-25%,-37.5%)}
+ 61.458333%{transform:translate(-37.5%,-37.5%)}
+ 62.500000%{transform:translate(-50%,-37.5%)}
+ 63.541667%{transform:translate(-62.5%,-37.5%)}
+ 64.583333%{transform:translate(-75%,-37.5%)}
+ 65.625000%{transform:translate(-87.5%,-37.5%)}
+ 66.666667%{transform:translate(-0%,-50%)}
+ 67.708333%{transform:translate(-12.5%,-50%)}
+ 68.750000%{transform:translate(-25%,-50%)}
+ 69.791667%{transform:translate(-37.5%,-50%)}
+ 70.833333%{transform:translate(-50%,-50%)}
+ 71.875000%{transform:translate(-62.5%,-50%)}
+ 72.916667%{transform:translate(-75%,-50%)}
+ 73.958333%{transform:translate(-87.5%,-50%)}
+ 75.000000%{transform:translate(-0%,-62.5%)}
+ 76.041667%{transform:translate(-12.5%,-62.5%)}
+ 77.083333%{transform:translate(-25%,-62.5%)}
+ 78.125000%{transform:translate(-37.5%,-62.5%)}
+ 79.166667%{transform:translate(-50%,-62.5%)}
+ 80.208333%{transform:translate(-62.5%,-62.5%)}
+ 81.250000%{transform:translate(-75%,-62.5%)}
+ 82.291667%{transform:translate(-87.5%,-62.5%)}
+ 83.333333%{transform:translate(-0%,-75%)}
+ 84.375000%{transform:translate(-12.5%,-75%)}
+ 85.416667%{transform:translate(-25%,-75%)}
+ 86.458333%{transform:translate(-37.5%,-75%)}
+ 87.500000%{transform:translate(-50%,-75%)}
+ 88.541667%{transform:translate(-62.5%,-75%)}
+ 89.583333%{transform:translate(-75%,-75%)}
+ 90.625000%{transform:translate(-87.5%,-75%)}
+ 91.666667%{transform:translate(-0%,-87.5%)}
+ 92.708333%{transform:translate(-12.5%,-87.5%)}
+ 93.750000%{transform:translate(-25%,-87.5%)}
+ 94.791667%{transform:translate(-37.5%,-87.5%)}
+ 95.833333%{transform:translate(-50%,-87.5%)}
+ 96.875000%{transform:translate(-62.5%,-87.5%)}
+ 97.916667%{transform:translate(-75%,-87.5%)}
+ 98.958333%{transform:translate(-87.5%,-87.5%)}
+}
 .ai-lane>.go-bars{top:auto;bottom:0;display:flex;gap:4px;height:16px;opacity:.42}
 .ai-lane>.go-bars>b{flex:1;display:block;width:auto;height:100%;border-radius:3px 3px 0 0;background:linear-gradient(#ff8f6b,#ffc4a3);transform:scaleY(.14);transform-origin:50% 100%;animation:go-bars .74s ease-in-out var(--d,0s) infinite}
 .ai-lane>.go-bars>:nth-child(3n+2){animation-delay:calc(var(--d,0s) - .5s)}
@@ -5584,56 +5596,90 @@ dialog :is(#role-form, #supervisor-form) > .form-actions { margin-right: calc(-1
 .ai-lane>.go-bars>:nth-child(4n+1){animation-name:go-bars-low}
 @keyframes go-bars{0%,100%{transform:scaleY(.14)}30%{transform:scaleY(1)}62%{transform:scaleY(.4)}}
 @keyframes go-bars-low{0%,100%{transform:scaleY(.2)}24%{transform:scaleY(.62)}48%{transform:scaleY(.3)}70%{transform:scaleY(.8)}}
-[data-pose="music"] .ai-check{animation:state-spin 5.92s ease-in-out var(--d,0s) infinite}
-@keyframes state-spin{0%,50%{transform:none}58%,66%{transform:translateY(-2px) rotate(180deg)}76%,78%{transform:translateY(-2px) rotate(540deg)}86%,100%{transform:rotate(720deg)}}
+[data-pose="music"] .ai-check{animation:state-beat .74s ease-in-out var(--d,0s) infinite}
+@keyframes state-beat{0%,100%{transform:none}34%{transform:translateY(-2px) scale(1.13)}62%{transform:translateY(.5px) scale(.98)}}
 [data-pose="music"] .ai-word{animation:state-hop .37s cubic-bezier(.3,.7,.5,1) var(--d,0s) infinite alternate}
 @keyframes state-hop{from{transform:translateY(1px)}to{transform:translateY(-3px)}}
 
 /* Fishing, 6.4 s: bites at 50 and 56 %, the pull at 61 %, the fish is in the bucket at 82 %. */
-.robot-rod{animation:robot-rod 6.4s ease-in-out var(--d,0s) infinite}
-@keyframes robot-rod{0%,46%{transform:none}50%{transform:rotate(7deg)}53%{transform:rotate(1deg)}56%,60%{transform:rotate(9deg)}65%,74%{transform:rotate(-17deg)}88%,100%{transform:none}}
-.robot .robot-pail{transform-origin:50% 100%;animation:robot-pail 6.4s ease-out var(--d,0s) infinite}
-@keyframes robot-pail{0%,81.5%{transform:none}84%{transform:scale(1.14,.82)}88%{transform:scale(.94,1.1)}92%,100%{transform:none}}
-.ai-lane>.line{top:15px;left:-10px;width:calc(100% + 24px);height:14px;box-sizing:border-box;border:solid #6c7a91;border-width:1.2px 1.2px 0 0;border-radius:0 100% 0 0;animation:go-line 6.4s ease-in-out var(--d,0s) infinite}
-@keyframes go-line{0%,46%{opacity:.8;transform:none}50%{transform:translate(6.6px,4px)}53%{transform:translate(1px,.6px)}56%,60%{opacity:.8;transform:translate(8.6px,5.5px)}63%,84%{opacity:0;transform:translateY(-5px)}93%,100%{opacity:.8;transform:none}}
-.go-fish{animation:go-fish 6.4s linear var(--d,0s) infinite}
-@keyframes go-fish{0%,60.5%{opacity:0;transform:translateX(calc(100% + 12px))}62.5%{opacity:1}82%{opacity:1;transform:translateX(-25px)}83%,100%{opacity:0;transform:translateX(-25px)}}
-.go-fish>b{animation:go-fish-up 6.4s linear var(--d,0s) infinite}
-@keyframes go-fish-up{0%,61%{transform:translateY(31px) rotate(60deg) scale(.7);animation-timing-function:ease-out}71%{transform:translateY(9px) rotate(6deg) scale(1.15);animation-timing-function:ease-in}82%,100%{transform:translateY(72px) rotate(-80deg) scale(.8)}}
 [data-pose="fish"] .ai-check{animation:state-float 6.4s ease-in-out var(--d,0s) infinite}
 @keyframes state-float{0%,24%{transform:none}12%,36%{transform:translateY(2px) rotate(4deg)}46%{transform:none}50%{transform:translateY(6px) rotate(12deg)}53%{transform:none}56%,60%{transform:translateY(7px) rotate(-12deg)}64%{transform:translateY(-9px) rotate(-22deg)}72%{transform:none}76%{transform:translateY(-2px)}80%,100%{transform:none}}
 
 /* Soap bubbles, 5.6 s: blown from 4 %, one closes round the check at 42 %, lifts it, and bursts at 68 %. */
-.robot .robot-blow{transform-origin:40% 80%;animation:robot-blow 5.6s ease-in-out var(--d,0s) infinite}
-@keyframes robot-blow{0%{transform:none}4%{transform:rotate(-3deg) translateY(-1px)}10%,26%{transform:rotate(4deg) translateX(1px)}34%{transform:none}70%{transform:none}74%{transform:translateY(-3px)}80%,100%{transform:none}}
-.robot-film{animation:robot-film 5.6s ease-in-out var(--d,0s) infinite}
-@keyframes robot-film{0%,4%{transform:none}8%{transform:scale(1.5)}9%{transform:none}14%{transform:scale(1.5)}15%{transform:none}20%{transform:scale(1.5)}21%{transform:none}26%{transform:scale(1.6)}27%,100%{transform:none}}
-.go-soap{--n2:5.26s;--n3:4.93s;animation:go-soap 5.6s linear var(--d,0s) infinite}
-.go-soap.n2{animation-name:go-soap-far}
-.go-soap.n3{animation-name:go-soap-farther}
-/* Written out for each: with a variable in the keyframes WebKit cut the bubbles in half. */
-@keyframes go-soap{0%,8%{opacity:0;transform:translateX(-18px);animation-timing-function:cubic-bezier(.2,.6,.4,1)}10%{opacity:1}58%{opacity:.95}66%,100%{opacity:0;transform:translateX(10%)}}
-@keyframes go-soap-far{0%,8%{opacity:0;transform:translateX(-18px);animation-timing-function:cubic-bezier(.2,.6,.4,1)}10%{opacity:1}58%{opacity:.95}66%,100%{opacity:0;transform:translateX(42%)}}
-@keyframes go-soap-farther{0%,8%{opacity:0;transform:translateX(-18px);animation-timing-function:cubic-bezier(.2,.6,.4,1)}10%{opacity:1}58%{opacity:.95}66%,100%{opacity:0;transform:translateX(72%)}}
-.go-soap>b{animation:go-soap-up 5.6s linear var(--d,0s) infinite}
-@keyframes go-soap-up{0%,8%{transform:translateY(42px) scale(.4);animation-timing-function:ease-out}22%{transform:translateY(60px);animation-timing-function:ease-in-out}66%,100%{transform:translateY(-14px)}}
-.go-soap.n4{animation-name:go-soap-home}
-.go-soap.n4>b{animation-name:go-soap-home-up}
-@keyframes go-soap-home{0%,26%{opacity:0;transform:translateX(-18px)}28%{opacity:1}42%{opacity:1;transform:translateX(calc(100% + 14px))}42.1%,100%{opacity:0;transform:translateX(calc(100% + 14px))}}
-@keyframes go-soap-home-up{0%,26%{transform:translateY(42px) scale(.4);animation-timing-function:ease-out}34%{transform:translateY(13px) scale(1);animation-timing-function:ease-in}42%,100%{transform:translateY(31px) scale(1.05)}}
-.ai-end>.at-soap{top:50%;left:6.5px;margin:-10px;animation:at-soap 5.6s ease-in-out var(--d,0s) infinite}
-@keyframes at-soap{0%,41.9%{opacity:0;transform:scale(1.05)}42%{opacity:1;transform:scale(1.05)}45%{transform:scale(1.25,1.1)}48%{transform:scale(1.15)}66%{transform:translateY(-15px) scale(1.2)}67.9%{opacity:1;transform:translateY(-16px) scale(1.25)}70%,100%{opacity:0;transform:translateY(-16px) scale(1.8)}}
 [data-pose="bubble"] .ai-check{animation:state-carried 5.6s ease-in-out var(--d,0s) infinite}
 @keyframes state-carried{0%,43%{transform:none}48%{transform:scale(.86)}57%{transform:translateY(-7px) scale(.86) rotate(-10deg)}67.9%{transform:translateY(-16px) scale(.86) rotate(10deg);animation-timing-function:ease-in}74%{transform:translateY(1px) scale(1.12,.86);animation-timing-function:ease-out}78%{transform:translateY(-5px);animation-timing-function:ease-in}82%{transform:scale(1.06,.94)}86%,100%{transform:none}}
 
-/* The end of a session: the check is thrown once, then the robot turns a somersault and jumps. */
+/* At the end, throw the check once and jump for joy. */
 .robot .robot-heave{transform-origin:50% 100%;animation:robot-heave .8s ease-in-out both}
 @keyframes robot-heave{0%{transform:none}48%{transform:rotate(-7deg) scale(1.04,.9)}66%{transform:rotate(7deg) translateY(-3px) scale(.98,1.05)}100%{transform:none}}
-.robot-jump{animation:robot-flip .7s cubic-bezier(.4,0,.4,1) both,robot-jump .42s cubic-bezier(.3,0,.5,1) .7s infinite alternate}
-@keyframes robot-flip{0%{transform:none}50%{transform:translateY(-8px) rotate(190deg)}100%{transform:translateY(1px) rotate(360deg)}}
+.robot-jump{animation:robot-jump .42s cubic-bezier(.3,0,.5,1) infinite alternate}
 @keyframes robot-jump{from{transform:translateY(1px)}to{transform:translateY(-8px)}}
 .ai-thrown{display:grid;place-items:center;border-radius:50%;background:#12a673;box-shadow:0 3px 10px rgb(18 120 84/45%)}
 @media (prefers-reduced-motion: reduce) {
   :is(#show-ai-overview, .ai-overview) *, .ai-overview *::before, .ai-overview *::after { animation: none !important; }
   .ai-lane, .ai-end { display: none; }
 }
+
+.hand-props{position:absolute;inset:0;z-index:3;pointer-events:none;display:block}
+.hand-props svg{position:absolute;inset:0;display:block;overflow:visible}
+.hand-props svg *{transform-origin:0 0;transform-box:view-box}
+.ai-row:is(.awaiting-robot,.is-airborne) .hand-props{visibility:hidden}
+.crew-coffee img{height:300%;width:1000%;animation-name:crew-grip;animation-timing-function:step-end}
+.quadruped .crew-coffee img{height:100%;width:1200%;animation-name:crew-frames;animation-timing-function:steps(12)}
+@media (prefers-reduced-motion:reduce){.hand-props{display:none}}
+@keyframes crew-grip{
+0%{transform:translate(0%,0.0000000%)}
+4%{transform:translate(-10%,0.0000000%)}
+6%{transform:translate(-20%,0.0000000%)}
+8%{transform:translate(-30%,0.0000000%)}
+10%{transform:translate(-40%,0.0000000%)}
+12%{transform:translate(-50%,0.0000000%)}
+14%{transform:translate(-60%,0.0000000%)}
+16%{transform:translate(-70%,0.0000000%)}
+18%{transform:translate(-80%,0.0000000%)}
+20%{transform:translate(-90%,0.0000000%)}
+22%{transform:translate(0%,-33.3333333%)}
+24.5%{transform:translate(-10%,-33.3333333%)}
+27%{transform:translate(-20%,-33.3333333%)}
+29%{transform:translate(-30%,-33.3333333%)}
+31%{transform:translate(-40%,-33.3333333%)}
+33%{transform:translate(-50%,-33.3333333%)}
+35%{transform:translate(-60%,-33.3333333%)}
+37%{transform:translate(-70%,-33.3333333%)}
+39%{transform:translate(-80%,-33.3333333%)}
+41%{transform:translate(-90%,-33.3333333%)}
+43%{transform:translate(0%,-66.6666667%)}
+45%{transform:translate(-10%,-66.6666667%)}
+48%{transform:translate(-20%,-66.6666667%)}
+51%{transform:translate(-30%,-66.6666667%)}
+57%{transform:translate(-40%,-66.6666667%)}
+66%{transform:translate(-50%,-66.6666667%)}
+76%{transform:translate(-60%,-66.6666667%)}
+85%{transform:translate(-70%,-66.6666667%)}
+92%{transform:translate(-80%,-66.6666667%)}
+96%{transform:translate(-90%,-66.6666667%)}
+}
+
+.ai-scene .robot-swing { translate: -3px -2px; }
+.ai-row:has(.ai-robot .quadruped) { --robot-y: -35px; }
+.ai-robot .robot-wave { stroke-opacity: .58; }
+.ai-robot .robot-shadow { inset: 84% 17% 3%; opacity: .74; }
+.ai-row .quadruped .robot-shadow { inset: 87% 17% 0%; }
+.ai-robot .model-panda .crew-music { transform: translateX(-3px); }
+.ai-robot .model-ox .crew-music { transform: scale(1.05) translate(-3%,2%); }
+.ai-row[data-pose="music"] .model-ox .robot-shadow { inset: 82% 16% 4%; }
+.ai-row[data-pose="music"] .model-fox .robot-shadow { inset: 78% 16% 8%; }
+@media (max-width: 379px) {
+  .ai-sky { padding-inline: 1px; }
+  .ai-count strong { min-width: 42px; font-size: 34px; }
+  .ai-card { padding-right: 10px; grid-template-columns: 107px minmax(0,1fr) auto; gap: 8px; }
+  .ai-text strong { font-size: 15px; }
+}
+.turn-strip { display: block; top: var(--robot-y); left: -9px; width: var(--robot-size); height: var(--robot-size); position: absolute; z-index: 1; pointer-events: none; overflow: hidden; transform-origin: 0 0; }
+.turn-strip img { display: block; max-width: none; height: 100%; pointer-events: none; }
+.ai-row[data-bridge] .ai-robot .crew-strip, .ai-row.is-airborne .turn-strip { visibility: hidden; }
+.ai-row[data-bridge] :is(.ai-robot,.ai-lane,.ai-state) *, .ai-row[data-bridge] .ai-robot::before { animation-play-state: paused !important; }
+.ai-row[data-bridge] .ai-robot::before { opacity: 0; transition: opacity .22s; }
+.ai-row[data-pose=portal] .ai-text { animation: crew-hello 3.2s ease-in-out var(--d,0s) infinite; }
+@keyframes crew-hello { 0%,12%,22%,33%,45%,100% { transform: none; } 16%,27%,38% { transform: translateX(2px); } }
+.ai-row[data-bridge] .ai-text, .ai-row.is-airborne .ai-text { animation: none; }

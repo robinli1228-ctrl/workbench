@@ -32,21 +32,42 @@ test('the phone shows the overview in place of the remote desktop, and nothing i
   assert.match(css, /body:not\(\[data-mobile-panel="projects"\]\), body:has\(> #ai-overview\[open\]\)\) #show-ai-overview \* \{ animation: none !important; \}/, 'the entry is still while out of sight');
 });
 
-test('the animations move and fade only, so the browser does not paint the page for every frame', async () => {
+test('the overview CSS moves and fades cards and strips without layout on every frame', async () => {
   const css = await read('public/styles.css'), block = css.slice(css.indexOf('#show-ai-overview { display: none; }')), frames = [...block.matchAll(/@keyframes [\w-]+\s*\{((?:[^{}]*\{[^{}]*\})*)\s*\}/g)];
   assert.ok(frames.length > 15);
   for (const [whole, body] of frames) for (const [, rules] of body.matchAll(/\{([^{}]*)\}/g)) for (const rule of rules.split(';').filter(r => r.trim())) assert.match(rule.trim(), /^(transform|opacity|animation-timing-function):/, whole.slice(0, 80));
 });
 
 test('every robot reaches the state of its row, and the state answers on the same clock', async () => {
-  const { WORKING, RESTING, lane, end, robot, robotColors } = await import('../public/ai-robots.js'), css = await read('public/styles.css');
+  const { WORKING, RESTING, lane, end, robot, robotColors, attachProps } = await import('../public/ai-robots.js'), css = await read('public/styles.css');
   const colors = new Set([...robotColors().matchAll(/ id="([\w-]+)"/g)].map(m => m[1])), seconds = pattern => [...css.matchAll(new RegExp(`${pattern}[^{}]*\\{[^}]*animation:[\\w-]+ ([\\d.]+)s`, 'g'))].map(m => Number(m[1]));
   for (const pose of [...WORKING, ...RESTING, 'ask', 'throw', 'cheer', 'moon']) for (const tone of ['bench', 'codex', 'buddy']) {
     const drawn = robot(pose, tone) + lane(pose) + end(pose, tone); assert.doesNotMatch(drawn, /undefined|NaN/, pose);
     for (const [, id] of drawn.matchAll(/url\(#([\w-]+)\)/g)) assert.ok(colors.has(id), `${pose}: ${id}`);
   }
   for (const pose of [...WORKING, ...RESTING, 'ask']) {
-    const sent = /class="((?:go|at)-\w+)/.exec(lane(pose) + end(pose, 'codex'))?.[1]; assert.ok(sent, pose);
+    const sent = /class="((?:go|at)-\w+)/.exec(lane(pose) + end(pose, 'codex'))?.[1];
+    // The hand, the far end and the prop now share one SVG for these three poses.
+    if (['coffee', 'fish', 'bubble'].includes(pose)) {
+      const slot = { getBoundingClientRect: () => ({ left: 240, y: 0, height: 32 }) };
+      for (const model of ['panda', 'hare', 'human', 'ox', 'fox']) {
+        const gear = { querySelectorAll() {
+          return [...this.innerHTML.matchAll(/data-motion="([^"]+)"/g)].map(([, motion]) => ({
+            dataset: { motion }, animate: (frames, options) => ({ frames, ...options })
+          }));
+        } };
+        const effects = attachProps({ model, pose, gear, node: { ...slot, querySelector: () => slot },
+          robot: { querySelector: () => ({ getAnimations: () => [] }) } });
+        const answers = seconds(`\\[data-pose="${pose}"\\] \\.ai-check`);
+        assert.ok(answers.length && effects.length, pose);
+        for (const effect of effects) {
+          assert.equal(effect.duration, answers[0] * 1000, pose);
+          assert.doesNotMatch(JSON.stringify(effect.frames), /undefined|NaN/, model + ' ' + pose);
+        }
+      }
+      continue;
+    }
+    assert.ok(sent, pose);
     const way = seconds(`\\.${sent}\\b`)[0], answers = seconds(`\\[data-pose="${pose}"\\] \\.ai-(?:mark|check|word)`);
     assert.ok(way && answers.length, `${pose}: the state moves`);
     for (const each of answers) assert.ok([way / each, each / way].some(n => Math.abs(n - Math.round(n)) < 0.001), `${pose}: ${way} s and ${each} s keep together`);

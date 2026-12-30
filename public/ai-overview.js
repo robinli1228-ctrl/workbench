@@ -40,16 +40,18 @@ const BOLT = '<path d="M4 13l5.4 5.4L20 6.5" pathLength="1"/>';
 export function createAiOverview({ api, getData, agentIcon, onError = () => {}, button = document.querySelector('#show-ai-overview') }) {
   let dialog = null, robots = null, open = false, timer = 0, ticker = 0, signature = '', skew = 0, asking = null, again = false, latest = null, playing = null, shown = false, lost = false;
   const rows = new Map(), $ = selector => dialog.querySelector(selector);
-  const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const motionPreference = matchMedia('(prefers-reduced-motion: reduce)');
+  const calm = () => motionPreference.matches;
   const move = (target, frames, options) => target.animate(frames, { easing: 'cubic-bezier(.22,1,.36,1)', ...options, duration: calm() ? 1 : options.duration });
 
   const chanceInterval = 12000, stuntChance = .18;
   // Keep the lane clock and the sprite together. Don't decode a strip until the card is visible.
+  const cards = new WeakMap();
   let observer, flight = null, nextChance = 0, lastScroll = 0;
   function loadStrips(node) {
     if (!open || document.hidden || !node.classList.contains('in-view')) return;
     for (const image of node.querySelectorAll('img[data-strip]:not([src])')) {
-      // A slow first download must not send a ball or a footprint across an empty card.
+      // A slow first download must not send a footprint across an empty card.
       if (image.closest('.ai-robot')) node.classList.add('awaiting-robot');
       image.src = image.dataset.strip;
     }
@@ -61,6 +63,7 @@ export function createAiOverview({ api, getData, agentIcon, onError = () => {}, 
   function visibility() {
     if (!open) return;
     dialog.classList.toggle('is-background', document.hidden);
+    for (const row of rows.values()) syncMotion(row);
     if (document.hidden) { land(); return; }
     nextChance = performance.now() + chanceInterval;
     for (const node of dialog.querySelectorAll('.in-view')) loadStrips(node);
@@ -90,14 +93,14 @@ export function createAiOverview({ api, getData, agentIcon, onError = () => {}, 
       offset, transform: `translate(${x}px,${y}px) scale(${scale})`, easing
     });
     return move(layer, [
-      rest, at(.12, -4, 0, .96, 'ease-in'), at(.20, 23, 3, .47),
-      at(.4375, distance, 3, .47), at(.47, distance, 0, .49, 'ease-out'),
-      at(.57, distance - 12, 3, .47, 'ease-in'), at(.65, distance - 30, 3, .47),
-      at(.85, 23, 3, .47, 'ease-out'), at(.96, 0, 0, 1.03), rest
+      rest, at(.12, -4, 0, .96, 'ease-in'), at(.20, 23, 10, .42),
+      at(.4375, distance, 10, .42), at(.47, distance, 9, .44, 'ease-out'),
+      at(.57, distance - 12, 10, .42, 'ease-in'), at(.65, distance - 30, 10, .42),
+      at(.85, 23, 10, .42, 'ease-out'), at(.96, 0, 0, 1.03), rest
     ], options);
   }
   // Both occasional actions share a single layer and the same scroll, visibility and cancellation guards.
-  async function stunt(row, action = 'leap') {
+  async function stunt(row, action) {
     if (!open || flight || calm() || document.hidden || row.item.state !== 'running') return;
     const layer = el('span', 'crew-flight');
     layer.innerHTML = robots.strip(action, row.model);
@@ -118,8 +121,8 @@ export function createAiOverview({ api, getData, agentIcon, onError = () => {}, 
       current.animation = action === 'charge' ? charge(current, bounds) : move(layer, [
         { transform: 'none' },
         { transform: 'translateY(2px) scale(1.04,.91)', offset: .15, easing: 'ease-out' },
-        { transform: `translate(1px,-${rise}px) rotate(-3deg) scale(1.03)`, offset: .43 },
-        { transform: `translate(-2px,-${rise - 3}px) rotate(3deg) scale(1.02)`, offset: .60, easing: 'ease-in' },
+        { transform: `translate(3px,-${rise}px) rotate(-3deg) scale(1.03)`, offset: .43 },
+        { transform: `translate(-1px,-${rise - 3}px) rotate(3deg) scale(1.02)`, offset: .60, easing: 'ease-in' },
         { transform: 'translateY(2px) scale(1.06,.90)', offset: .81, easing: 'ease-out' },
         { transform: 'none' }
       ], { duration: 1500, easing: 'linear' });
@@ -133,11 +136,11 @@ export function createAiOverview({ api, getData, agentIcon, onError = () => {}, 
     if (now < nextChance || document.hidden) return;
     nextChance = now + chanceInterval;
     if (playing || flight || calm() || now - lastScroll < 1500 || Math.random() >= stuntChance) return;
-    const ready = [...rows.values()].filter(row => row.item.state === 'running' && row.node.classList.contains('in-view')
+    const ready = [...rows.values()].filter(row => !row.bridge && row.item.state === 'running' && row.node.classList.contains('in-view')
       && row.robot.querySelector('img')?.naturalWidth);
     if (!ready.length) return;
     const row = ready[Math.floor(Math.random() * ready.length)];
-    void stunt(row, row.model === 'ox' && Math.random() < .5 ? 'charge' : 'leap');
+    row.stunt = row.model === 'ox' && Math.random() < .5 ? 'charge' : 'leap';
   }
 
   function renderEntry() {
@@ -169,7 +172,8 @@ export function createAiOverview({ api, getData, agentIcon, onError = () => {}, 
       const image = event.target;
       if (!image.matches?.('img[data-strip]')) return;
       image.closest('.crew-strip').classList.remove('unavailable');
-      image.closest('.ai-robot')?.closest('.ai-row').classList.remove('awaiting-robot');
+      const row = cards.get(image.closest('.ai-robot')?.closest('.ai-row'));
+      if (row) { row.node.classList.remove('awaiting-robot'); syncMotion(row); }
     }, true);
     document.body.append(dialog);
     matchMedia(WIDE).addEventListener('change', event => { if (event.matches && open) close(); });
@@ -177,12 +181,26 @@ export function createAiOverview({ api, getData, agentIcon, onError = () => {}, 
       for (const { target, isIntersecting } of entries) {
         target.classList.toggle('in-view', isIntersecting);
         if (isIntersecting) loadStrips(target);
+        const row = cards.get(target);
+        if (row) syncMotion(row);
       }
     }, { root: dialog });
     watch($('.ai-sky'));
+    let lastWidth = 0;
+    new ResizeObserver(([entry]) => {
+      const width = entry.contentRect.width;
+      if (!width || width === lastWidth) return;
+      if (lastWidth) for (const row of rows.values()) {
+        if (row.props?.length) { clearBridge(row); row.next = null; detachProps(row); syncMotion(row); }
+      }
+      lastWidth = width;
+    }).observe($('.ai-rows'));
     window.addEventListener('resize', land);
     dialog.addEventListener('scroll', () => { lastScroll = performance.now(); land(); }, { passive: true });
-    matchMedia('(prefers-reduced-motion: reduce)').addEventListener('change', land);
+    motionPreference.addEventListener('change', () => {
+      land();
+      for (const row of rows.values()) { clearBridge(row); setLoop(row); syncMotion(row); }
+    });
     document.addEventListener('visibilitychange', () => { visibility(); if (open && !document.hidden) void load(); });
   }
 
@@ -205,6 +223,7 @@ export function createAiOverview({ api, getData, agentIcon, onError = () => {}, 
   function close() {
     if (!open) return; open = false; clearInterval(timer); clearInterval(ticker); land();
     if (!dialog) return;
+    for (const row of rows.values()) { clearBridge(row); syncMotion(row); }
     const shrinking = grow(false); // Opened again meanwhile (the browser may close a dialog by itself): then it stays.
     const over = () => {
       if (open) return;
@@ -225,7 +244,7 @@ export function createAiOverview({ api, getData, agentIcon, onError = () => {}, 
   async function load() {
     // One question at a time; a change that comes meanwhile asks once more afterwards.
     if (asking) { again = true; return asking; }
-    asking = api('/api/ai-overview').then(view => { skew = Date.parse(view.now) - Date.now() || 0; latest = view; if (lost) { lost = false; devices(); } if (!playing) playing = play().finally(() => { playing = null; }); },
+    asking = api('/api/ai-overview').then(view => { if (!open) return; skew = Date.parse(view.now) - Date.now() || 0; latest = view; if (lost) { lost = false; devices(); } if (!playing) playing = play().finally(() => { playing = null; }); },
       error => { if (!shown) return empty(t('Load failed: {v}', { v: error.message })); lost = true; devices(); }).finally(() => { asking = null; if (again) { again = false; if (open) void load(); } });
     return asking;
   }
@@ -235,9 +254,90 @@ export function createAiOverview({ api, getData, agentIcon, onError = () => {}, 
   const put = (node, text) => { if (node.textContent !== text) node.textContent = text; };
   /** Once a second while the page is open and on screen: the clock in the top line and the times in the rows. */
   function times() { if (document.hidden) return; const now = new Date(); put($('.ai-devices time span'), dayText(now)); put($('.ai-devices time b'), hourText(now)); for (const row of rows.values()) time(row); }
+  // Count the choreography, not the faster flame or jet pack strip. Only visible cycles count.
+  const cycleClock = { type: 'crew-frames', portal: 'crew-pat', rocket: 'robot-lift', ask: 'crew-knock',
+    sleep: 'crew-frames', coffee: 'crew-frames', music: 'robot-dance', fish: 'crew-frames', bubble: 'crew-frames' };
+  const roll = values => values[Math.floor(Math.random() * values.length)];
+  const deck = row => row.item.state === 'waiting' ? ['ask', 'portal'] : busy(row.item) ? robots.WORKING : robots.resting(row.model);
+  const visible = row => open && !document.hidden && row.node.classList.contains('in-view') && !calm();
+  function setLoop(row) {
+    row.round = 1; row.rounds = roll([2, 3]); row.next = null;
+  }
+  function finishedCycle(row, event) {
+    const clock = row.pose === 'coffee' && !robots.quadruped(row.model) ? 'crew-grip' : cycleClock[row.pose];
+    if (event.animationName !== clock || row.bridge || !visible(row)) return;
+    if (row.next?.failed) setLoop(row);
+    if (row.round < row.rounds) row.round++;
+    else if (row.next?.images) { void changeAction(row, row.next); return; }
+    if (row.round === row.rounds && !row.next) row.next = robots.prepare(row, roll(deck(row)));
+  }
+
+  function detachProps(row) {
+    if (!row.props) return;
+    for (const effect of row.props) effect.cancel();
+    row.props = null;
+    row.gear.replaceChildren();
+  }
+  /** The sprite uses CSS pause rules. Keep only visible, loaded rows' prop tracks in memory. */
+  function syncMotion(row) {
+    const active = visible(row);
+    if (row.bridge) {
+      for (const effect of row.bridge.effects) {
+        if (!active && effect.playState === 'running') effect.pause();
+        else if (active && effect.playState === 'paused') effect.play();
+      }
+    } else if (!active) {
+      row.next = null; row.stunt = null; detachProps(row);
+    } else if (!row.props && !row.node.classList.contains('awaiting-robot')) {
+      row.props = robots.attachProps(row);
+    }
+  }
+  function clearBridge(row) {
+    if (!row.bridge) return;
+    for (const effect of row.bridge.effects) effect.cancel();
+    row.bridge.layer.remove(); row.bridge = null;
+    delete row.node.dataset.bridge;
+    row.node.dataset.pose = row.pose;
+  }
+  /** Return to the same standing pose and breathe before each new action, including consecutive repeats. */
+  async function changeAction(row, plan) {
+    const bridge = row.bridge = { layer: el('span', 'turn-strip'), effects: [] };
+    const [out, ready, into] = plan.images;
+    for (const effect of row.props || []) { effect.pause(); effect.currentTime = 0; }
+    try {
+      const { stage, alignment, neutral } = robots.transition(row, () => visible(row));
+      await stage('out', out, 9, 480, alignment(), neutral, true);
+      if (row.bridge !== bridge) return;
+      row.node.removeAttribute('data-pose');
+      await stage('ready', ready, 12, 780, neutral, neutral);
+      if (row.bridge !== bridge) return;
+      if (row.stunt && row.item.state === 'running' && visible(row)) {
+        await stunt(row, row.stunt);
+        if (row.bridge !== bridge) return;
+      }
+      row.stunt = null;
+      pose(row, plan.to, true);
+      row.props = robots.attachProps(row);
+      for (const effect of row.props) { effect.pause(); effect.currentTime = 0; }
+      await stage('in', into, 9, 480, neutral, alignment());
+    } catch (error) {
+      if (error.name !== 'AbortError') console.warn('Robot transition failed', error.name);
+    } finally {
+      if (row.bridge === bridge) {
+        clearBridge(row); setLoop(row);
+        for (const effect of row.props || []) effect.play();
+        syncMotion(row);
+      }
+    }
+  }
+
   /** Robot, lane and state start together, so what the robot sends arrives when the state moves. */
-  function pose(row, name) {
-    if (row.pose === name) return;
+  function pose(row, name, entering=false) {
+    if (!entering) {
+      clearBridge(row); row.stunt = null;
+      if (row.pose === name) return;
+    }
+    detachProps(row);
     if (flight?.row === row) land();
     row.pose = name;
     const tone = row.item.app === 'workbench' ? 'bench' : row.item.app === 'workbuddy' ? 'buddy' : 'codex';
@@ -246,11 +346,12 @@ export function createAiOverview({ api, getData, agentIcon, onError = () => {}, 
     row.end.innerHTML = robots.end(name, tone, row.model);
     row.node.dataset.pose = name;
     loadStrips(row.node);
+    if (!entering) setLoop(row);
   }
   /** What the robot does now. Of the poses that fit, the one fewest others have, so a list of eight is not all sleepers. */
   function settle(row) {
     if (row.item.state === 'waiting') return pose(row, 'ask');
-    const fits = busy(row.item) ? robots.WORKING : robots.RESTING, used = name => [...rows.values()].filter(other => other !== row && other.pose === name).length, first = number(row.item.id) % fits.length;
+    const fits = deck(row), used = name => [...rows.values()].filter(other => other !== row && other.pose === name).length, first = number(row.item.id) % fits.length;
     pose(row, [...fits.slice(first), ...fits.slice(0, first)].reduce((best, name) => used(name) < used(best) ? name : best));
   }
   function icon(app) {
@@ -273,7 +374,10 @@ export function createAiOverview({ api, getData, agentIcon, onError = () => {}, 
     const node = el('div', 'ai-row'); node.setAttribute('role', 'listitem');
     node.innerHTML = `<span class="ai-robot"></span><div class="ai-frame"><div class="ai-card"><div class="ai-text"><strong translate="no"></strong><small><span class="ai-where" translate="no"></span></small></div><div class="ai-lane" translate="no" aria-hidden="true"></div><div class="ai-state"><span class="ai-spot"><span class="ai-mark"><i class="ai-hit"></i><svg class="ai-check" viewBox="0 0 24 24" aria-hidden="true">${BOLT}</svg><span class="ai-word"></span></span><span class="ai-end" translate="no" aria-hidden="true"></span></span><small></small></div><div class="ai-sweep"></div></div></div>`;
     const row = { node, model: robots.robotFor(item.id), robot: node.querySelector('.ai-robot'), lane: node.querySelector('.ai-lane'), end: node.querySelector('.ai-end'), mark: node.querySelector('.ai-mark'), title: node.querySelector('.ai-text strong'), where: node.querySelector('.ai-where'), state: node.querySelector('.ai-word'), time: node.querySelector('.ai-state small') };
-    row.where.before(icon(item.app)); node.style.setProperty('--d', `-${number(item.id) % 60 / 10}s`); rows.set(item.id, row); paint(row, item); settle(row); watch(node); return row;
+    row.gear = el('span', 'hand-props'); row.gear.setAttribute('aria-hidden','true'); node.append(row.gear);
+    cards.set(node, row);
+    row.robot.addEventListener('animationiteration', event => finishedCycle(row, event));
+    row.where.before(icon(item.app)); rows.set(item.id, row); paint(row, item); settle(row); watch(node); return row;
   }
 
   function count(which, value) {
@@ -284,7 +388,7 @@ export function createAiOverview({ api, getData, agentIcon, onError = () => {}, 
   }
   function working(n) {
     count('running', n);
-    const scene = $('[data-count="running"] .ai-scene'), name = n ? 'type' : 'coffee';
+    const scene = $('[data-count="running"] .ai-scene'), name = n ? 'type' : 'ready';
     if (scene.dataset.pose === name) return;
     scene.dataset.pose = name;
     scene.innerHTML = `${robots.robot(name, 'hero', 'ox')}<div class="ai-lane">${n ? robots.lane(name) : ''}</div>`;
@@ -297,7 +401,7 @@ export function createAiOverview({ api, getData, agentIcon, onError = () => {}, 
     const list = $('.ai-rows'), before = new Map([...rows.values()].map(row => [row, row.node.isConnected ? row.node.getBoundingClientRect().top : null])), top = list.getBoundingClientRect().top, wanted = new Set(items.map(item => item.id));
     for (const [id, row] of rows) if (!wanted.has(id)) {
       if (flight?.row === row) land();
-      observer?.unobserve(row.node);
+      clearBridge(row); detachProps(row); cards.delete(row.node); observer?.unobserve(row.node); row.node.classList.remove('in-view');
       rows.delete(id); if (!shown) { row.node.remove(); continue; }
       row.node.style.top = `${before.get(row) - top}px`; row.node.classList.add('is-leaving'); move(row.node, [{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'translateY(30px) scale(.94)' }], { duration: 480, fill: 'forwards' }).onfinish = () => row.node.remove();
     }
@@ -334,7 +438,7 @@ export function createAiOverview({ api, getData, agentIcon, onError = () => {}, 
   async function cheer(row, item) {
     const done = () => { paint(row, item); pose(row, 'cheer'); }; if (calm()) return done();
     pose(row, 'throw');
-    const [x, y] = middle(row.robot), [u, v] = middle(row.mark), origin = robots.quadruped(row.model) ? [x + 36, y + 3] : [x + 25, y - 4], check = el('i', 'ai-thrown'), at = (dx, dy, rest) => ({ transform: `translate(${dx}px,${dy}px) ${rest}` });
+    const [x, y] = middle(row.robot), [u, v] = middle(row.mark), origin = robots.quadruped(row.model) ? [x + 43, y + 4] : [x + 30, y - 5], check = el('i', 'ai-thrown'), at = (dx, dy, rest) => ({ transform: `translate(${dx}px,${dy}px) ${rest}` });
     check.innerHTML = `<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="#fff" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round">${BOLT}</svg>`;
     check.style.cssText = `left:${origin[0] - 13}px;top:${origin[1] - 13}px;width:26px;height:26px`; $('.ai-sparks').append(check);
     const way = Array.from({ length: 11 }, (_, k) => ({ ...at((u - origin[0]) * k / 10, (v - origin[1]) * k / 10 - 30 * Math.sin(k / 10 * Math.PI), `rotate(${72 * k}deg) scale(${1.15 - k * .03})`), offset: .55 + k * .045 }));
