@@ -50,13 +50,13 @@ export function timedRuns(db, run) {
 /** Whether the user added words of their own to one of these turns while it ran. */
 export const joinedByUser = (db, projectId, ids) => db.listProject('tasks', projectId).some(task => ids.includes(task.mergedIntoRunId) && !task.scheduledJobId);
 
-/** The messages people (or their scheduled tasks) sent that a turn goes back to, nearest first, through the platform's own links. */
-export function* origins(db, record) {
+/** The instruction of the user a turn goes back to, through the platform's own links; null for work nobody asked for here. */
+export function originOf(db, record) {
   const pending = [record], seen = new Set();
   const follow = (kind, id) => { if (id && !seen.has(`${kind}:${id}`)) { seen.add(`${kind}:${id}`); pending.push(db.get(kind, id)); } };
   while (pending.length) {
     const item = pending.shift(); if (!item) continue;
-    if (item.sender === 'human') { yield item; if (!item.scheduledJobId) continue; }
+    if (item.sender === 'human' && !item.scheduledJobId) return item.guest ? null : item;
     follow('roomMessages', item.sourceMessageId);
     // A turn continued after its quota came back belongs to the instruction it was stopped in.
     if (item.scheduledJobId && item.sender) follow('runs', continuedRun(db, item));
@@ -67,31 +67,34 @@ export function* origins(db, record) {
     follow('tasks', item.taskId); follow('tasks', item.rootTaskId); follow('runs', item.runId); follow('runs', item.sourceRunId);
     for (const id of (item.proactiveFollowup?.messageIds || []).toReversed()) follow('roomMessages', id);
   }
-}
-/** The instruction of the user a turn goes back to; null for work nobody asked for here. */
-export function originOf(db, record) {
-  for (const item of origins(db, record)) if (!item.scheduledJobId) return item.guest ? null : item;
   return null;
 }
+
 /**
- * Whether a share-link guest is behind a turn: asked for it, wrote to it while it ran, set the timer that started it, or the
- * same is true of the turn that called for it or that it carries on. Quoting a guest's turn does not make the work theirs.
+ * Whether a share-link guest is behind a turn. Every link is walked, since a guest's words reach a turn in several ways: they
+ * asked for it, wrote to it while it ran or waited in its batch, or set the timer that started it; or that is true of a turn that
+ * called for this one, corrected it, or that it carries on. What a person wrote is the end of a chain, and quoting a guest's
+ * turn (`sourceRunId` of a task or run) does not make the work theirs.
  */
 export function guestTurn(db, run) {
-  const runs = [run], seen = new Set(), human = message => message?.sender === 'human' && !message.scheduledJobId;
-  const joined = (index, path, id) => db.db.prepare(`SELECT id FROM records INDEXED BY ${index} WHERE kind='tasks' AND json_extract(data,'${path}')=?`).all(id).map(row => db.get('tasks', row.id));
+  const pending = [], seen = new Set();
+  const follow = (kind, ...ids) => { for (const id of ids) if (id && !seen.has(`${kind}:${id}`)) { seen.add(`${kind}:${id}`); const item = db.get(kind, id); if (item) pending.push([kind, item]); } };
+  const joined = (index, path, id) => db.db.prepare(`SELECT id FROM records INDEXED BY ${index} WHERE kind='tasks' AND json_extract(data,'${path}')=?`).all(id).map(row => row.id);
   const timer = message => db.get('scheduledJobs', message.scheduledJobId) || db.listProject('scheduledOccurrences', message.projectId).find(item => item.messageId === message.id);
-  while (runs.length) {
-    const item = runs.shift(); if (!item || seen.has(item.id)) continue; seen.add(item.id);
-    for (const record of [item, ...joined('records_task_supplement', '$.supplementing.runId', item.id), ...joined('records_task_merged', '$.mergedIntoRunId', item.id)]) {
-      const source = db.get('roomMessages', record.sourceMessageId || '');
-      for (const message of human(source) ? [source] : origins(db, record)) {
-        if (message.guest || message.scheduledJobId && timer(message)?.guest) return true;
-        if (message.scheduledJobId) runs.push(db.get('runs', continuedRun(db, message) || ''));
-      }
+  pending.push(['runs', run]); seen.add(`runs:${run.id}`);
+  while (pending.length) {
+    const [kind, item] = pending.shift();
+    if (kind === 'roomMessages') {
+      if (item.guest || item.scheduledJobId && timer(item)?.guest) return true;
+      if (item.scheduledJobId) follow('runs', continuedRun(db, item));
+      if (item.sender === 'human') continue;
+      follow('runs', item.runId, item.source?.runId); follow('coordinationRequests', db.get('resultReceipts', item.source?.receiptId || '')?.requestId);
     }
-    const request = db.get('coordinationRequests', item.requestId || '');
-    runs.push(db.get('runs', item.continuationRunId || ''), db.get('runs', request?.sourceRunId || ''));
+    if (kind === 'runs') follow('tasks', ...joined('records_task_supplement', '$.supplementing.runId', item.id), ...joined('records_task_merged', '$.mergedIntoRunId', item.id));
+    if (kind === 'coordinationRequests') follow('runs', item.sourceRunId, item.currentRunId);
+    follow('roomMessages', item.sourceMessageId, String(item.taskStart?.anchorMessageId || '').split(':tasks:')[0], ...(item.proactiveFollowup?.messageIds || []), ...(db.get('sessionBatches', item.collaborationBatchId || '')?.messageIds || []));
+    follow('coordinationRequests', item.requestId, item.continuationOf, item.parentRequestId, item.transferredFrom, item.reassignedFrom);
+    follow('tasks', item.taskId, item.rootTaskId); follow('runs', item.continuationRunId, item.proactiveFollowup?.runId);
   }
   return false;
 }

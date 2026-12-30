@@ -11,7 +11,12 @@ import { fileURLToPath } from 'node:url';
 import { Store } from '../src/store.mjs';
 import { CredentialStore } from '../src/hosting.mjs';
 import { McpClient, Plugins, parseMcpConfig, pluginLookup } from '../src/plugins.mjs';
-import { guestTurn, originOf } from '../src/assistant-matters.mjs';
+import { guestTurn } from '../src/assistant-matters.mjs';
+import { RoleCalls } from '../src/role-calls.mjs';
+import { RoleSteering, settleGroupSupplement } from '../src/role-steering.mjs';
+import { Rooms } from '../src/rooms.mjs';
+import { createAgentCalls } from '../src/agent-calls.mjs';
+import { reassignRequest } from '../src/session-queue.mjs';
 import { ScheduledJobs } from '../src/scheduled-jobs.mjs';
 import { freezeExecutionConfiguration } from '../src/execution-configuration.mjs';
 import { executionInstructionComponents, instructionDelivery } from '../src/run-input.mjs';
@@ -28,6 +33,7 @@ async function server(t, { mode = 'json', session = null } = {}) {
   const http = createServer(async (req, res) => {
     let raw = ''; for await (const chunk of req) raw += chunk;
     const message = JSON.parse(raw); state.seen.push({ method: message.method, params: message.params, headers: req.headers });
+    if (state.hold && message.method === 'tools/list') await state.hold;
     if (state.mode === 'redirect') { res.writeHead(302, { Location: 'http://127.0.0.1:1/' }); return res.end(); }
     if (req.headers.authorization !== `Bearer ${TOKEN}`) { res.writeHead(401); return res.end('no'); }
     if (state.session && message.method !== 'initialize' && req.headers['mcp-session-id'] !== state.session) { res.writeHead(404); return res.end(); }
@@ -161,6 +167,33 @@ test('editing keeps the configuration unless a new one is given; a failed check 
   await assert.rejects(plugins.save({ id, host: 'x' }), /as JSON/);
 }));
 
+test('an edit or a check that is still connecting neither brings back a deleted plugin nor undoes a newer configuration', t => runWithLanguage('en', async () => {
+  const { db, folder, plugins } = setup(t), fast = await server(t), slow = await server(t);
+  const held = () => { let release; slow.hold = new Promise(resolve => { release = resolve; }); return release; };
+  const reached = async count => { while (slow.seen.filter(item => item.method === 'tools/list').length < count) await new Promise(resolve => setTimeout(resolve, 5)); };
+  const { id } = await plugins.save({ config: fast.config() });
+  let release = held();
+  const edit = plugins.save({ id, config: slow.config() }); edit.catch(() => {});
+  await reached(1); await plugins.remove(id); release();
+  await assert.rejects(edit, /no longer exists/);
+  assert.deepEqual([db.list('plugins').length, readdirSync(folder), plugins.clients.size], [0, [], 0]);
+  // Two pages at once: an edit whose writing has begun is complete before the deletion starts.
+  const again = await plugins.save({ config: fast.config() });
+  await Promise.all([plugins.save({ id: again.id, purpose: 'words' }), plugins.remove(again.id)]);
+  assert.deepEqual([db.list('plugins').length, readdirSync(folder)], [0, []]);
+  // A check of the old server answers after a new configuration was saved, or after the plugin is gone.
+  slow.hold = null;
+  const old = await plugins.save({ config: slow.config() }), last = await plugins.save({ config: slow.config('last') });
+  slow.tools = TOOLS.slice(0, 1); release = held();
+  const lists = slow.seen.filter(item => item.method === 'tools/list').length, check = plugins.check(old.id), gone = plugins.check(last.id); gone.catch(() => {});
+  await reached(lists + 2); await plugins.save({ id: old.id, config: fast.config('moved') }); await plugins.remove(last.id); release();
+  const checked = await check;
+  assert.deepEqual([checked.name, checked.tools.length], ['moved', 2]);
+  assert.match((await plugins.call({ name: 'moved', tool: 'get', input: { ref: 'a' } })).text, /^found a/);
+  await assert.rejects(gone, /no longer exists/);
+  assert.deepEqual([db.list('plugins').map(plugin => plugin.name), readdirSync(folder).length], [['moved'], 1]);
+}));
+
 test('roles hear of plugins only while one is on; turning it off revokes the line in the same session', t => runWithLanguage('en', async () => {
   const { db, plugins } = setup(t), mcp = await server(t);
   db.put('projects', { id: 'p', name: 'Demo' });
@@ -194,7 +227,6 @@ test('work a share-link guest asked for is recognised through calls, joined mess
   message('mine'); message('theirs', { guest: true });
   const own = run('own', { sourceMessageId: 'mine' }), asked = run('asked', { sourceMessageId: 'theirs' });
   assert.deepEqual([guestTurn(db, own), guestTurn(db, asked)], [false, true]);
-  assert.equal(originOf(db, own).id, 'mine'); assert.equal(originOf(db, asked), null);
   db.put('coordinationRequests', { id: 'call', projectId: 'p', sourceRunId: 'asked', status: 'running' });
   assert.equal(guestTurn(db, run('called', { requestId: 'call' })), true, 'a role the guest’s role called');
   assert.equal(guestTurn(db, run('resumed', { sourceMessageId: 'mine', continuationRunId: 'called' })), true, 'the turn that carries on after a wait');
@@ -210,6 +242,47 @@ test('work a share-link guest asked for is recognised through calls, joined mess
     assert.equal(guestTurn(db, turn), guest);
     db.remove('scheduledJobs', job.id);
     assert.equal(guestTurn(db, turn), guest, 'also after a one-time timer is gone');
+  }
+});
+
+test('a guest’s words are followed into another role’s running turn, a batch, a reassigned call and a task handed back', () => {
+  for (const guest of [true, false]) {
+    const db = new Store(':memory:'), calls = new RoleCalls(db), rooms = new Rooms(db), steering = new RoleSteering(db, calls), at = '2026-01-01T00:00:00.000Z', common = { projectId: 'p', createdAt: at };
+    db.put('projects', { id: 'p', name: 'Demo', supervisorRoleId: 'lead' });
+    db.put('workspaces', { id: 'p:w', projectId: 'p', nodeId: 'w', localRoot: '/xxxxx' });
+    db.put('workers', { id: 'w', name: 'xxxxx', capabilities: { groupSupplement: 1 } });
+    for (const id of ['lead', 'builder', 'helper']) {
+      const roleSnapshot = db.put('roles', { id, projectId: 'p', nodeId: 'w', name: id, runtime: 'claude', model: 'm', mode: 'workspace-write', enabled: true, systemSupervisor: id === 'lead' });
+      if (id === 'helper') continue;
+      // The owner gave the lead and the builder separate work; both turns are running.
+      db.put('roomMessages', { ...common, id: `m-${id}`, sender: 'human', text: 'work', taskIds: [`t-${id}`] });
+      db.put('tasks', { ...common, id: `t-${id}`, origin: 'chat', roleId: id, roleSnapshot, prompt: 'work', sourceMessageId: `m-${id}`, status: 'in_progress', currentRunId: id });
+      db.put('runs', { ...common, id, taskId: `t-${id}`, roleId: id, roleSessionId: `s-${id}`, roleSnapshot, nodeId: 'w', sourceMessageId: `m-${id}`, status: 'running', lastSeq: 0 });
+      calls.adoptTask(`t-${id}`);
+    }
+    const run = id => db.get('runs', id), lead = run('lead');
+    db.put('roomMessages', { ...common, id: 'm-extra', sender: 'human', guest, text: 'update', taskIds: ['extra'] });
+    db.put('tasks', { ...common, id: 'extra', origin: 'chat', status: 'ready', roleId: 'lead', roleSnapshot: lead.roleSnapshot, prompt: 'update', sourceMessageId: 'm-extra' });
+    assert.ok(steering.supplement('p', 'extra').supplementing);
+    assert.equal(guestTurn(db, lead), guest, 'being added');
+    settleGroupSupplement(db, lead, 'supplement', { id: 'extra' });
+    assert.equal(guestTurn(db, lead), guest, 'added');
+    const wb = (role, requestId, kind) => createAgentCalls({ db, calls, rooms, steering, online: () => true }, lead, { role, requestId, kind, text: 'updated' }).requestId;
+    assert.equal(guestTurn(db, run('builder')), false, 'separate work is not touched');
+    const correction = db.get('coordinationRequests', wb('builder', 'correction', 'steer')).taskId;
+    assert.equal(db.get('tasks', correction).supplementing.runId, 'builder');
+    assert.equal(guestTurn(db, run('builder')), guest, 'the lead’s correction is being added to the builder’s turn');
+    settleGroupSupplement(db, run('builder'), 'supplement', { id: correction });
+    assert.equal(guestTurn(db, run('builder')), guest, 'the correction was added');
+    const turn = (id, more) => db.put('runs', { ...common, id, status: 'running', ...more }), started = (id, requestId) => { const request = calls.reconcile(requestId); return turn(id, { requestId, taskId: request.taskId, sourceMessageId: request.sourceMessageId }); };
+    wb('helper', 'given', 'direct');
+    assert.equal(guestTurn(db, started('moved', reassignRequest(db, calls, 'p', 'given', 'builder').id)), guest, 'a call moved to another role');
+    db.put('roomMessages', { ...common, id: 'm-back', sender: 'system', kind: 'task_return', text: 'x', source: { kind: 'task_return', runId: 'builder' } });
+    assert.equal(guestTurn(db, turn('back', { sourceMessageId: 'm-back' })), guest, 'a task handed back to its owner');
+    db.put('sessionBatches', { ...common, id: 'batch', messageIds: ['m-lead', 'm-extra'] });
+    assert.equal(guestTurn(db, turn('batched', { sourceMessageId: 'm-lead', collaborationBatchId: 'batch' })), guest, 'one of several messages answered together');
+    assert.equal(guestTurn(db, turn('quoting', { sourceMessageId: 'm-builder', sourceRunId: 'lead' })), false, 'the owner quotes that turn');
+    db.close();
   }
 });
 

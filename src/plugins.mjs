@@ -165,7 +165,7 @@ function resultText(result) {
 }
 
 export class Plugins {
-  constructor({ db, credentials, lookup, version = '0', now = () => new Date() }) { Object.assign(this, { db, credentials, lookup, version, now }); this.clients = new Map(); }
+  constructor({ db, credentials, lookup, version = '0', now = () => new Date() }) { Object.assign(this, { db, credentials, lookup, version, now }); this.clients = new Map(); this.writing = Promise.resolve(); }
 
   #all() { return this.db.list('plugins').sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt))); }
   #get(id) { const plugin = this.db.get('plugins', id); if (!plugin) throw new Error(tr('plugins.notFound')); return plugin; }
@@ -175,10 +175,18 @@ export class Plugins {
   async #client(plugin) {
     if (!this.clients.has(plugin.id)) {
       const saved = await this.credentials.get(credentialId(plugin.id));
+      this.#get(plugin.id);
       if (!saved?.url) throw new Error(tr('plugins.credentialMissing'));
-      this.clients.set(plugin.id, new McpClient(saved, { lookup: this.lookup, version: this.version }));
+      // Another request, or a new configuration, may have made one while the file was read.
+      if (!this.clients.has(plugin.id)) this.clients.set(plugin.id, new McpClient(saved, { lookup: this.lookup, version: this.version }));
     }
     return this.clients.get(plugin.id);
+  }
+  /** Saving and deleting change the record and its private file together, one after another: an edit that was still connecting never brings a deleted plugin's file back. */
+  #write(run) {
+    const done = this.writing.then(run);
+    this.writing = done.catch(() => {});
+    return done;
   }
 
   /** Settings → Plugins; the token and the full address are never part of it. */
@@ -191,37 +199,44 @@ export class Plugins {
     if (input.enabled !== undefined && typeof input.enabled !== 'boolean') throw new Error(tr('plugins.configInvalid'));
     const previous = input.id ? this.#get(input.id) : null, config = typeof input.config === 'string' && input.config.trim() ? parseMcpConfig(input.config) : null;
     if (!previous && !config) throw new Error(tr('plugins.configInvalid'));
-    const time = this.now().toISOString(), id = previous?.id || randomUUID();
-    let found = null, client = null;
-    if (config) {
-      client = new McpClient(config, { lookup: this.lookup, version: this.version });
-      found = await client.describe();
-      if (!found.tools.length) throw new Error(tr('plugins.noTools'));
-      if (this.#all().some(plugin => plugin.id !== id && plugin.name === config.name)) throw new Error(tr('plugins.nameTaken', { name: config.name }));
-      await this.credentials.set(credentialId(id), { url: config.url, headers: config.headers });
-      this.clients.set(id, client);
-    }
-    const current = previous ? this.#get(id) : null;
-    // The purpose goes into every role's instructions: only the owner changes it after the first time, never the server.
-    const purpose = input.purpose !== undefined ? oneLine(input.purpose, PURPOSE_LIMIT) : current?.purpose ?? oneLine(found.instructions || found.title, PURPOSE_LIMIT - 1);
-    return this.#view(this.db.put('plugins', { ...(current || { id, kind: 'mcp', enabled: true, createdAt: time }), ...(config ? { name: config.name, host: new URL(config.url).host } : {}),
-      ...(found ? { ...found, checkedAt: time, error: null } : {}), purpose, ...(input.enabled === undefined ? {} : { enabled: input.enabled }), updatedAt: time }));
+    const id = previous?.id || randomUUID(), client = config ? new McpClient(config, { lookup: this.lookup, version: this.version }) : null;
+    const found = client ? await client.describe() : null;
+    if (found && !found.tools.length) throw new Error(tr('plugins.noTools'));
+    return this.#write(async () => {
+      const current = previous ? this.#get(id) : null, time = this.now().toISOString();
+      if (config) {
+        if (this.#all().some(plugin => plugin.id !== id && plugin.name === config.name)) throw new Error(tr('plugins.nameTaken', { name: config.name }));
+        await this.credentials.set(credentialId(id), { url: config.url, headers: config.headers });
+        this.clients.set(id, client);
+      }
+      // The purpose goes into every role's instructions: only the owner changes it after the first time, never the server.
+      const purpose = input.purpose !== undefined ? oneLine(input.purpose, PURPOSE_LIMIT) : current?.purpose ?? oneLine(found.instructions || found.title, PURPOSE_LIMIT - 1);
+      return this.#view(this.db.put('plugins', { ...(current || { id, kind: 'mcp', enabled: true, createdAt: time }), ...(config ? { name: config.name, host: new URL(config.url).host } : {}),
+        ...(found ? { ...found, checkedAt: time, error: null } : {}), purpose, ...(input.enabled === undefined ? {} : { enabled: input.enabled }), updatedAt: time }));
+    });
   }
 
   /** Asks the server again for its tools; the last known ones stay when it does not answer. */
   async check(id) {
     const plugin = this.#get(id);
-    let found = null, error = null;
-    try { this.clients.delete(id); found = await (await this.#client(plugin)).describe(); } catch (failure) { error = failure.message; }
-    return this.#view(this.db.put('plugins', { ...this.#get(id), ...(found?.tools.length ? found : {}), checkedAt: this.now().toISOString(), error: error || (found.tools.length ? null : tr('plugins.noTools')) }));
+    let client = null, found = null, error = null;
+    this.clients.delete(id);
+    try { client = await this.#client(plugin); found = await client.describe(); } catch (failure) { error = failure.message; }
+    const current = this.#get(id);
+    // A configuration saved meanwhile was read from its own server just now; this answer is about the old one.
+    if (client && this.clients.has(id) && this.clients.get(id) !== client) return this.#view(current);
+    return this.#view(this.db.put('plugins', { ...current, ...(found?.tools.length ? found : {}), checkedAt: this.now().toISOString(), error: error || (found.tools.length ? null : tr('plugins.noTools')) }));
   }
 
-  async remove(id) {
-    this.#get(id);
-    this.db.remove('plugins', id);
-    this.clients.delete(id);
-    await this.credentials.remove(credentialId(id));
-    return { id, deleted: true };
+  remove(id) {
+    return this.#write(async () => {
+      this.#get(id);
+      // The file goes first: were it to stay, the plugin stays as well and can be deleted again.
+      await this.credentials.remove(credentialId(id));
+      this.db.remove('plugins', id);
+      this.clients.delete(id);
+      return { id, deleted: true };
+    });
   }
 
   #enabled() { return this.#all().filter(plugin => plugin.enabled); }
