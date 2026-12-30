@@ -2190,7 +2190,7 @@ const server = http.createServer(async (req, res) => {
     }
     if (req.method !== 'GET') return json(res, { error: tr('home.unsupportedRequest') }, 405);
     const files = pageFileMap();
-    // Optional phone-only strips: keep all 65 images out of the page install and /healthz file scans.
+    // Optional phone-only strips: keep these images out of the page install and /healthz file scans.
     const strip = pathname === '/ai-crew/ox-charge.webp' || /^\/ai-crew\/(ox|human|fox|hare|panda)-(type|kick|portal|rocket|ask|sleep|coffee|music|fish|bubble|throw|cheer|leap)\.webp$/.test(pathname);
     const file = strip ? pathname.slice(1) : files[pathname]; if (!file) return json(res, { error: tr('home.pageNotFound') }, 404);
     let bytes = await readFile(join(base, 'public', file));
