@@ -1,4 +1,4 @@
-export const SETTINGS_TABS = Object.freeze(['general', 'assistant', 'devices', 'hosting', 'prompts', 'memory', 'data', 'information']);
+export const SETTINGS_TABS = Object.freeze(['general', 'assistant', 'devices', 'hosting', 'prompts', 'memory', 'plugins', 'data', 'information']);
 
 /** On a narrow screen the row slides sideways: bring the selected tab fully into it, with its neighbours on both sides. */
 export const showSelectedTab = root => {

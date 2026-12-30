@@ -139,6 +139,10 @@ Automatic organizing follows the chat's own setting or the project default. In a
 
 Workbench no longer creates `AGENTS.md` or `CLAUDE.md`; existing ones are still read by each CLI itself. Rules that travel with the repository belong in its `AGENTS.md` (with a `CLAUDE.md` pointer where needed), collaboration rules and background in the project notes. Workbench also keeps one platform memory shared by every project (environment, accounts and secrets, lessons, procedures, personal details, platform-wide decisions), organized once a day from all group chats by a separately configured small model (which also merges duplicates daily) and searched with `wb memory search` by roles and by CLIs on the Sessions page; a project's own decisions stay in its chat history (`wb history search`). It is not added to prompts and can be edited in Settings → Memory. Existing instruction files are preserved when a project is prepared. Role-specific instructions can define how each collaborator contributes.
 
+### Connect outside tools as plugins
+
+Settings → Plugins takes an MCP server's configuration as MCP clients write it (`{"mcpServers":{"name":{"url":…,"headers":…}}}`, one HTTP or HTTPS server each). Workbench connects before saving and shows the tools it found. From the next turn every role on every device, and the assistant, reads one line saying what the plugin is for, and uses it with `wb plugin NAME` (tools and parameters) and `wb plugin NAME TOOL '{JSON}'`. Home makes the calls, so only the Home device has to reach the server and no CLI needs a setup of its own. Without an enabled plugin nothing is added to instructions or help, and nothing runs in the background. Work a share-link guest asked for cannot use plugins. CLIs opened from the Sessions page do not have them yet, and servers started by a command (stdio) are not supported.
+
 ## Architecture overview
 
 | Component | Responsibility |

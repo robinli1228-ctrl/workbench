@@ -81,7 +81,9 @@ export function executionInstructionComponents({run,configuration}) {
     // Project notes: one part with its own version, so an unchanged text is not sent again and a change replaces it once.
     project:configuration.projectNotes?`${sentText('minimal.projectNotes')}\n${traditionalInput(configuration.projectNotes)}`:'',
     role:traditionalInput(retiredCommandGuidance(configuration.roleInstructions)),
-    supervisor:traditionalInput(customExecutionPrompt(configuration.supervisorPrompt,'supervisor'))};
+    supervisor:traditionalInput(customExecutionPrompt(configuration.supervisorPrompt,'supervisor')),
+    // Plugins the owner turned on: a part of its own, so without one nothing is added and turning the last one off revokes it.
+    plugins:configuration.plugins?.length?`${sentText('minimal.plugins')}\n${configuration.plugins.map(plugin=>`- ${plugin.name}${plugin.purpose?`: ${traditionalInput(plugin.purpose)}`:''}`).join('\n')}`:''};
 }
 
 /** Only a successful prior turn in the same native session proves the input was received; failed or unknown states always send everything. */

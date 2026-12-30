@@ -145,8 +145,8 @@ export class ScheduledJobs {
     return { jobs, occurrences };
   }
 
-  /** `conditionTarget` ({nodeId, cwd}) comes only from a role's run (wb timer), never from the request body. */
-  save(projectId, input, { conditionTarget = null } = {}) {
+  /** `conditionTarget` ({nodeId, cwd}) comes only from a role's run (wb timer), never from the request body; `guest` marks a timer a share-link guest had a hand in. */
+  save(projectId, input, { conditionTarget = null, guest = false } = {}) {
     const conversationId=resolveConversationId(this.db,projectId,input?.conversationId);
     this.#project(projectId);
     if (!input || typeof input !== 'object') throw new Error(tr('scheduledJobs.scheduleConfigurationRequired'));
@@ -179,7 +179,7 @@ export class ScheduledJobs {
       activeFindingKeys: old?.activeFindingKeys || [], lastCheckAt: old?.lastCheckAt || null, lastCheckResult: old?.lastCheckResult || null,
       createdAt: old?.createdAt || iso(now), updatedAt: iso(now),
       autoPausedAt: enabling ? null : old?.autoPausedAt || null, resumedAt: enabling ? iso(now) : old?.resumedAt || null,
-      ...(old?.autoContinue ? { autoContinue: old.autoContinue } : {}),
+      ...(old?.autoContinue ? { autoContinue: old.autoContinue } : {}), ...(guest || old?.guest ? { guest: true } : {}),
       nextRunAt: scheduleChanged ? (schedule.type === 'when' ? iso(now) : nextRun(schedule, now)?.toISOString() || null) : old.nextRunAt,
       ...(schedule.type === 'when' ? { lastCheck: null, baselineHash: null, checking: null } : {})
     };
@@ -345,7 +345,7 @@ export class ScheduledJobs {
     const occurrence = this.db.put('scheduledOccurrences', {
       id, projectId: job.projectId, conversationId:conversationIdOf(job), jobId: job.id, jobRevision: job.revision, jobName: job.name,
       dueAt: extra.dueAt || iso(now), kind: extra.kind || (extra.manualNumber ? 'manual' : 'scheduled'), ...occurrenceExtra,
-      ...(job.autoContinue ? { autoContinue: job.autoContinue } : {}),
+      ...(job.autoContinue ? { autoContinue: job.autoContinue } : {}), ...(job.guest ? { guest: true } : {}),
       roleId: role.id, roleSnapshot: role, messageId, status: 'dispatching', createdAt: iso(now)
     });
     const message = this.rooms.post(job.projectId, {

@@ -68,12 +68,14 @@ import { roleWorkspace } from './project-repositories.mjs';
 import { folderName,assertProjectReady } from './project-space.mjs';
 import {folderAccessFor,nativeFolderAccess,FolderPreparations,runOpenablePath} from './folder-access.mjs';
 import { CredentialStore, Hosting } from './hosting.mjs';
+import { Plugins } from './plugins.mjs';
 import { ProjectAdmin } from './project-admin.mjs';
 import { DeviceAdmin } from './device-admin.mjs';
 import { WechatChannel } from './wechat-channel.mjs';
 import { AssistantFiles } from './assistant-files.mjs';
 import { PageLinks } from './page-links.mjs';
 import { AssistantReports } from './assistant-reports.mjs';
+import { guestTurn } from './assistant-matters.mjs';
 import { AssistantActions } from './assistant-actions.mjs';
 import { PlatformAssistant, isAssistantRun, namesAssistant, withoutAssistant, ASSISTANT_PROJECT_ID, ASSISTANT_ROLE_ID } from './platform-assistant.mjs';
 import { TokenUsage, createTokenUsageBackgroundCollector } from './token-usage.mjs';
@@ -310,6 +312,7 @@ const mediaStreams=new MediaStreams({db,online,secret:mediaSecret,cache:mediaCac
 const setup = new ProjectSetup(db, rooms, workerQuery, online, change);
 const credentials = new CredentialStore(join(data, 'credentials'));
 const hosting = new Hosting(db, credentials);
+const plugins = new Plugins({ db, credentials });
 const projectsAdmin = new ProjectAdmin(db, workerQuery, hosting, change);
 const projectGitVersions = new ProjectGitVersions({db,query:workerQuery,hosting,online,change});
 const repositoryDevices = new RepositoryDevices({db,admin:projectsAdmin,query:workerQuery,hosting,online,change,versions:projectGitVersions});
@@ -726,6 +729,7 @@ function pageFileMap() {
   files['/workspace-inspector.js']='workspace-inspector.js';
   files['/concurrent-writes.js']='concurrent-writes.js';
   files['/platform-memory.js']='platform-memory.js';
+  files['/plugins.js']='plugins.js';
   files['/conversation-tasks.js']='conversation-tasks.js';
   files['/conversation-task-state.js']='conversation-task-state.js';
   files['/delivery-summary.js']='delivery-summary.js';
@@ -1029,6 +1033,8 @@ const server = http.createServer(async (req, res) => {
       } else if (apiToken && !userOk) return json(res, { error: tr('home.accessTokenRequired') }, 401);
       if (req.headers.origin && new URL(req.headers.origin).host !== req.headers.host) return json(res, { error: tr('home.crossSiteRequestRejected') }, 403);
       if (isGuest(req)) {
+        // A plugin may open the owner's private data and holds a token: guests neither see nor use one.
+        if (/^\/api\/plugins(\/|$)/.test(pathname)) return json(res, { error: tr('plugins.guest') }, 403);
         if (/^\/api\/assistant(\/|$)/.test(pathname) || namesAssistant(db, [...pathname.split('/'), ...url.searchParams.values()])) return json(res, { error: tr('assistant.ownerOnly') }, 403);
         res.guest = true;
       }
@@ -1591,6 +1597,11 @@ const server = http.createServer(async (req, res) => {
           if(Object.keys(b).some(k=>!['runId','query','type','cli','device','since','limit'].includes(k)))throw new Error(tr('platformMemory.searchUsage'));
           return json(res,platformMemory.search(b,{projectId:run.projectId,runtime:run.roleSnapshot?.runtime||null,nodeId:run.nodeId||null}));
         }
+        if (pathname === '/api/agent/plugins') {
+          if(Object.keys(b).some(k=>!['runId','name','tool','input'].includes(k)))throw new Error(tr('plugins.usage',{name:b.name||'NAME'}));
+          if(guestTurn(db,run))throw new Error(tr('plugins.guest'));
+          return json(res,b.tool===undefined?{text:await plugins.guide(b.name)}:await plugins.call(b));
+        }
         if (/^\/api\/agent\/device-(?:read|write|run)$/.test(pathname)) {
           // A role reads and writes another device's files as far as the project's settings allow on that device.
           return json(res,await deviceOperation(b,{owner:db.get('projects',run.projectId),projectId:run.projectId,usage:tr('wbCli.deviceUsage'),keys:['runId'],route:pathname.split('-').pop(),
@@ -1746,6 +1757,15 @@ const server = http.createServer(async (req, res) => {
         if(id&&req.method==='PUT'){const result=platformMemory.save({...await body(req),id});change();return json(res,result);}
         if(id&&req.method==='DELETE'){const result=platformMemory.remove(id);change();return json(res,result);}
       }
+      // Plugins: Settings → Plugins adds, checks, turns off and deletes them.
+      if((m=pathname.match(/^\/api\/plugins(?:\/([^/]+?)(\/check)?)?$/))) {
+        const id=m[1]&&decodeURIComponent(m[1]);
+        if(!id&&req.method==='GET')return json(res,plugins.list());
+        if(!id&&req.method==='POST')return json(res,await plugins.save(await body(req,64*1024)));
+        if(id&&m[2]&&req.method==='POST')return json(res,await plugins.check(id));
+        if(id&&!m[2]&&req.method==='PUT')return json(res,await plugins.save({...await body(req,64*1024),id}));
+        if(id&&!m[2]&&req.method==='DELETE')return json(res,await plugins.remove(id));
+      }
       if((m=pathname.match(/^\/api\/tasks\/([^/]+)\/detail$/)) && req.method==='GET') {
         const task=db.get('tasks',decodeURIComponent(m[1]));
         if(!task)return json(res,{error:tr('home.taskNotFound')},404);
@@ -1757,7 +1777,7 @@ const server = http.createServer(async (req, res) => {
       }
       if((m=pathname.match(/^\/api\/projects\/([^/]+)\/scheduled-jobs$/))) {
         if(req.method==='GET')return json(res,scheduledJobs.list(m[1],url.searchParams.get('conversationId')??undefined));
-        if(req.method==='POST'){const result=scheduledJobs.save(m[1],await body(req));change();return json(res,result);}
+        if(req.method==='POST'){const result=scheduledJobs.save(m[1],await body(req),{guest:isGuest(req)});change();return json(res,result);}
       }
       if((m=pathname.match(/^\/api\/projects\/([^/]+)\/scheduled-jobs\/([^/]+)\/(toggle|run|delete)$/)) && req.method==='POST') {
         const b=await body(req);

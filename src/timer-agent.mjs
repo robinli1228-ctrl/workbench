@@ -1,5 +1,6 @@
 import { tr } from './i18n.mjs';
 import { fullDeviceRole } from './timer-check.mjs';
+import { guestTurn } from './assistant-matters.mjs';
 import {conversationIdOf,assertConversationRecord} from './group-conversations.mjs';
 /** A working role may keep this many active reminders of its own; the supervisor has no such limit. */
 const MAX_OWN_REMINDERS = 10;
@@ -70,7 +71,7 @@ export class TimerAgentActions {
       if (this.db.get('workers', run.nodeId)?.capabilities?.timerConditions !== 1) throw new Error(tr('scheduledJobs.conditionUnsupported'));
     }
     const target = condition && action === 'create' ? { conditionTarget: { nodeId: run.nodeId, cwd: run.workspace } } : {};
-    const apply = () => action === 'create' || action === 'update' ? this.jobs.save(run.projectId, {...values,conversationId:conversationIdOf(run)}, target)
+    const apply = () => action === 'create' || action === 'update' ? this.jobs.save(run.projectId, {...values,conversationId:conversationIdOf(run)}, {...target, guest: guestTurn(this.db, run)})
       : action === 'pause' || action === 'resume' ? this.jobs.pause(run.projectId, values.id, action === 'resume', values.revision)
         : this.jobs.remove(run.projectId, values.id, values.revision);
     if (values.requestId === undefined) return this.db.transaction(apply);

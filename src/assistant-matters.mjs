@@ -70,6 +70,35 @@ export function originOf(db, record) {
   return null;
 }
 
+/**
+ * Whether a share-link guest is behind a turn. Every link is walked, since a guest's words reach a turn in several ways: they
+ * asked for it, wrote to it while it ran or waited in its batch, or set the timer that started it; or that is true of a turn that
+ * called for this one, corrected it, or that it carries on. What a person wrote is the end of a chain, and quoting a guest's
+ * turn (`sourceRunId` of a task or run) does not make the work theirs.
+ */
+export function guestTurn(db, run) {
+  const pending = [], seen = new Set();
+  const follow = (kind, ...ids) => { for (const id of ids) if (id && !seen.has(`${kind}:${id}`)) { seen.add(`${kind}:${id}`); const item = db.get(kind, id); if (item) pending.push([kind, item]); } };
+  const joined = (index, path, id) => db.db.prepare(`SELECT id FROM records INDEXED BY ${index} WHERE kind='tasks' AND json_extract(data,'${path}')=?`).all(id).map(row => row.id);
+  const timer = message => db.get('scheduledJobs', message.scheduledJobId) || db.listProject('scheduledOccurrences', message.projectId).find(item => item.messageId === message.id);
+  pending.push(['runs', run]); seen.add(`runs:${run.id}`);
+  while (pending.length) {
+    const [kind, item] = pending.shift();
+    if (kind === 'roomMessages') {
+      if (item.guest || item.scheduledJobId && timer(item)?.guest) return true;
+      if (item.scheduledJobId) follow('runs', continuedRun(db, item));
+      if (item.sender === 'human') continue;
+      follow('runs', item.runId, item.source?.runId); follow('coordinationRequests', db.get('resultReceipts', item.source?.receiptId || '')?.requestId);
+    }
+    if (kind === 'runs') follow('tasks', ...joined('records_task_supplement', '$.supplementing.runId', item.id), ...joined('records_task_merged', '$.mergedIntoRunId', item.id));
+    if (kind === 'coordinationRequests') follow('runs', item.sourceRunId, item.currentRunId);
+    follow('roomMessages', item.sourceMessageId, String(item.taskStart?.anchorMessageId || '').split(':tasks:')[0], ...(item.proactiveFollowup?.messageIds || []), ...(db.get('sessionBatches', item.collaborationBatchId || '')?.messageIds || []));
+    follow('coordinationRequests', item.requestId, item.continuationOf, item.parentRequestId, item.transferredFrom, item.reassignedFrom);
+    follow('tasks', item.taskId, item.rootTaskId); follow('runs', item.continuationRunId, item.proactiveFollowup?.runId);
+  }
+  return false;
+}
+
 /** What becomes of the reply when a scheduled task started the turn. */
 export const timedLine = (db, source) => timedRuns(db, { id: null, sourceMessageId: source.id }) ? tr('assistantReports.timed') : null;
 

@@ -145,6 +145,7 @@
               <button type="button" role="tab" data-settings-tab="hosting">Code Hosting Accounts</button>
               <button type="button" role="tab" data-settings-tab="prompts">Prompts and Templates</button>
               <button type="button" role="tab" data-settings-tab="memory">Memory</button>
+              <button type="button" role="tab" data-settings-tab="plugins">Plugins</button>
               <button type="button" role="tab" data-settings-tab="data">Data</button>
               <button type="button" role="tab" data-settings-tab="information">About</button>
             </nav>
@@ -365,6 +366,23 @@
                 <form id="assistant-rules-form" class="form-grid settings-list-form"><label class="full-width"><textarea name="rules" rows="6" maxlength="4000" aria-labelledby="assistant-rules-title"></textarea></label></form>
                 <p id="assistant-rules-feedback" class="settings-list-note" role="status" hidden></p>
               </section>
+            </section>
+            <section class="settings-panel" data-settings-panel="plugins" data-layout="list" id="settings-plugins-panel" hidden>
+              <section class="settings-list" aria-labelledby="plugins-heading">
+                <header class="settings-list-head"><div><h3 id="plugins-heading">Plugins</h3><p>Connect an MCP server once; every role on every device can then use its tools. Share-link guests cannot</p></div>
+                  <span class="settings-list-actions"><button class="icon-button" id="add-plugin" type="button" aria-label="Add plugin"></button></span></header>
+                <div id="plugin-rows"></div>
+                <p id="plugin-feedback" class="settings-list-note" role="status" hidden></p>
+              </section>
+              <dialog id="plugin-dialog" class="settings-edit-dialog" aria-labelledby="plugin-dialog-title">
+                <div class="dialog-heading"><h3 id="plugin-dialog-title">Add plugin</h3><button class="icon-button" id="close-plugin" type="button" aria-label="Close">×</button></div>
+                <form id="plugin-form" class="settings-dialog-form" autocomplete="off">
+                  <label>MCP configuration (JSON)<textarea name="config" rows="8" maxlength="20000" spellcheck="false" autocapitalize="off"></textarea></label>
+                  <label>Purpose<textarea name="purpose" rows="3" maxlength="300" placeholder="Tells roles when to use it; blank takes the server’s own description"></textarea></label>
+                  <p id="plugin-dialog-feedback" class="form-feedback" role="status" hidden></p>
+                  <div class="form-actions"><button class="secondary" id="cancel-plugin" type="button">Cancel</button><button class="primary" type="submit">Save</button></div>
+                </form>
+              </dialog>
             </section>
             <section class="settings-panel" data-settings-panel="memory" data-layout="list" id="settings-memory-panel" hidden>
               <section class="settings-list" aria-labelledby="memory-organizer-card-title">
