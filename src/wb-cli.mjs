@@ -71,7 +71,7 @@ export function assistantHistoryInput(args) {
   return given({action:'search',project,chat,...historySearchInput(rest[0]==='search'?rest.slice(1):rest)});
 }
 
-const COMMANDS=['task','sync','discuss','capabilities','session','setup','history','memory','device','timer','run','note','wait','deliver','call'];
+const COMMANDS=['task','sync','discuss','capabilities','session','setup','history','memory','device','timer','run','note','wait','deliver','call','plugin'];
 
 export async function main(argv = process.argv.slice(2)) {
   const turnId=argv[0]==='--turn'?argv[1]:undefined;
@@ -209,6 +209,15 @@ export async function main(argv = process.argv.slice(2)) {
     if (cmd === 'memory') {
       if (sub !== 'search') throw new Error(tr('platformMemory.searchUsage'));
       return out(await agentRequest('/api/agent/memory/search',{runId:process.env.WB_RUN_ID,...memorySearchInput(rest)}));
+    }
+    // wb plugin [NAME] lists the plugins and their tools; wb plugin NAME TOOL '{JSON}' uses one. Only the owner's plugins note names it.
+    if (cmd === 'plugin') {
+      let input={};
+      if(rest.length>2)throw new Error(tr('plugins.usage',{name:sub}));
+      if(rest[1]!==undefined)try{input=JSON.parse(rest[1]);}catch{throw new Error(tr('plugins.usage',{name:sub}));}
+      const result=await agentRequest('/api/agent/plugins',{runId:process.env.WB_RUN_ID,...(sub===undefined?{}:{name:sub}),...(rest[0]===undefined?{}:{tool:rest[0],input})});
+      if(result.failed)process.exitCode=1;
+      return out(result.text);
     }
     if (cmd === 'device') {
       const input=await deviceInput('wbCli.deviceUsage');

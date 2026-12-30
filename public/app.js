@@ -46,6 +46,7 @@ import { rememberSupervisorChoice, projectSetupUI } from './project-setup.js';
 import { deviceEntries, platformAdminUI } from './platform-admin.js';
 import { projectSpaceUI } from './project-space.js';
 import { platformMemoryUI } from './platform-memory.js';
+import { pluginsUI } from './plugins.js';
 import { accessSession, bootClear, bootRead, bootWrite, markOwnerPage, savedLater } from './boot-cache.js';
 import { tokenUsageUI } from './token-usage.js';
 import { createScheduledJobsUI } from './scheduled-jobs.js';
@@ -225,6 +226,7 @@ const setupUI = projectSetupUI({ api, getData: () => app.data, getProject: getCu
 const platformUI = platformAdminUI({api,getData:()=>app.data,refreshState,create});
 const spacesUI = projectSpaceUI({api,getData:()=>app.data,getProject:getCurrentProject,refreshState,create,openFolder:(...args)=>projectsUI.openFolder(...args)});
 const memoryUI = platformMemoryUI({api,getData:()=>app.data,create,formatTime,visible:()=>app.view==='settings'&&app.settingsTab==='memory'});
+const pluginsPage = pluginsUI({api,create,formatTime});
 const tokenUI = tokenUsageUI({api,getData:()=>app.data,create});
 const dataUI = createDataSettingsUI({api});
 const assistantPage = assistantUI({api,getData:()=>app.data,refreshState,create,openSettings,unread:{has:row=>unread.has(row)},
@@ -416,6 +418,7 @@ function openSettings(value = 'general') {
   platformUI.refresh(); spacesUI.refresh(); tokenUI.refresh(); void notificationUI.refresh();
   if (tab === 'usage') tokenUI.show({resetScroll:true});
   if (tab === 'data') dataUI.show();
+  if (tab === 'plugins') void pluginsPage.load();
   if (tab === 'memory') { renderMemoryOrganizer(); void memoryUI.load(); }
   // Both read panels set up near the end of this module; a call during start-up simply skips them.
   if (tab === 'general') { void remoteAccessUI.refresh(); try { fillOwnerName(); } catch {} }
@@ -1956,7 +1959,7 @@ function renderRunTabs(task, run) {
 const RUN_INPUT_LABELS={steering:'Direction change',task:'Current task',followup:'Reminder facts',discussion:'Discussion conclusion',roster:'Roles that must take part',
   references:'Related messages',deliveries:'Related deliveries',completion:'Completion requirement',dependencies:'Dependency status',sourceWorkspace:'Referenced execution directory',
   sourceInputs:'Cross-device synced input',environment:'Environment',stage:'Stage boundary',wb:'wb command',matters:'Items told by number'};
-const RUN_INPUT_FIXED=[['identity','Identity'],['platform','Platform prompt'],['project','Project description'],['role','Role instructions'],['supervisor','Manager prompt'],['projectRules','Project rules (AGENTS.md)']];
+const RUN_INPUT_FIXED=[['identity','Identity'],['platform','Platform prompt'],['project','Project description'],['role','Role instructions'],['supervisor','Manager prompt'],['projectRules','Project rules (AGENTS.md)'],['plugins','Plugins']];
 const RUN_INPUT_METHOD={claude:'Claude system prompt (--append-system-prompt)',codex:'Codex developer instructions',grok:'Grok rules (--rules)',agy:'Agy: first message of the session'};
 
 function renderRunInput(task, snapshot,run) {

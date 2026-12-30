@@ -258,6 +258,8 @@ export const UI_ICON = {
   brush: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="1 1 21 21" ${STROKE}><path d="m13 11 6-8M9 9l6 4-2 3-6-4Z"/><path d="m7 12-4 8 10 1v-5M7 16l-2 5m5-4-1 4"/></svg>`,
   previous: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" ${STROKE}><path d="m15 6-6 6 6 6"/></svg>`,
   next: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" ${STROKE}><path d="m9 6 6 6-6 6"/></svg>`,
+  /* A plug: plugins. */
+  plugin: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" ${STROKE}><path d="M9 3v5m6-5v5M6 8h12v3a6 6 0 0 1-12 0zM12 17v4"/></svg>`,
   /* A bookmark on a page: shared platform memory. */
   memory: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" ${STROKE}><path d="M5 4a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1z"/><path d="M10 3v7l2-1.5 2 1.5V3"/></svg>`,
   trash: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" ${STROKE}><path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7M14 10v7"/></svg>`,

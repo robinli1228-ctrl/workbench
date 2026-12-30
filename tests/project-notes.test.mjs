@@ -41,7 +41,7 @@ test('the notes are frozen with the turn and cut to the limit; an empty descript
 test('the notes are one instruction part between the platform prompt and the role, in the sent script', () => runWithLanguage('zh', () => {
   const run = { roleId: 'r', roleSnapshot: { name: '开发' } };
   const parts = executionInstructionComponents({ run, configuration: { platformPrompt: 'P', roleInstructions: 'R', supervisorPrompt: '', projectNotes: '接口统一用 JSON' } });
-  assert.deepEqual(Object.keys(parts), ['identity', 'platform', 'project', 'role', 'supervisor']);
+  assert.deepEqual(Object.keys(parts), ['identity', 'platform', 'project', 'role', 'supervisor', 'plugins']);
   assert.match(parts.project, /^項目說明，在 Workbench 中爲本項目所有角色維護：\n/);
   assert.match(parts.project, /接口統一用 JSON$/);
   const empty = executionInstructionComponents({ run, configuration: { platformPrompt: 'P', roleInstructions: 'R', supervisorPrompt: '' } });

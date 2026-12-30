@@ -2,6 +2,7 @@ import {createHash} from 'node:crypto';
 import {assistantInstructions,normalizePlatformSettings,projectNotesText} from './platform-prompts.mjs';
 import {conversationIdOf,conversationNotes} from './group-conversations.mjs';
 import {dependencySnapshot} from './coordination-wait.mjs';
+import {pluginLines} from './plugins.mjs';
 import {tr} from './i18n.mjs';
 
 const version=text=>createHash('sha256').update(String(text??'')).digest('hex');
@@ -60,7 +61,8 @@ export function freezeExecutionConfiguration(db,runId,{refresh=false}={}) {
     const roleInstructions=assistant?assistantInstructions():run.roleSnapshot?.systemSupervisor?'':role.instructions??'';
     // The project notes every role of the project gets, frozen with the rest for this turn.
     const projectNotes=projectNotesText(conversationNotes(db,run.projectId,conversationIdOf(run)).description);
-    const snapshot={runId,roleId:run.roleId,roleRevision:role.revision||1,roleInstructions,projectNotes,
+    const plugins=pluginLines(db);
+    const snapshot={runId,roleId:run.roleId,roleRevision:role.revision||1,roleInstructions,projectNotes,...(plugins?{plugins}:{}),
       platformPrompt,supervisorPrompt:run.roleSnapshot?.systemSupervisor&&!assistant?settings.supervisorPrompt:'',
       platformSavedAt:settings.promptsUpdatedAt||null,versions:{role:version(roleInstructions),platform:version(platformPrompt),project:version(projectNotes),supervisor:version(run.roleSnapshot?.systemSupervisor?settings.supervisorPrompt:'')},
       dependencyEvents:dependencySnapshot(db,run.requestId),frozenAt:new Date().toISOString()};
