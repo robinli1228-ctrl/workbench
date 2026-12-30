@@ -97,7 +97,7 @@ On the Sessions page, fields the CLI marks as secret are sent only while the dev
 
 On a Mac running Home, a WSL Worker can offer the Windows host desktop through a preconfigured private SSH forward. Select the device in **Open remote desktop**, then open Windows App or copy the local address. Sign in with your Windows account. A remote sign-in locks the Windows console. See the [setup guide](docs/SETUP-GUIDE.md#separate-windows-desktop) for the Worker setting.
 
-On a phone, the robot at the bottom of the left panel opens the AI overview: how many AI sessions are working, how many ended today, how many devices are online, and the newest eight sessions, including work in the Codex app, Codex CLI and WorkBuddy outside Workbench. Each conversation keeps its own robot, picked from five designs. A working robot may occasionally hop out of its card. The overview is read-only and reads nothing while closed. The remote desktop opens from a device's card there.
+On a phone, the robot at the bottom of the left panel opens the AI overview: how many AI sessions are working, how many ended today, how many devices are online, and the newest eight sessions, including work in the Codex app, Codex CLI and WorkBuddy outside Workbench. Each conversation keeps its own robot, picked from five designs. A working robot may occasionally hop out of its card. The mechanical ox can also charge across the card and nudge its status. The overview is read-only and reads nothing while closed. The remote desktop opens from a device's card there.
 
 ### Hand work between your computer and servers
 

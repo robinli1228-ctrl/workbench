@@ -1,4 +1,4 @@
-const CACHE = 'agent-workbench-static-v281-ai-crew';
+const CACHE = 'agent-workbench-static-v282-ai-crew-hd';
 const STATIC = [
   '/render-budget.js', '/device-transport.js',
   '/native-side-ask.js', '/group-side-ask.js', '/source-sync-audit.js',

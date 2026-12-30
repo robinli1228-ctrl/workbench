@@ -5309,21 +5309,80 @@ dialog :is(#role-form, #supervisor-form) > .form-actions { margin-right: calc(-1
 .robot .crew-coffee, .robot .crew-fish { transform: translateX(-4%); }
 .robot .crew-ask { transform: scale(.94); }
 .robot .robot-lap { transform: translateY(-2px); }
-.robot:is(.model-fox, .model-ox) .crew-strip { transform: scale(1.05) translate(-2%, 2%); }
-.robot:is(.model-fox, .model-ox) :is(.crew-coffee, .crew-fish, .crew-portal, .crew-bubble) { transform: scale(.93) translate(-10%, 3%); }
+.robot.quadruped .crew-strip { transform: scale(1.05) translate(-2%, 2%); }
+.robot.quadruped :is(.crew-coffee, .crew-fish) { transform: scale(.93) translate(-10%, 3%); }
 @keyframes crew-frames { to { transform: translateX(-100%); } }
 .crew-throw img { animation-iteration-count: 1; animation-delay: 0s; }
-.crew-leap img { width: 2000%; animation: crew-frames var(--period) steps(20) 1; }
+/* Two rows of ten keep the leap below 3K wide. Step directly to row two after the tenth frame. */
+.crew-leap img { width: 1000%; height: 200%; animation: crew-leap-frames var(--period) steps(9) 1; }
+@keyframes crew-leap-frames {
+  0% { transform: translate(0,0); }
+  45% { transform: translate(-90%,0); animation-timing-function: step-end; }
+  50% { transform: translate(0,-50%); }
+  95%,100% { transform: translate(-90%,-50%); }
+}
+/* Only the charging ox requests this 8 × 4 strip. The rear streaks disappear as the ox turns. */
+.crew-charge img { width: 800%; height: 400%; animation: crew-charge var(--period) steps(7) 1; }
+@keyframes crew-charge {
+  0% { transform: translate(0,0); }
+  21.875% { transform: translate(-87.5%,0); animation-timing-function: step-end; }
+  25% { transform: translate(0,-25%); }
+  46.875% { transform: translate(-87.5%,-25%); animation-timing-function: step-end; }
+  50% { transform: translate(0,-50%); }
+  71.875% { transform: translate(-87.5%,-50%); animation-timing-function: step-end; }
+  75% { transform: translate(0,-75%); }
+  96.875%,100% { transform: translate(-87.5%,-75%); }
+}
+.crew-charge::before, .crew-charge::after { position: absolute; content: ""; opacity: 0; z-index: 1; }
+.crew-charge::before { left: 0; bottom: 18%; width: 22%; height: 3px; border-radius: 4px; background: #51ccd9; box-shadow: 7px -8px 0 #fff, -3px -17px 0 #51ccd9; animation: crew-speed var(--period) linear; }
+@keyframes crew-speed {
+  0%,16%,44% { opacity: 0; transform: none; }
+  21%,40% { opacity: 1; transform: none; }
+  62%,84%,100% { opacity: 0; transform: translateX(350%); }
+  67%,80% { opacity: 1; transform: translateX(350%); }
+}
+.crew-charge::after { right: 1%; top: 12%; width: 29%; height: 29%; background: #ffb23e; clip-path: polygon(50% 0,60% 36%,100% 25%,70% 54%,97% 86%,59% 71%,45% 100%,39% 67%,0 71%,28% 49%,2% 13%,37% 34%); animation: crew-impact var(--period) ease-out; }
+@keyframes crew-impact {
+  0%,43% { opacity: 0; transform: scale(.2); }
+  45% { opacity: 1; transform: scale(1.1); }
+  54%,100% { opacity: 0; transform: scale(1.6); }
+}
+/* Contact frames 2, 4, 6 follow the receiving animation. Spread the recovery over the rest of the loop. */
+.crew-portal img { animation-name: crew-pat; animation-timing-function: step-end; }
+.crew-ask img { animation-name: crew-knock; animation-timing-function: step-end; }
+@keyframes crew-pat {
+  0% { transform: translateX(0); }
+  9% { transform: translateX(-8.333333%); }
+  16% { transform: translateX(-16.666667%); }
+  21% { transform: translateX(-25%); }
+  27% { transform: translateX(-33.333333%); }
+  32% { transform: translateX(-41.666667%); }
+  38% { transform: translateX(-50%); }
+  44% { transform: translateX(-58.333333%); animation-timing-function: steps(5); }
+  100% { transform: translateX(-100%); }
+}
+@keyframes crew-knock {
+  0% { transform: translateX(0); }
+  12% { transform: translateX(-8.333333%); }
+  20% { transform: translateX(-16.666667%); }
+  25% { transform: translateX(-25%); }
+  30% { transform: translateX(-33.333333%); }
+  35% { transform: translateX(-41.666667%); }
+  40% { transform: translateX(-50%); }
+  46% { transform: translateX(-58.333333%); animation-timing-function: steps(5); }
+  100% { transform: translateX(-100%); }
+}
 .robot-swing .crew-strip { width: 72%; height: 72%; left: 11%; top: 13%; }
 /* Keep a landing pad visible while the pilot is over the status mark. */
 [data-pose="rocket"] .ai-robot { position: relative; }
 [data-pose="rocket"] .ai-robot::before { content: ""; position: absolute; inset: auto 22% 4%; height: 9%; border: 1px solid #677be4; border-radius: 50%; background: radial-gradient(ellipse, #f6ffff, #6aeaff66 60%, transparent 63%); }
 .ai-robot, .crew-flight { pointer-events: none; }
 .crew-flight { position: absolute; width: 88px; height: 88px; transform-origin: 50% 90%; }
+.ai-row.awaiting-robot :is(.ai-robot svg, .ai-lane, .ai-end),
 .ai-row.is-airborne :is(.ai-robot, .ai-lane, .ai-end) { visibility: hidden; }
 .ai-row.is-airborne .ai-card::after { content: ""; position: absolute; bottom: 2px; left: 14px; width: 65px; height: 12px; background: radial-gradient(ellipse closest-side, #28407455, transparent); }
 .ai-overview.is-background *, .ai-overview.is-background *::before,
-.ai-overview :is(.ai-row:not(.in-view), .ai-sky:not(.in-view), .is-airborne) *,
+.ai-overview :is(.ai-row:not(.in-view), .ai-sky:not(.in-view), .awaiting-robot, .is-airborne) *,
 .ai-overview :is(.ai-row:not(.in-view), .is-airborne)::before { animation-play-state: paused !important; }
 .robot .robot-breath{transform-origin:50% 100%;animation:robot-breathe 3s ease-in-out infinite alternate}
 @keyframes robot-breathe{from{transform:scale(1,.97)}to{transform:scale(1.015,1.02)}}
@@ -5369,23 +5428,64 @@ dialog :is(#role-form, #supervisor-form) > .form-actions { margin-right: calc(-1
 [data-pose="type"] .ai-hit{animation:state-ring .8s ease-out var(--d,0s) infinite}
 @keyframes state-ring{0%,31%{opacity:0;transform:scale(.85)}34%{opacity:.6}100%{opacity:0;transform:scale(1.2,1.6)}}
 
-/* Ball, 2.8 s: kicked at 15 %, hits the state at 42 %, back at the foot at 76 %. */
+/* Wind up with a bent knee, plant the instep at 17%, follow through, then stop the return at 76%. */
+.crew-kick img { animation-name: crew-kick; animation-timing-function: step-end; }
+@keyframes crew-kick {
+  0% { transform: translateX(0); }
+  5% { transform: translateX(-8.333333%); }
+  10% { transform: translateX(-16.666667%); }
+  17% { transform: translateX(-25%); }
+  21% { transform: translateX(-33.333333%); }
+  27% { transform: translateX(-41.666667%); }
+  32% { transform: translateX(-50%); }
+  39% { transform: translateX(-58.333333%); }
+  68% { transform: translateX(-66.666667%); }
+  75% { transform: translateX(-75%); }
+  83% { transform: translateX(-83.333333%); }
+  92% { transform: translateX(-91.666667%); }
+}
+.ai-robot:has(.model-ox) ~ .ai-lane .go-ball { --foot: -25px; }
+.ai-robot:has(.model-fox, .model-panda) ~ .ai-lane .go-ball { --foot: -27px; }
 .robot .robot-lean{transform-origin:50% 100%;animation:robot-lean 2.8s ease-in-out var(--d,0s) infinite}
-@keyframes robot-lean{0%{transform:none}9%{transform:rotate(-8deg)}16%{transform:rotate(6deg)}28%{transform:none}42%{transform:none}46%{transform:translateY(-5px)}52%,100%{transform:none}}
+@keyframes robot-lean{0%{transform:none}12%{transform:rotate(-8deg)}17%{transform:rotate(4deg)}30%{transform:none}42%{transform:none}46%{transform:translateY(-5px)}52%,100%{transform:none}}
 .go-ball{animation:go-ball 2.8s linear var(--d,0s) infinite}
-@keyframes go-ball{0%,14%{opacity:1;transform:translateX(-31px)}42%{transform:translateX(calc(100% + 1px));animation-timing-function:cubic-bezier(.2,.6,.5,1)}76%,100%{opacity:1;transform:translateX(-31px)}}
+/* Clear the title before crossing the card. The rebound travels below the app name. */
+@keyframes go-ball{
+  0%,18%{opacity:1;transform:translateX(var(--foot,-31px))}
+  24%{transform:translateX(-10px)}
+  39%{transform:translateX(calc(100% - 8px))}
+  42%{transform:translateX(calc(100% + 1px))}
+  49%{transform:translateX(calc(100% - 11px));animation-timing-function:ease-out}
+  76%,100%{opacity:1;transform:translateX(var(--foot,-31px))}
+}
 .go-ball>b{animation:go-ball-up 2.8s linear var(--d,0s) infinite}
-@keyframes go-ball-up{0%,14%{transform:translateY(77px) rotate(0deg);animation-timing-function:ease-out}25%{transform:translateY(12px) rotate(230deg);animation-timing-function:ease-in}42%{transform:translateY(31px) rotate(460deg);animation-timing-function:ease-in}53%{transform:translateY(77px) rotate(330deg);animation-timing-function:ease-out}59%{transform:translateY(73px) rotate(240deg);animation-timing-function:ease-in}65%{transform:translateY(77px) rotate(160deg);animation-timing-function:ease-out}69%{transform:translateY(73px) rotate(100deg);animation-timing-function:ease-in}76%{transform:translateY(77px) rotate(0deg);animation-timing-function:ease-out}84%{transform:translateY(57px) rotate(-120deg);animation-timing-function:ease-in}92%,100%{transform:translateY(77px) rotate(0deg)}}
+@keyframes go-ball-up{
+  0%,18%{transform:translateY(77px) rotate(0deg);animation-timing-function:ease-out}
+  24%{transform:translateY(13px) rotate(130deg)}
+  31%{transform:translateY(10px) rotate(265deg)}
+  39%{transform:translateY(13px) rotate(410deg);animation-timing-function:ease-in}
+  42%{transform:translateY(31px) rotate(460deg);animation-timing-function:ease-in}
+  49%{transform:translateY(77px) rotate(340deg);animation-timing-function:ease-out}
+  56%{transform:translateY(74px) rotate(200deg);animation-timing-function:ease-in}
+  65%{transform:translateY(77px) rotate(80deg)}
+  76%{transform:translateY(77px) rotate(0deg);animation-timing-function:ease-out}
+  82%{transform:translateY(68px) rotate(-50deg);animation-timing-function:ease-in}
+  90%,100%{transform:translateY(77px) rotate(0deg)}
+}
 [data-pose="kick"] .ai-mark{animation:state-knock 2.8s ease-out var(--d,0s) infinite}
 @keyframes state-knock{0%,41.5%{transform:none}45%{transform:translateX(5px) rotate(10deg)}52%{transform:translateX(-2px) rotate(-7deg)}60%{transform:rotate(4deg)}69%,100%{transform:none}}
 [data-pose="kick"] .ai-hit{animation:state-hit 2.8s ease-out var(--d,0s) infinite}
 @keyframes state-hit{0%,41%{opacity:0;transform:scale(.85)}43%{opacity:.7}64%,100%{opacity:0;transform:scale(1.2,1.6)}}
 
-/* Portal, 3.2 s: the arm pushes in at 16, 27 and 38 %, and the hand pats the state at the same moments. */
-.robot-gate{animation:robot-gate 1.2s ease-in-out infinite alternate}
-@keyframes robot-gate{from{transform:scale(.94,.97)}to{transform:scale(1.08,1.03)}}
-.robot-reach{animation:robot-reach 3.2s ease-in-out var(--d,0s) infinite}
-@keyframes robot-reach{0%,4%{transform:translateX(-3px)}10%{transform:translateX(-1px)}16%{transform:translateX(2px)}21%{transform:translateX(-1px)}27%{transform:translateX(2px)}32%{transform:translateX(-1px)}38%{transform:translateX(2px)}46%{transform:translateX(-1px)}58%,100%{transform:translateX(-3px)}}
+/* Portal: both ends of the portal open and close on the same clock. */
+.robot-gate{animation:at-gate 3.2s ease-in-out var(--d,0s) infinite}
+.ai-end>.at-print{top:-14px;left:50%;margin-left:-10px;animation:at-print 3.2s ease-in-out var(--d,0s) infinite}
+.at-print svg{width:20px;height:20px}
+@keyframes at-print{
+  0%,7%,54%,100%{opacity:0;transform:translateY(-10px) scale(.25)}
+  10%,21%,32%,46%{opacity:.72;transform:translateY(-7px) scale(.64)}
+  16%,27%,38%{opacity:1;transform:translateY(3px) scale(1)}
+}
 .ai-end>.at-gate{top:-19px;left:50%;margin-left:-24px;animation:at-gate 3.2s ease-in-out var(--d,0s) infinite}
 @keyframes at-gate{0%{opacity:0;transform:scale(.1)}7%{opacity:1;transform:scale(1.08)}10%,54%{opacity:1;transform:none}64%,100%{opacity:0;transform:scale(.1)}}
 .ai-end>.at-glove{top:-14px;left:50%;width:22px;height:42px;margin-left:-11px;overflow:hidden;opacity:1}
@@ -5445,6 +5545,8 @@ dialog :is(#role-form, #supervisor-form) > .form-actions { margin-right: calc(-1
 @keyframes state-doze{0%,24%{opacity:1;transform:none}70%,75.8%{opacity:.5;transform:translateY(2px)}78.4%{opacity:1;transform:translateY(-5px)}84%,100%{opacity:1;transform:none}}
 
 /* Cup, 6 s: a sip until 36 %, the push at 47 %, the state drinks from 66 %. */
+.robot-nudge{animation:robot-nudge 6s ease-in-out var(--d,0s) infinite}
+@keyframes robot-nudge{0%,42%,56%,100%{transform:translateY(4px)}47%{transform:translate(4px,4px) rotate(5deg)}}
 .robot .robot-sip{transform-origin:0 60%;animation:robot-sip 6s ease-in-out var(--d,0s) infinite}
 @keyframes robot-sip{0%,6%{transform:none}14%,29%{transform:translate(-5px,-10.5px) rotate(-24deg)}36%,42%{transform:none}45%{transform:translate(-3px,1px)}49%{transform:translate(4px,1px) rotate(6deg)}58%,100%{transform:none}}
 .robot-steam>*{animation:robot-steam 1.9s ease-in-out infinite}

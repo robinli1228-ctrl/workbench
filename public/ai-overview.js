@@ -43,12 +43,16 @@ export function createAiOverview({ api, getData, agentIcon, onError = () => {}, 
   const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
   const move = (target, frames, options) => target.animate(frames, { easing: 'cubic-bezier(.22,1,.36,1)', ...options, duration: calm() ? 1 : options.duration });
 
-  const chanceInterval = 12000, jumpChance = .18;
+  const chanceInterval = 12000, stuntChance = .18;
   // Keep the lane clock and the sprite together. Don't decode a strip until the card is visible.
   let observer, flight = null, nextChance = 0, lastScroll = 0;
   function loadStrips(node) {
     if (!open || document.hidden || !node.classList.contains('in-view')) return;
-    for (const image of node.querySelectorAll('img[data-strip]:not([src])')) image.src = image.dataset.strip;
+    for (const image of node.querySelectorAll('img[data-strip]:not([src])')) {
+      // A slow first download must not send a ball or a footprint across an empty card.
+      if (image.closest('.ai-robot')) node.classList.add('awaiting-robot');
+      image.src = image.dataset.strip;
+    }
   }
   function watch(card) {
     if (observer) observer.observe(card);
@@ -63,15 +67,40 @@ export function createAiOverview({ api, getData, agentIcon, onError = () => {}, 
   }
   function land() {
     if (!flight) return;
-    const { row, layer, animation } = flight;
+    const { row, layer, animation, reactions } = flight;
     flight = null;
-    animation?.cancel(); layer.remove(); row.node.classList.remove('is-airborne');
+    animation?.cancel(); reactions?.forEach(effect => effect.cancel()); layer.remove(); row.node.classList.remove('is-airborne');
   }
-  // A single decorative leap uses the existing effects layer so the spinning card border stays clipped.
-  async function leap(row) {
+  /** Keep the title and time above the run. Frame 14 hits the timer and frame 15 tosses it up. */
+  function charge(current, bounds) {
+    const { row, layer } = current, state = row.node.querySelector('.ai-state');
+    const target = state.getBoundingClientRect(), distance = target.right - 32 - (bounds.left + bounds.width / 2);
+    const options = { duration: 2560, easing: 'linear' };
+    const clear = { transform: 'translateY(-13px)' }, rest = { transform: 'none' };
+    const lift = [rest, { ...clear, offset: .16 }], settle = [{ ...clear, offset: .84 }, rest];
+    current.reactions = [
+      move(row.node.querySelector('.ai-text'), [rest, { transform: 'translateY(-17px)', offset: .16 },
+        { transform: 'translateY(-17px)', offset: .84 }, rest], options),
+      move(state, [...lift, { ...clear, offset: .4375 },
+        { transform: 'translate(4px,-18px) rotate(7deg)', offset: .48 },
+        { transform: 'translate(-2px,-11px) rotate(-4deg)', offset: .54 },
+        { ...clear, offset: .60 }, ...settle], options)
+    ];
+    const at = (offset, x, y, scale, easing = 'linear') => ({
+      offset, transform: `translate(${x}px,${y}px) scale(${scale})`, easing
+    });
+    return move(layer, [
+      rest, at(.12, -4, 0, .96, 'ease-in'), at(.20, 23, 3, .47),
+      at(.4375, distance, 3, .47), at(.47, distance, 0, .49, 'ease-out'),
+      at(.57, distance - 12, 3, .47, 'ease-in'), at(.65, distance - 30, 3, .47),
+      at(.85, 23, 3, .47, 'ease-out'), at(.96, 0, 0, 1.03), rest
+    ], options);
+  }
+  // Both occasional actions share a single layer and the same scroll, visibility and cancellation guards.
+  async function stunt(row, action = 'leap') {
     if (!open || flight || calm() || document.hidden || row.item.state !== 'running') return;
     const layer = el('span', 'crew-flight');
-    layer.innerHTML = robots.strip('leap', row.model);
+    layer.innerHTML = robots.strip(action, row.model);
     const image = layer.querySelector('img');
     const current = { row, layer };
     flight = current;
@@ -82,11 +111,11 @@ export function createAiOverview({ api, getData, agentIcon, onError = () => {}, 
       const bounds = row.robot.getBoundingClientRect(), field = $('.ai-sparks').getBoundingClientRect();
       // The jet pack already flies over to the status. Wait until it has landed.
       if (row.pose === 'rocket' && row.robot.querySelector('.robot-lift').getBoundingClientRect().bottom < bounds.bottom - 4) return;
-      const rise = row.node === $('.ai-rows').firstElementChild ? 41 : 23;
+      const rise = action === 'charge' ? 0 : row.node === $('.ai-rows').firstElementChild ? 41 : 23;
       if (bounds.top - rise < $('header').getBoundingClientRect().bottom || bounds.bottom > dialog.getBoundingClientRect().bottom) return;
       layer.style.left = (bounds.left - field.left) + 'px'; layer.style.top = (bounds.top - field.top) + 'px';
       $('.ai-sparks').append(layer); row.node.classList.add('is-airborne');
-      current.animation = move(layer, [
+      current.animation = action === 'charge' ? charge(current, bounds) : move(layer, [
         { transform: 'none' },
         { transform: 'translateY(2px) scale(1.04,.91)', offset: .15, easing: 'ease-out' },
         { transform: `translate(-3px,-${rise}px) rotate(-5deg) scale(1.05)`, offset: .43 },
@@ -95,7 +124,7 @@ export function createAiOverview({ api, getData, agentIcon, onError = () => {}, 
         { transform: 'none' }
       ], { duration: 1500, easing: 'linear' });
       await current.animation.finished;
-    } catch { /* A cancelled jump or missing optional strip never interrupts the session. */ }
+    } catch { /* A cancelled stunt or missing optional strip never interrupts the session. */ }
     finally { if (current === flight) land(); }
   }
   function tick() {
@@ -103,10 +132,12 @@ export function createAiOverview({ api, getData, agentIcon, onError = () => {}, 
     const now = performance.now();
     if (now < nextChance || document.hidden) return;
     nextChance = now + chanceInterval;
-    if (playing || flight || calm() || now - lastScroll < 1500 || Math.random() >= jumpChance) return;
+    if (playing || flight || calm() || now - lastScroll < 1500 || Math.random() >= stuntChance) return;
     const ready = [...rows.values()].filter(row => row.item.state === 'running' && row.node.classList.contains('in-view')
       && row.robot.querySelector('img')?.naturalWidth);
-    if (ready.length) void leap(ready[Math.floor(Math.random() * ready.length)]);
+    if (!ready.length) return;
+    const row = ready[Math.floor(Math.random() * ready.length)];
+    void stunt(row, row.model === 'ox' && Math.random() < .5 ? 'charge' : 'leap');
   }
 
   function renderEntry() {
@@ -135,7 +166,10 @@ export function createAiOverview({ api, getData, agentIcon, onError = () => {}, 
       image.closest('.crew-strip').classList.add('unavailable');
     }, true);
     dialog.addEventListener('load', event => {
-      if (event.target.matches?.('img[data-strip]')) event.target.closest('.crew-strip').classList.remove('unavailable');
+      const image = event.target;
+      if (!image.matches?.('img[data-strip]')) return;
+      image.closest('.crew-strip').classList.remove('unavailable');
+      image.closest('.ai-robot')?.closest('.ai-row').classList.remove('awaiting-robot');
     }, true);
     document.body.append(dialog);
     matchMedia(WIDE).addEventListener('change', event => { if (event.matches && open) close(); });
@@ -146,6 +180,7 @@ export function createAiOverview({ api, getData, agentIcon, onError = () => {}, 
       }
     }, { root: dialog });
     watch($('.ai-sky'));
+    window.addEventListener('resize', land);
     dialog.addEventListener('scroll', () => { lastScroll = performance.now(); land(); }, { passive: true });
     matchMedia('(prefers-reduced-motion: reduce)').addEventListener('change', land);
     document.addEventListener('visibilitychange', () => { visibility(); if (open && !document.hidden) void load(); });
@@ -299,10 +334,10 @@ export function createAiOverview({ api, getData, agentIcon, onError = () => {}, 
   async function cheer(row, item) {
     const done = () => { paint(row, item); pose(row, 'cheer'); }; if (calm()) return done();
     pose(row, 'throw');
-    const [x, y] = middle(row.robot), [u, v] = middle(row.mark), hand = [x + 19, y - 3], check = el('i', 'ai-thrown'), at = (dx, dy, rest) => ({ transform: `translate(${dx}px,${dy}px) ${rest}` });
+    const [x, y] = middle(row.robot), [u, v] = middle(row.mark), origin = robots.quadruped(row.model) ? [x + 28, y + 2] : [x + 19, y - 3], check = el('i', 'ai-thrown'), at = (dx, dy, rest) => ({ transform: `translate(${dx}px,${dy}px) ${rest}` });
     check.innerHTML = `<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="#fff" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round">${BOLT}</svg>`;
-    check.style.cssText = `left:${hand[0] - 13}px;top:${hand[1] - 13}px;width:26px;height:26px`; $('.ai-sparks').append(check);
-    const way = Array.from({ length: 11 }, (_, k) => ({ ...at((u - hand[0]) * k / 10, (v - hand[1]) * k / 10 - 30 * Math.sin(k / 10 * Math.PI), `rotate(${72 * k}deg) scale(${1.15 - k * .03})`), offset: .55 + k * .045 }));
+    check.style.cssText = `left:${origin[0] - 13}px;top:${origin[1] - 13}px;width:26px;height:26px`; $('.ai-sparks').append(check);
+    const way = Array.from({ length: 11 }, (_, k) => ({ ...at((u - origin[0]) * k / 10, (v - origin[1]) * k / 10 - 30 * Math.sin(k / 10 * Math.PI), `rotate(${72 * k}deg) scale(${1.15 - k * .03})`), offset: .55 + k * .045 }));
     move(check, [at(4, 24, 'scale(0)'), { ...at(1, 25, 'rotate(-30deg) scale(1.15)'), offset: .42 }, ...way], { duration: 900, easing: 'linear', fill: 'both' });
     await wait(900); check.remove(); done(); burst(middle(row.mark));
     move(row.mark, [{ transform: 'scale(.4) rotate(-14deg)' }, { transform: 'scale(1.35) rotate(5deg)', offset: .4 }, { transform: 'scale(.94)', offset: .7 }, { transform: 'none' }], { duration: 620 });

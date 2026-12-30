@@ -1,6 +1,6 @@
 /**
  * The AI overview plays pre-rendered WebP strips with inline SVG props. A robot interacts with the state at the end of
- * its row: code, a ball, a hand through a portal or the robot itself while a session works; a cup, a fish, bubbles, a beat
+ * its row: code, a ball, a tap through a portal or the robot itself while a session works; a cup, a fish, bubbles, a beat
  * or a snore when it rests; a knock on the glass while it waits for an answer; the check itself when it has just finished.
  * styles.css moves them, robot, lane and state on one clock. Loaded when the overview opens.
  */
@@ -17,6 +17,7 @@ const L = (d, s, w = 2, m = '') => `<path d="${d}" fill="none" stroke="${s}" str
 /** A part styles.css moves; with a point, it turns around that point of the drawing. */
 const G = (name, inner, at) => `<g class="robot-${name}"${at ? ` style="transform-box:view-box;transform-origin:${at[0]}px ${at[1]}px"` : ''}>${inner}</g>`;
 const crew = ['ox', 'human', 'fox', 'hare', 'panda'];
+export const quadruped = model => model === 'ox' || model === 'fox';
 /** A stable shuffle by conversation, independent of the row's position, title, app and current job. */
 export function robotFor(id) {
   let hash = 2166136261;
@@ -25,7 +26,7 @@ export function robotFor(id) {
 }
 
 // Only the visible action is fetched. All instances of a model doing the same thing share one image.
-const seconds = { type: 1.6, kick: 2.8, portal: 3.2, rocket: 2.6, ask: 3, sleep: 6, coffee: 6, music: 1.48, fish: 6.4, bubble: 5.6, throw: .8, cheer: 1.26, leap: 1.5 };
+const seconds = { type: 1.6, kick: 2.8, portal: 3.2, rocket: 2.6, ask: 3, sleep: 6, coffee: 6, music: 1.48, fish: 6.4, bubble: 5.6, throw: .8, cheer: 1.26, leap: 1.5, charge: 2.56 };
 const motion = { type: 'tap', kick: 'lean', rocket: 'lift', ask: 'knock', sleep: 'breath', coffee: 'bob', music: 'dance', fish: 'bob', bubble: 'blow', throw: 'heave', cheer: 'jump', moon: 'swing' };
 const art = content => `<svg viewBox="0 0 64 64" aria-hidden="true">${content}</svg>`;
 
@@ -37,22 +38,32 @@ export function strip(pose, model) {
 
 export function robot(pose, tone, model = tone === 'rest' ? 'panda' : 'human') {
   const figure = strip(pose, model);
-  const front = props[pose]?.(tone) || '';
+  const fourFeet = quadruped(model);
+  const behind = pose === 'portal' ? art(portal(model)) : '';
+  const front = props[pose]?.(fourFeet) || '';
   const base = pose === 'moon' ? '' : '<span class="robot-shadow"></span>';
   const body = pose === 'music' ? `<span class="robot-bounce">${figure}</span>` : figure;
-  return `<span class="robot model-${model}" aria-hidden="true">${base}<span class="crew-motion robot-${motion[pose] || 'still'}">${body}${front && art(front)}</span></span>`;
+  return `<span class="robot model-${model}${fourFeet ? ' quadruped' : ''}" aria-hidden="true">${base}<span class="crew-motion robot-${motion[pose] || 'still'}">${behind}${body}${front && art(front)}</span></span>`;
 }
 
 const mug = R(47, 40.4, 13.4, 13.6, 3.6, 'url(#robot-mug)') + L('M60.2 43.4q5.2.4 4.4 4.6t-5.2 3.4', '#d98a4a', 2.3) + E(53.7, 41.4, 6.3, 1.9, '#fff', 'fill-opacity=".8"') + E(53.7, 41.6, 5.3, 1.4, '#6b3a1d') + P('M53.7 50.4q-3-1.9-3-3.9 0-1.6 1.5-1.6 1 0 1.5 1 .5-1 1.5-1 1.5 0 1.5 1.6 0 2-3 3.9Z', '#fff', 'fill-opacity=".92"');
+// The strip supplies the limb. Only the opening goes behind it, on the ground for hooves and paws.
+function portal(model) {
+  const floor = quadruped(model);
+  const [x, y, w, h] = floor ? [39, model === 'fox' ? 56 : 58, 13, 4] : [model === 'hare' ? 54 : 58, 29, 4, 11];
+  return G('gate', E(x, y, w + 2, h + 2, '#a77bff', 'fill-opacity=".32"')
+    + E(x, y, w, h, 'url(#robot-void)', 'stroke="#b18aff" stroke-width="1.4"')
+    + E(x, y, w - 1.4, h - 1, 'none', 'stroke="#ebddff" stroke-width=".7"')
+    + C(x + w, y - h, .9, '#ffd968') + C(x - w, y + h, .8, '#fff'));
+}
 const props = {
   type: () => G('lap', R(14.4, 42.4, 35.2, 17.4, 3.4, 'url(#robot-metal)', 'stroke="#a5b0d4" stroke-width=".7"') + R(16, 44, 32, 14.2, 2.4, 'none', 'stroke="#fff" stroke-opacity=".8" stroke-width=".7"') + C(32, 50.8, 4.4, '#cdd5ee') + G('key', C(32, 50.8, 4.4, '#86ecff')) + L('M29.9 49.1l1.8 1.7-1.8 1.7M32.9 52.6h1.8', '#3f4bc4', 1.1) + R(9.4, 59, 45.2, 3.4, 1.7, 'url(#robot-metal)', 'stroke="#a5b0d4" stroke-width=".6"') + R(27.4, 59, 9.2, 1.1, .5, '#8f9ac2')),
-  portal: () => G('gate', E(57, 41, 5.6, 13, '#a77bff', 'fill-opacity=".25"') + E(57, 41, 4, 11, 'url(#robot-void)', 'stroke="#c9a8ff" stroke-width="1.5"')) + G('gate', L('M57 30a4 11 0 0 1 0 22', '#e2d0ff', 1.6) + C(61.6, 31, .9, '#ffd968') + C(62.4, 47, .7, '#fff') + C(52.6, 28.6, .7, '#ffd968')) + G('reach', L('M42 36L54 41', '#38445e', 4) + C(54, 41, 2.8, 'url(#robot-metal)')),
   rocket: () => G('puff', C(22, 60, 4, '#fff') + C(32, 61, 4.6, '#fff') + C(42, 60, 4, '#fff')) + G('burn', G('flame', P('M17 55h6.4l-3.2 9.5Z', 'url(#robot-flame)') + P('M40.6 55H47l-3.2 9.5Z', 'url(#robot-flame)'))),
-  ask: () => [1, 2, 3].map(n => `<g class="robot-wave w${n}">${C(50, 35.4, 7, 'none', 'stroke="#e08a1e" stroke-width="1.4"')}</g>`).join('') + G('say', P('M46.4 1.6h11.2q4 0 4 4v6q0 4-4 4h-6.8l-4.6 4.2.6-4.4q-4.4-.2-4.4-3.8v-6q0-4 4-4Z', '#fff', 'stroke="#f09a2a" stroke-width="1.5"') + L('M49.4 6.4q.2-2.6 2.8-2.6 2.7 0 2.7 2.4 0 1.6-2.7 2.8v.9', '#d9780c', 1.9) + C(52.2, 12.4, 1.2, '#d9780c'), [46, 19]),
+  ask: floor => [1, 2, 3].map(n => `<g class="robot-wave w${n}">${C(floor ? 39 : 48, floor ? 55 : 26, 7, 'none', 'stroke="#e08a1e" stroke-width="1.4"')}</g>`).join('') + G('say', P('M46.4 1.6h11.2q4 0 4 4v6q0 4-4 4h-6.8l-4.6 4.2.6-4.4q-4.4-.2-4.4-3.8v-6q0-4 4-4Z', '#fff', 'stroke="#f09a2a" stroke-width="1.5"') + L('M49.4 6.4q.2-2.6 2.8-2.6 2.7 0 2.7 2.4 0 1.6-2.7 2.8v.9', '#d9780c', 1.9) + C(52.2, 12.4, 1.2, '#d9780c'), [46, 19]),
   sleep: () => `<g transform="translate(46 32)">${G('bubble', C(4.4, 1, 5.4, 'url(#robot-soap)', 'stroke="#8fd3f7" stroke-width=".8"') + E(6, -1.2, 1.5, 1, '#fff', 'transform="rotate(-30)"') + C(2.6, 3.4, .6, '#fff'))}${G('pop', L('M11 1h3M7-6l1.8-2.8M7 8l1.8 2.8M12-4l2.4-1.6M12 6l2.4 1.6', '#6fbdec', 1.5))}</g>`,
-  coffee: () => G('sip', G('steam', L('M51.6 37.4q-2-3 0-5.4t0-5', '#8f9bbf', 1.6) + L('M56.4 37.4q-2-3 0-5.4t0-5', '#8f9bbf', 1.6)) + mug),
-  fish: () => G('rod', L('M41 53Q53 36 63 11', '#5b3a24', 2.2) + L('M41 53Q53 36 63 11', '#a8703f', 1.1) + L('M39.4 55.4L44 48.6', '#2f3550', 3.2) + C(45.8, 48.4, 2.5, 'url(#robot-metal)', 'stroke="#6c7a91" stroke-width=".7"') + C(45.8, 48.4, .8, '#39435f'), [41, 53]) + G('pail', P('M47 53.6h11l-1.4 8.2q-.2 1-1.4 1h-5.4q-1.2 0-1.4-1Z', 'url(#robot-metal)', 'stroke="#8f9ac2" stroke-width=".7"') + E(52.5, 53.8, 5.5, 1.6, '#4db5e6') + E(51.4, 53.6, 2, .5, '#fff', 'fill-opacity=".7"') + L('M47.4 53.4Q52.5 46.6 57.6 53.4', '#8f9ac2', .8) + L('M48.2 58.4h8.6', '#8f9ac2', .7)),
-  bubble: () => R(13.4, 47.4, 7.4, 10.4, 2, 'url(#robot-soap)', 'stroke="#6fbdec" stroke-width=".8"') + R(13.8, 51.4, 6.6, 6, 1.6, '#ff8fb5') + R(14.4, 45.4, 5.4, 2.6, 1, '#fff', 'stroke="#c3cbea" stroke-width=".5"') + L('M51.6 44L55 34.6', '#e0567f', 1.5) + G('film', C(56.4, 30.4, 4, 'url(#robot-soap)')) + C(56.4, 30.4, 4, 'none', 'stroke="#e0567f" stroke-width="1.5"'),
+  coffee: floor => G(floor ? 'nudge' : 'sip', (floor ? L('M53 42l-3-5-7-1', '#4b7991', 1.8) : '') + G('steam', L('M51.6 37.4q-2-3 0-5.4t0-5', '#8f9bbf', 1.6) + L('M56.4 37.4q-2-3 0-5.4t0-5', '#8f9bbf', 1.6)) + mug),
+  fish: floor => (floor ? G('stand', L('M35 61h12M36 60l5-7 5 7', '#435479', 2.3) + C(41, 53, 3, 'url(#robot-metal)')) : '') + G('rod', L('M41 53Q53 36 63 11', '#5b3a24', 2.2) + L('M41 53Q53 36 63 11', '#a8703f', 1.1) + L('M39.4 55.4L44 48.6', '#2f3550', 3.2) + C(45.8, 48.4, 2.5, 'url(#robot-metal)', 'stroke="#6c7a91" stroke-width=".7"') + C(45.8, 48.4, .8, '#39435f'), [41, 53]) + G('pail', P('M47 53.6h11l-1.4 8.2q-.2 1-1.4 1h-5.4q-1.2 0-1.4-1Z', 'url(#robot-metal)', 'stroke="#8f9ac2" stroke-width=".7"') + E(52.5, 53.8, 5.5, 1.6, '#4db5e6') + E(51.4, 53.6, 2, .5, '#fff', 'fill-opacity=".7"') + L('M47.4 53.4Q52.5 46.6 57.6 53.4', '#8f9ac2', .8) + L('M48.2 58.4h8.6', '#8f9ac2', .7)),
+  bubble: floor => floor ? G('film', C(54, 39, 3.5, 'url(#robot-soap)', 'stroke="#6fbdec" stroke-width=".7"')) : R(13.4, 47.4, 7.4, 10.4, 2, 'url(#robot-soap)', 'stroke="#6fbdec" stroke-width=".8"') + R(13.8, 51.4, 6.6, 6, 1.6, '#ff8fb5') + R(14.4, 45.4, 5.4, 2.6, 1, '#fff', 'stroke="#c3cbea" stroke-width=".5"') + L('M51.6 44L55 34.6', '#e0567f', 1.5) + G('film', C(56.4, 30.4, 4, 'url(#robot-soap)')) + C(56.4, 30.4, 4, 'none', 'stroke="#e0567f" stroke-width="1.5"'),
   moon: () => P('M8 30A25 25 0 1 0 52 44 21 21 0 0 1 8 30Z', 'url(#robot-moon)') + C(15, 44, 2.6, '#e2ae55', 'fill-opacity=".5"') + C(22, 51.6, 1.8, '#e2ae55', 'fill-opacity=".5"') + C(32, 54, 2.3, '#e2ae55', 'fill-opacity=".45"') + C(42.4, 51.4, 1.3, '#e2ae55', 'fill-opacity=".5"') + L('M9.4 35A24 24 0 0 0 22 54', '#fff', 1.4, 'stroke-opacity=".55"') + '<g class="robot-z" font-family="system-ui,sans-serif" font-weight="800" fill="currentColor"><text x="50" y="13" font-size="9">z</text><text x="50" y="13" font-size="11">z</text><text x="50" y="13" font-size="13">Z</text></g>',
 };
 
@@ -72,9 +83,20 @@ const LANE = {
   fish: `<i class="line"></i>${go('fish', small(22, 14, P('M14.6 7L21 2.2q-1.2 4.8 0 9.6z', '#ff7a5a') + P('M7 2.6q3-3 6 .2z', '#ff7a5a') + E(8.8, 7, 8.2, 5, 'url(#robot-koi)') + C(4.6, 5.9, 1.5, '#fff') + C(4.3, 5.9, .8, '#1f2533') + L('M9.4 4.4q1.6 2.6 0 5.2M12.2 4.8q1.4 2.2 0 4.4', '#e8603f', .9)))}`,
   bubble: SOAP.map((soap, n) => go('soap', soap, n + 1)).join(''),
 };
+const gate = `<i class="at-gate">${small(48, 10, E(24, 5, 23, 4.6, '#a77bff', 'fill-opacity=".28"') + E(24, 5, 20, 3.4, 'url(#robot-void)', 'stroke="#b48cff" stroke-width="1.3"'))}</i>`;
+const glove = t => `<i class="at-glove">${small(20, 44, L('M10 0v30', TONE[t][3], 6) + L('M10 0v30', TONE[t][2], 4) + R(5, 25, 10, 4, 1.6, '#fff', 'stroke="#b9c2dc" stroke-width=".5"') + C(10, 34.6, 7, `url(#robot-${t})`, 'stroke="url(#robot-rim)" stroke-width=".9"') + L('M6.6 37.4v3M10 38.2v3.2M13.4 37.4v3', TONE[t][3], 1))}</i>`;
+/** A split hoof or a paw pad echoes the contact on the left, without adding a human arm. */
+function footprint(model) {
+  const ox = model === 'ox';
+  const pad = ox
+    ? P('M11 3C6 4 2 11 2 17Q2 22 9 20L11 3ZM13 3C18 4 22 11 22 17Q22 22 15 20L13 3Z', '#096b80')
+    : P('M5 17Q12 5 19 17C22 23 15 20 12 20S2 23 5 17Z', '#bc5823')
+      + [[4,10],[9,6],[15,6],[20,10]].map(([x,y]) => E(x,y,2.4,3.3,'#bc5823')).join('');
+  return `<i class="at-print">${small(24, 24, C(12, 12, 11.7, '#fff', 'fill-opacity=".94"') + pad)}</i>`;
+}
 /** What happens at the state itself, over it or around its check. */
 const END = {
-  portal: t => `<i class="at-gate">${small(48, 10, E(24, 5, 23, 4.6, '#a77bff', 'fill-opacity=".28"') + E(24, 5, 20, 3.4, 'url(#robot-void)', 'stroke="#b48cff" stroke-width="1.3"'))}</i><i class="at-glove">${small(20, 44, L('M10 0v30', TONE[t][3], 6) + L('M10 0v30', TONE[t][2], 4) + R(5, 25, 10, 4, 1.6, '#fff', 'stroke="#b9c2dc" stroke-width=".5"') + C(10, 34.6, 7, `url(#robot-${t})`, 'stroke="url(#robot-rim)" stroke-width=".9"') + L('M6.6 37.4v3M10 38.2v3.2M13.4 37.4v3', TONE[t][3], 1))}</i>`,
+  portal: (t, model) => gate + (quadruped(model) ? footprint(model) : glove(t)),
   rocket: (_, model) => `<i class="at-rider">${strip('rocket', model)}</i>`,
   ask: () => `<i class="at-bang">${small(16, 16, C(8, 8, 7.2, '#ef7d1a', 'stroke="#fff" stroke-width="1.2"') + L('M8 4.2v4.2', '#fff', 2) + C(8, 11.6, 1.15, '#fff'))}</i>`,
   sleep: () => '<i class="at-zed n1">z</i><i class="at-zed n2">z</i>',
