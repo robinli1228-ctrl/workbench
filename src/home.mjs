@@ -2190,7 +2190,9 @@ const server = http.createServer(async (req, res) => {
     }
     if (req.method !== 'GET') return json(res, { error: tr('home.unsupportedRequest') }, 405);
     const files = pageFileMap();
-    const file = files[pathname]; if (!file) return json(res, { error: tr('home.pageNotFound') }, 404);
+    // Optional phone-only strips: keep these images out of the page install and /healthz file scans.
+    const strip = pathname === '/ai-crew/ox-charge.webp' || /^\/ai-crew\/(ox|human|fox|hare|panda)-(type|kick|portal|rocket|ask|sleep|coffee|music|fish|bubble|throw|cheer|leap)\.webp$/.test(pathname);
+    const file = strip ? pathname.slice(1) : files[pathname]; if (!file) return json(res, { error: tr('home.pageNotFound') }, 404);
     let bytes = await readFile(join(base, 'public', file));
     // The service worker's cache name carries a fingerprint of every page file, so any change installs a fresh cache.
     if (pathname === '/sw.js') bytes = Buffer.from(String(bytes).replace(/^(const CACHE = 'agent-workbench-static-[^']*)'/m, `$1-${await staticFingerprint(files)}'`));
@@ -2201,7 +2203,7 @@ const server = http.createServer(async (req, res) => {
     const etag = `W/"${createHash('sha256').update(bytes).digest('base64url').slice(0, 22)}"`;
     const asked = String(req.headers['if-none-match'] || '').split(',').map(value => value.trim().replace(/^W\//, ''));
     if (asked.includes('*') || asked.includes(etag.slice(2))) { res.writeHead(304, { ETag: etag, 'Cache-Control': 'no-cache', Vary: 'Accept-Encoding' }); return res.end(); }
-    await sendBufferedResponse(req,res,bytes,{ 'Content-Type': { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.png': 'image/png', '.webmanifest': 'application/manifest+json; charset=utf-8' }[extname(file)], 'Cache-Control': 'no-cache', ETag: etag });
+    await sendBufferedResponse(req,res,bytes,{ 'Content-Type': { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.png': 'image/png', '.webp': 'image/webp', '.webmanifest': 'application/manifest+json; charset=utf-8' }[extname(file)], 'Cache-Control': 'no-cache', ETag: etag });
   } catch (e) { if (!res.headersSent) json(res, { error: e.message,...(e.folderPreparationReleased===true?{folderPreparationReleased:true}:{}),...(e.code?{code:e.code}:{}),...(e.limit?{limit:e.limit}:{}) }, 400); else res.end(); }
 });
 const wss = new WebSocketServer({ noServer: true, maxPayload: 1024 * 1024 });

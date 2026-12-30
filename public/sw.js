@@ -1,4 +1,4 @@
-const CACHE = 'agent-workbench-static-v280-integrated';
+const CACHE = 'agent-workbench-static-v282-ai-crew-hd';
 const STATIC = [
   '/render-budget.js', '/device-transport.js',
   '/native-side-ask.js', '/group-side-ask.js', '/source-sync-audit.js',
@@ -30,8 +30,8 @@ const STATIC = [
   '/output-language.js', '/vendor/opencc-t2cn.js', '/cli-recovery.js', '/session-queue.js', '/question-answer.js', '/load-bar.js'
 ];
 const staticPaths = new Set(STATIC);
-// These large optional images are cached only if requested, so first install cannot starve state/chat reads over SSH.
-const precache = STATIC.filter(path => !['/app-icon.png', '/agent-codex.png'].includes(path));
+// These optional assets are cached only if requested, so first install cannot starve state/chat reads over SSH.
+const precache = STATIC.filter(path => !['/app-icon.png', '/agent-codex.png', '/ai-robots.js'].includes(path));
 
 self.addEventListener('install', event => {
   event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(precache)).catch(async error => {
