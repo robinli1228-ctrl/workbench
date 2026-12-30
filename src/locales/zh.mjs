@@ -778,7 +778,7 @@ mode 为 parallel 或 serial；purpose 为 plan/audit/develop/test/merge/migrati
   'wechat.log': '微信通道：{reason}',
   'wechat.codeInvalid': '请输入手机微信上显示的数字',
   'wechat.off': '微信通知已在“设置 → 插件”里关闭，发不过去',
-  'wechat.stopped': '微信通知中途在“设置 → 插件”里关过，没有发完',
+  'wechat.stopped': '微信中途关闭或解绑过，这条没有发完',
   'wechat.unsupported': '这种消息我看不了，请发文字、语音、图片或文件。',
   'wechat.mediaFailed': '附件没取下来（{reason}），请再发一次。',
   // src/page-links.mjs

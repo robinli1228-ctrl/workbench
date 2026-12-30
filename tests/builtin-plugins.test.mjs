@@ -112,7 +112,12 @@ test('switching WeChat off ends what is being sent, even if it is on again at on
     e.flip(false); if (again) e.flip(true); else e.scan(); first();
     assert.equal((await one).sent, arrives); const { sent, note } = await two; assert.equal(sent, false); assert.match(note, /switched off/);
     await e.pass(); assert.equal(e.sent.length, 1); assert.deepEqual(e.phone.map(text => text[0]).sort(), arrives ? ['t'] : ['t', 'x'], 'once each');
-    assert.deepEqual(e.db.get('assistantReports', 'state').outbox, [], 'nothing comes again later'); e.close();
+    assert.deepEqual(e.db.get('assistantReports', 'state').outbox, [], 'nothing comes again later');
+    if (!again) { e.flip(true); await e.pass(); }
+    // The same words once more in that turn: not sent twice, and only what arrived counts as sent. Another turn sends them anew.
+    const words = arrives ? 'one' : 'x'.repeat(7200), once = await e.reports.tellUser({ id: 'a' }, words); assert.equal(once.sent, arrives); if (!arrives) assert.match(once.note, /switched off/);
+    assert.equal((await e.reports.tellUser({ id: 'a' }, 'two')).sent, false); assert.equal(e.sent.length, 1);
+    assert.deepEqual(await e.reports.tellUser({ id: 'b' }, words), { sent: true }); assert.equal(e.sent.length, arrives ? 2 : 4); assert.equal((await e.reports.tellUser({ id: 'b' }, words)).sent, true); assert.equal(e.sent.length, arrives ? 2 : 4); e.close();
   }
 });
 

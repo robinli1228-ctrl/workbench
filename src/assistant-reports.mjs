@@ -146,6 +146,8 @@ export class AssistantReports {
     const left = state.outbox.filter(item => !item.failed && !item.boundAt && item.id !== this.going);
     for (const m of [...this.#matters().values()]) if (OPEN.includes(m.status)) { this.#matters().delete(m.id); this.db.remove(MATTERS, m.id); }
     if (this.#pictures()) this.db.remove(STATE, 'pictures');
+    // Kept, so that the same words once more in that turn do not count as sent; #entry takes out what arrives after all.
+    if (state.outbox.length) state.unsent = [...state.unsent || [], ...state.outbox.map(item => item.id)].slice(-30);
     Object.assign(state, { seq: this.db.latestReceiptSeq(), summaryDay: this.#summaryStart(), outbox: [] });
     return left;
   }
@@ -358,13 +360,12 @@ export class AssistantReports {
   async tellUser(run, text) {
     const words = await pageScript(String(text || '').trim()); if (!words || words.length > 12000) throw new Error(tr('assistantReports.relayUsage'));
     if (!this.active()) throw new Error(tr(this.channel.view().off ? 'wechat.off' : 'assistantReports.unbound'));
-    const id = relayId(this.db, [run.id, 'wechat', words]), { switches } = this.channel;
+    const id = relayId(this.db, [run.id, 'wechat', words]);
     if (!this.db.get('roomMessages', id)) { const state = this.#state(); this.#say(state, id, words, 'reply'); this.db.put(STATE, state); this.change(); }
     // One more pass when a send was already on its way as this one was added.
-    const told = [...await this.#send()]; if (this.#state().outbox.some(item => item.id === id && !item.failed)) told.push(...await this.#send());
-    if (this.channel.switches !== switches && !told.includes(id)) return { sent: false, note: tr('wechat.stopped') };
-    const left = this.#state().outbox.find(item => item.id === id);
-    return left ? { sent: false, note: tr('assistantReports.notTaken') } : { sent: true };
+    await this.#send(); if (this.#state().outbox.some(item => item.id === id && !item.failed)) await this.#send();
+    const stopped = this.#state().unsent?.includes(id); if (!stopped && !this.#waits(id)) return { sent: true };
+    return { sent: false, note: tr(stopped || this.channel.view().off ? 'wechat.stopped' : 'assistantReports.notTaken') };
   }
   /** Asked in WeChat, or by a timer the user set in this conversation: not what was asked on the page. */
   #toWechat(run) {
@@ -406,27 +407,25 @@ export class AssistantReports {
     if (wechat) this.#say(state, id, text, 'reply', { about }); else this.rooms.assistantNotice({ id, text, about });
     this.db.put(STATE, state); this.change(); void this.#send();
   }
-  /** Sends what waits; resolves to the IDs of what arrived. */
-  #send() { return this.sending ||= this.#drain().catch(error => { this.#fault(error); return []; }).finally(() => { this.sending = this.going = null; }); }
+  #send() { return this.sending ||= this.#drain().catch(error => this.#fault(error)).finally(() => { this.sending = this.going = null; }); }
   /** A message of the conversation as WeChat shows it, in the script the page shows. */
   #text(id) { return pageScript(wechatText(this.db.get('roomMessages', id)?.text || '')); }
   /** Whether it is still to be sent: WeChat switched off, even for a moment, clears what waited. */
   #waits(id) { return this.#state().outbox.some(item => item.id === id); }
   async #toPhone(entry, text = null) { this.notify({ kind: entry.kind, projectId: ASSISTANT_PROJECT_ID, conversationId: ASSISTANT_PROJECT_ID, role: '', text: text ?? await this.#text(entry.id) }); }
   async #drain() {
-    const told = [];
     for (let entry; (entry = this.#state().outbox.find(item => !item.failed));) {
       this.going = entry.id; const text = await this.#text(entry.id);
       if (entry.boundAt && entry.boundAt !== this.channel.view().boundAt) { this.#entry(entry.id, null); continue; }
       const result = !text ? { delivered: true } : this.#waits(entry.id) ? await this.channel.send(text, { ref: entry.id }) : { delivered: false };
       this.#entry(entry.id, result.delivered ? null : { ...entry, failed: true, at: this.now().toISOString() });
-      if (result.delivered) told.push(entry.id); else await this.#toPhone(entry, text);
+      if (!result.delivered) await this.#toPhone(entry, text);
     }
-    return told;
   }
   #entry(id, value) {
     const state = this.#state(), old = this.now().getTime() - RESEND_MS;
     state.outbox = state.outbox.flatMap(item => item.id === id ? value ? [value] : [] : [item]).filter(item => !item.failed || Date.parse(item.at) > old).slice(-30);
+    if (!value && state.unsent) state.unsent = state.unsent.filter(item => item !== id);
     this.db.put(STATE, state);
   }
   /** WeChat takes messages again once the user wrote: what it refused before goes out as one, each question by itself so that a quote names it. */
