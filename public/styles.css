@@ -3634,6 +3634,7 @@ body :is(.native-setting, .run-toolbar) select:not([multiple]):not([size]) { hei
 .native-queue .message-queue-note { flex: none; color: #b7791f; font-size: 12px; white-space: nowrap; }
 .native-queue .message-queue-item .icon-button { width: 28px; height: 28px; min-height: 28px; padding: 5px; border: 0; border-radius: 7px; background: transparent; color: var(--muted); box-shadow: none; }
 .native-queue .message-queue-item .icon-button svg { width: 16px; height: 16px; }
+.native-queue .message-queue-item .message-queue-steer.is-active { color: var(--accent); background: var(--accent-tint); opacity: 1; }
 .native-queue .message-queue-item .message-queue-delete:hover:not(:disabled) { color: var(--danger); background: #fdecec; }
 .native-queue summary { padding-right: 8px; }
 :is(.native-queue, #message-queue) summary .message-queue-pause { margin-left: auto; width: 28px; min-width: 28px; height: 28px; min-height: 28px; padding: 5px; border: 0; border-radius: 8px; background: transparent; color: var(--muted); box-shadow: none; }
