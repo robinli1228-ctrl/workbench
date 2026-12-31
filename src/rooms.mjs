@@ -15,7 +15,7 @@ import { isRoleConfigured, isSupervisorName, isBroadcastName } from './default-r
 import { roleWorkspace } from './project-repositories.mjs';
 import { executionConflict } from './execution-workspace.mjs';
 
-import { concurrentWritesAllowed, folderWriters } from './concurrent-writes.mjs';
+import { lockRules } from './concurrent-writes.mjs';
 import { folderProjectIds } from './shared-folder.mjs';
 /** A takeover of another project bound to the same folder holds this one too; the reason names that project. */
 const takeoverReason=(db,lock,projectId,nodeId)=>lock?.projectId&&lock.projectId!==projectId&&folderProjectIds(db,projectId,nodeId).includes(lock.projectId)?tr('rooms.sharedFolderTakeover',{project:db.get('projects',lock.projectId)?.name||lock.projectId}):tr('rooms.projectUnderManualTerminalTakeover');
@@ -36,9 +36,11 @@ export function handoffOnly(run,report=run?.report){return run?.status==='succee
 
 /** Arrival time, or the slot the user dragged the queued item into; priority ranks still come first. */
 export const queueKey=t=>Number.isFinite(t.queueOrder)?t.queueOrder:(Date.parse(t.createdAt)||0);
+/** The timer's own message (its request is the one adoptTask made for it). Work that roles hand out later in the chain it began carries scheduledJobId too, but is theirs. */
+export const timerMessage=task=>Boolean(task.scheduledJobId)&&(!task.requestId||task.requestId===`task:${task.id}`);
 /** Steering first, then queue order; a wake holds the slot of the wait it ends, so dragging the wait moves the wake too. */
 export function orderRoleQueue(tasks,discussionUsed=()=>false) {
-  const rank=t=>t.steering ? -1 : (t.discussionDeliveryId||t.discussionIntentId) ? (discussionUsed(t.roleSnapshot?.nodeId)?1:0) : t.scheduledJobId||t.proactiveInitial ? 2 : 1;
+  const rank=t=>t.steering ? -1 : (t.discussionDeliveryId||t.discussionIntentId) ? (discussionUsed(t.roleSnapshot?.nodeId)?1:0) : timerMessage(t)||t.proactiveInitial ? 2 : 1;
   return [...tasks].sort((a,b)=>rank(a)-rank(b)||queueKey(a)-queueKey(b));
 }
 /** Reordering permutes the queued items' existing keys, so other projects' items keep their relative positions. */
@@ -656,7 +658,7 @@ export class Rooms {
         // One role keeps one session per group chat: turns in the same chat run in order, other chats' sessions run alongside
         // (device capacity and the project work window below still apply).
         : active.some(r => r.roleId === role.id && conversationIdOf(r) === conversationIdOf(task)) ? tr('rooms.waitingForRoleFinishIts')
-        : executionConflict({...task,nodeId:role.nodeId},active,{concurrent:concurrentWritesAllowed(this.db.get('projects',task.projectId),worker),folderProjects:folderWriters(this.db,task.projectId,role.nodeId,worker)}) ? (task.execution?.exclusive ? tr('rooms.waitingForExclusiveOperationWindow') : tr('rooms.waitingForProjectWorkspaceExclusive'))
+        : executionConflict({...task,nodeId:role.nodeId},active,lockRules(this.db,task.projectId,role.nodeId,worker)) ? (task.execution?.exclusive ? tr('rooms.waitingForExclusiveOperationWindow') : tr('rooms.waitingForProjectWorkspaceExclusive'))
         : this.fsFenced?.(role.nodeId) ? tr('worker.fsStalled')
         : active.some(r => r.nodeId === role.nodeId && r.status === 'reconciling') ? tr('rooms.nodeHasRunsAwaitingReconciliation')
         : active.filter(r => r.nodeId === role.nodeId).length+reservedTerminalSlots(this.db,role.nodeId)+(worker.capabilities.cliCapacity!==1&&worker.capabilities.summaryBatches===1?0:worker.organizerBusy||0) >= (worker.capacity || 1) ? tr('rooms.waitingForNodeBecomeIdle')

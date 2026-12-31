@@ -49,7 +49,7 @@ import { writeHandoff } from './wb-tools.mjs';
 import {handoffReadPaths} from './handoff-paths.mjs';
 import { resolveNodeKind } from './node-kind.mjs';
 import { normalizeRemoteDesktopUrl, windowsDesktopUrl } from './remote-desktop.mjs';
-import { launchPreparation, launchDirectoryReads, traceFileWait, validateLaunch, afterProcessExit, recordDeliveryResult, recoverDeliveryCommands, continuationSource, workspaceTakenByLaterRun } from './worker-coordinator.mjs';
+import { launchPreparation, launchDirectoryReads, traceFileWait, validateLaunch, afterProcessExit, recordDeliveryResult, recoverDeliveryCommands, continuationSource, claimWorkspace, workspaceTakenByLaterRun } from './worker-coordinator.mjs';
 import {CliSessionRecovery,driverIdentity} from './cli-session-recovery.mjs';
 import { publishDelivery } from './git-delivery.mjs';
 import { composeAgentInstructions, englishExecutionRules, executionRules, projectNotesText } from './platform-prompts.mjs';
@@ -442,7 +442,7 @@ async function command(m) {
         assertExecutionInputVersions(inputRepositoryVersions,inputBaselines);
       }
       const repositoryRoots = executionRepositories.filter(r=>r.localRoot).map(r=>r.localRoot);
-      if (!source || m.task.mode !== 'read-only') db.put('workspaceOwners', { id: folder, runId: c.runId });
+      if (!source || m.task.mode !== 'read-only') claimWorkspace(db,folder,{id:c.runId,concurrentWrites:m.run.concurrentWrites,name:m.run.roleSnapshot?.name});
       if(m.run.sourceInputs?.length||m.run.sourceConflictId)emit(c.runId,'status',{sourceInputs:m.run.sourceInputs||[],sourceInputReceipts,sourceConflictId:m.run.sourceConflictId||null,sourceConflictGeneration:m.run.sourceConflictGeneration,sourceConflictAssignmentId:m.run.sourceConflictAssignmentId});
       if (reservation.stopRequested || homeDisconnected || ws?.readyState !== 1) { emit(c.runId, 'status', { status: 'interrupted', error: tr('worker.interruptedByStopDisconnectBefore') }); return; }
       const runtimeType = m.run.roleSnapshot?.runtime || 'codex';
@@ -737,7 +737,9 @@ async function command(m) {
     try {
       const s = sessions.get(c.runId);
       if (!s?.questionsSupported || s.stopping || s.done) throw new Error(tr('worker.questionNoLongerWaiting'));
-      s.answerQuestion({ id, answers: traditionalAnswers(c.answers || {}), skip: c.skip === true });
+      const beside=db.get('runs',c.runId)?.workedBeside;
+      s.answerQuestion({ id, answers: traditionalAnswers(c.answers || {}), skip: c.skip === true, note: beside?.length ? sentText('turnInput.workedBeside',{names:beside.join(', ')}) : '' });
+      if(beside)db.put('runs',{...db.get('runs',c.runId),workedBeside:[]});
     } catch (e) { emit(c.runId, 'question_resolved', { id, status: 'expired' }); emit(c.runId, 'log', { text: e.message }); }
   }
   send({ type: 'command_ack', id: c.id });

@@ -48,6 +48,7 @@ import {RecentOutputs} from './recent-outputs-cache.mjs';
 import {deviceAccessFor,normalizeDeviceAccess} from './device-access.mjs';
 import {createDeviceOperations} from './device-operations-home.mjs';
 import {silentRunDetail} from './run-processes.mjs';
+import {pausedForUser} from './execution-workspace.mjs';
 import {folderProjectIds,ownerBindings} from './shared-folder.mjs';
 import {ProjectFiles} from './project-files.mjs';
 import {MediaStreams,MEDIA_CACHE_CONTROL,cachedMediaAllowed} from './media-streams.mjs';
@@ -2356,8 +2357,8 @@ wss.on('connection', ws => {
         // Output only (reply text, commentary, tool steps, logs, subagent and background tasks): the runs' live views follow it.
         if(!stateChanged&&RUN_OUTPUT_EVENTS.has(m.event.type))runOutput(m.event.runId,m.event.seq);
         else if(!stateChanged&&['usage','context_usage'].includes(m.event.type))usageChanged();else change();
-        // A run that ended (or a delivery that settled) can let the next turn, a wake or a queued message start now.
-        if(m.event.type==='delivery'||m.event.type==='status'&&terminal.has(db.get('runs',m.event.runId)?.status))scheduleChatSoon();
+        // A run that ended or paused for the user (or a delivery that settled) can let the next turn, a wake or a queued message start now.
+        if(m.event.type==='delivery'||m.event.type==='status'&&(run=>run&&(terminal.has(run.status)||pausedForUser(run)))(db.get('runs',m.event.runId)))scheduleChatSoon();
       }
       if (nativeTurns.message(nodeId,m)) return;
       if (m.type === 'command_ack') { const c = db.get('commands', m.id); if (c?.nodeId === nodeId&&!c.acked) {db.put('commands', { ...c, acked: true,ackedAt:new Date().toISOString() });ordinaryChange();} }

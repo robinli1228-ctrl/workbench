@@ -121,6 +121,18 @@ export function recoverDeliveryCommands(db) {
   }
 }
 
+/**
+ * A run starts in this folder. One admitted beside others (concurrentWrites) does not take the folder from the turns still
+ * going there: they are stamped too, so a turn paused for the user can still deliver, and its answer names who came
+ * (workedBeside) because it started without the rules for working at the same time.
+ */
+export function claimWorkspace(db,folder,run) {
+  db.put('workspaceOwners',{id:folder,runId:run.id});
+  if(run.concurrentWrites!==true)return;
+  for(const other of db.activeRuns())if(other.id!==run.id&&other.workspace===folder&&(other.concurrentWrites!==true||other.workedBeside))
+    db.put('runs',{...other,concurrentWrites:true,workedBeside:[...new Set([...(other.workedBeside||[]),run.name].filter(Boolean))]});
+}
+
 /** Another run took over the delivery source's directory; runs of a concurrent-writes project share it by design, so that proves nothing. */
 export const workspaceTakenByLaterRun=(owner,source,runId)=>Boolean(owner&&owner.runId!==runId&&source?.concurrentWrites!==true);
 

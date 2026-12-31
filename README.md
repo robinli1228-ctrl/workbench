@@ -220,7 +220,7 @@ The [operating guide](docs/OPERATING-GUIDE.md) covers device onboarding, account
 - **One Home.** Automatic replication and failover are not implemented. An unavailable or sleeping Home cannot dispatch work.
 - **CLI differences.** Available models, history, side questions, and quota reporting depend on the CLI and device. Missing information is not evidence of zero usage or a completed task.
 - **Explicit file synchronization.** Synchronization must be configured. The optional simple metadata mode supports two devices and retains the Mac display-side requirement; compare its behavior and limits in the [file-sync contract](docs/design-source-sync.md).
-- **Concurrent editing.** The project's Concurrent edits switch is off by default. Turning it on does not add file-level locks; roles editing the same files can overwrite one another's changes.
+- **Concurrent editing.** Roles of one project take turns on a device, but a role waiting for your answer lets the others go on. The project's Concurrent edits switch is off by default. Turning it on does not add file-level locks; roles editing the same files can overwrite one another's changes.
 - **Task handoffs, not native-session migration.** Roles can exchange assignments, fixed code versions, and artifacts across devices. Controlled cross-device migration of native sessions remains a [design](docs/design-session-handoff.md).
 - **Review and release remain distinct.** A completed run, an accepted review, a merged commit, and a deployed version are separate outcomes. The collaboration workflow does not grant automatic merge or deployment permission.
 
