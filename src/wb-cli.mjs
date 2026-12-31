@@ -149,8 +149,8 @@ export async function main(argv = process.argv.slice(2)) {
       if(!cmd||['help','-h','--help'].includes(cmd)||cmd==='memory')return out(tr('wbCli.nativeHelp'));
       throw new Error(tr('wbCli.nativeHelp'));
     }
-    // Long-form guidance that left the platform template: read on demand, no turn context needed.
-    if(['help','-h','--help'].includes(cmd)&&['review','sync','errors','preview'].includes(sub))return out(tr(`wbTools.help${sub[0].toUpperCase()}${sub.slice(1)}`));
+    // Long-form guidance that left the platform template: read on demand, no turn context needed; one that is there gives the language.
+    if(['help','-h','--help'].includes(cmd)&&['review','sync','errors','preview'].includes(sub)){try{loadTurnContext(process.env,{turnId});}catch{}return out(tr(`wbTools.help${sub[0].toUpperCase()}${sub.slice(1)}`));}
     // The turn file can be the only source of the assistant flag. Offline help still works after a turn expires.
     const turnHelp=()=>{
       const inherited=process.env.WB_PLATFORM_ASSISTANT;

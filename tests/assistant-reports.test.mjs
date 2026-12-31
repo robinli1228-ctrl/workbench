@@ -514,6 +514,24 @@ test('phone notifications leave to the assistant what it tells, and only while W
   assert.equal(mark(20) + mark(21), '\u2473(21)');
 });
 
+test('a report the assistant holds not worth a message stays on the page, and is not made again', async () => {
+  const e = await env(), ended = async text => { const work = e.ask('p1', text); await e.pass(1500); e.reply(work, 'Done.'); await e.pass(5); await e.pass(30); await e.pass(10); };
+  await ended('tidy the old exports'); assert.equal(e.matters('reporting').length, 1);
+  const silent = e.assistantReplies('\u65e0\u9700\u901a\u77e5'); await e.pass(3);
+  assert.deepEqual([e.sent.length, e.matters('reporting').length, e.matters('reported').length], [0, 0, 1]);
+  // The user saw no number for it: it is none of what they may refer to.
+  assert.deepEqual(e.matters('reported').map(m => [m.number, m.toldAt, m.noticeId]), [[1, undefined, undefined]]);
+  assert.equal(matterLines(e.db), null); await assert.rejects(e.reports.relay(e.reply(e.ask(ASSISTANT_PROJECT_ID, 'more on 1'), 'ok'), { item: 1, text: 'more' }), /1/);
+  e.bound = false; assert.equal(e.reports.covers({ kind: 'reply', projectId: ASSISTANT_PROJECT_ID, run: silent }), true, 'no phone notification either'); e.bound = true;
+  await e.pass(3600); assert.equal(e.sent.length, 0);
+  // More than the bare answer is a report like any other, and so is the bare answer once the user wrote into the turn.
+  await ended('and the new ones'); e.assistantReplies('\u2461 TMS: \u65e0\u9700\u901a\u77e5\u8d22\u52a1\u3002'); await e.pass(3); assert.equal(e.sent.length, 1);
+  assert.match(matterLines(e.db), /TMS: and the new ones/); assert.doesNotMatch(matterLines(e.db), /tidy the old exports/);
+  await ended('and the rest'); const added = e.ask(ASSISTANT_PROJECT_ID, 'anything new?', { via: 'wechat' });
+  e.db.put('tasks', { ...e.db.get('tasks', added.taskIds[0]), status: 'completed', mergedIntoRunId: 'joined' });
+  e.assistantReplies('Nothing to tell', { runId: 'joined' }); await e.pass(3); assert.equal(e.sent.length, 2);
+});
+
 test('a scheduled task reaches WeChat when there is something to tell, and says nothing otherwise', async () => {
   const e = await env(), timed = (text, extra = {}) => e.ask(ASSISTANT_PROJECT_ID, text, { scheduledJobId: 'mail', ...extra });
   await e.pass(3);

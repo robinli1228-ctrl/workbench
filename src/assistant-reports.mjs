@@ -335,21 +335,24 @@ export class AssistantReports {
     if (source?.source?.kind === 'assistant_report') {
       const items = [...this.#matters().values()].filter(item => item.taskId === run.taskId), waiting = items.filter(item => item.status === 'reporting');
       if (run.status !== 'succeeded' || !String(run.result || '').trim()) return waiting.length ? this.#plain(state, waiting) : undefined;
+      // Held not worth a message: the items end here all the same, with no number the user could name, and nothing goes out.
+      const silent = this.#unsaid(run);
       for (const item of items) {
-        const told = { ...item, taskId: null, noticeId: m.id, toldAt: m.createdAt };
+        const told = { ...item, taskId: null, ...(silent ? {} : { noticeId: m.id, toldAt: m.createdAt }) };
         if (item.status === 'reporting') { this.#put({ ...told, status: 'reported' }); continue; }
         // More of it ended meanwhile: its number holds from now on, and what is new comes with the next report.
         const failures = Object.fromEntries(Object.entries(item.failures || {}).filter(([, failure]) => !item.telling?.includes(failure.runId)));
         this.#put({ ...told, ...(['open', 'due', 'held'].includes(item.status) ? { status: 'open', last: item.status === 'open' ? item.last : item.newest || item.last, failures } : {}) });
       }
       // Told in the fixed form already when the turn took too long.
-      if (items.length) state.outbox.push({ id: m.id, kind: 'reply' });
+      if (items.length && !silent) state.outbox.push({ id: m.id, kind: 'reply' });
     } else if (this.#toWechat(run) && !this.#unsaid(run)) state.outbox.push({ id: m.id, kind: 'reply' });
   }
-  /** The reply of a scheduled task that stays on the page: nothing was worth a message. What the user wrote into the turn gets its answer all the same. */
+  /** The reply of a scheduled task or of a report that stays on the page: nothing was worth a message. What the user wrote into the turn gets its answer all the same. */
   #unsaid(run) {
     if (run?.status !== 'succeeded' || !nothingToTell(run.result)) return false;
-    const ids = timedRuns(this.db, run); return Boolean(ids) && !joinedByUser(this.db, run.projectId, ids);
+    const ids = timedRuns(this.db, run) || (this.db.get('roomMessages', run.sourceMessageId || '')?.source?.kind === 'assistant_report' ? [run.id] : null);
+    return Boolean(ids) && !joinedByUser(this.db, run.projectId, ids);
   }
   /** What the assistant said after an item was told. Files that arrived, a scheduled task that began and one that found nothing are none of it. */
   #saidSince(m) {
