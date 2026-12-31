@@ -302,7 +302,8 @@ export class AssistantReports {
     // The user's own question goes first; a device or CLI that cannot work now does not hold the news back.
     if (!this.#able() || busy && waited > REPORT_WAIT_MS) return this.#plain(state, items);
     if (busy) { if (summary) state.summaryDay = ''; return; }
-    const numbered = items.map(m => this.#put({ ...m, number: this.#number(state), status: 'reporting', telling: [m.last, ...m.also || []].map(item => item.runId) }));
+    // The number an item was told by before stays aside: it is the one the user knows when this report ends up not sent.
+    const numbered = items.map(m => this.#put({ ...m, number: this.#number(state), toldAs: m.toldAt ? m.number : null, status: 'reporting', telling: [m.last, ...m.also || []].map(item => item.runId) }));
     const each = Math.min(ITEM_TEXT, Math.floor(REPORT_TEXT / numbered.length));
     const text = tr('assistantReports.event', { items: numbered.map(m => tr('assistantReports.item', { mark: mark(m.number), where: m.where, asked: m.title, minutes: Math.max(1, m.minutes), outcome: tr(`assistantReports.${m.last.status === 'failed' ? 'failed' : m.last.status === 'decided' ? 'decided' : 'done'}`),
       id: m.last.messageId || m.place.sessionId || '-', text: this.#results(m).map((text, _, all) => ends(text, Math.floor(each / all.length))).join('\n\n') || '-' })).join('\n\n') })
@@ -325,7 +326,7 @@ export class AssistantReports {
     const id = `notice-${randomUUID()}`, at = this.now().toISOString();
     // Each has its number before the first counts as told, so that none stands twice in one message.
     const numbered = items.map(m => m.number && m.status === 'reporting' ? m : this.#put({ ...m, number: this.#number(state), status: 'reporting' }));
-    const told = numbered.map(m => this.#put({ ...m, status: 'reported', taskId: null, noticeId: id, toldAt: at }));
+    const told = numbered.map(({ toldAs, ...m }) => this.#put({ ...m, status: 'reported', taskId: null, noticeId: id, toldAt: at }));
     this.#say(state, id, told.map(m => tr(`assistantReports.${m.last.status === 'failed' ? 'plainFailed' : m.last.status === 'decided' ? 'plainDecided' : 'plainDone'}`, { mark: mark(m.number), where: m.where, minutes: Math.max(1, m.minutes), text: this.#results(m).map(text => plainLine(text, 160)).filter(Boolean).join(' / ') || m.title })).join('\n'), items.every(m => m.last.status === 'failed') ? 'failure' : 'reply');
   }
   /** The assistant's own reply: a report, or an answer to something said in WeChat, goes there too. */
@@ -335,10 +336,11 @@ export class AssistantReports {
     if (source?.source?.kind === 'assistant_report') {
       const items = [...this.#matters().values()].filter(item => item.taskId === run.taskId), waiting = items.filter(item => item.status === 'reporting');
       if (run.status !== 'succeeded' || !String(run.result || '').trim()) return waiting.length ? this.#plain(state, waiting) : undefined;
-      // Held not worth a message: the items end here all the same, with no number the user could name, and nothing goes out.
+      // Held not worth a message: the items end here all the same and nothing goes out. The number of this report never reached
+      // the user, so an item keeps the one it was told by before, and one never told has none they could name.
       const silent = this.#unsaid(run);
-      for (const item of items) {
-        const told = { ...item, taskId: null, ...(silent ? {} : { noticeId: m.id, toldAt: m.createdAt }) };
+      for (const { toldAs, ...item } of items) {
+        const told = { ...item, taskId: null, ...(silent ? { number: toldAs ?? item.number } : { noticeId: m.id, toldAt: m.createdAt }) };
         if (item.status === 'reporting') { this.#put({ ...told, status: 'reported' }); continue; }
         // More of it ended meanwhile: its number holds from now on, and what is new comes with the next report.
         const failures = Object.fromEntries(Object.entries(item.failures || {}).filter(([, failure]) => !item.telling?.includes(failure.runId)));

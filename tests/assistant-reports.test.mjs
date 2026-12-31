@@ -532,6 +532,23 @@ test('a report the assistant holds not worth a message stays on the page, and is
   e.assistantReplies('Nothing to tell', { runId: 'joined' }); await e.pass(3); assert.equal(e.sent.length, 2);
 });
 
+test('an item told before keeps its number when a later report of it is not sent', async () => {
+  const e = await env(); for (const id of ['dev', 'qa']) e.db.put('roles', { ...e.db.get('roles', 'boss-p1'), id, name: id, systemSupervisor: false });
+  const work = e.ask('p1', '@dev check A @qa check B'), ends = (role, status) => e.reply({ ...work, taskIds: [work.taskIds.find(id => e.db.get('tasks', id).roleId === role)] }, `${role} done`, { status });
+  assert.equal(work.taskIds.length, 2); await e.pass(900);
+  ends('dev', 'failed'); await e.pass(30); await e.pass(605); await e.pass(12); e.assistantReplies('\u2460 TMS: A failed.'); await e.pass(3);
+  assert.deepEqual([e.sent.length, e.matters()[0].number], [1, 1]); const { noticeId, toldAt } = e.matters()[0];
+  ends('qa'); await e.pass(30); await e.pass(12); assert.deepEqual(e.matters('reporting').map(m => m.number), [2]);
+  e.assistantReplies('Nothing to tell'); await e.pass(3); await e.pass(3600);
+  // WeChat holds the first message only, and that is the one the user can still refer to.
+  assert.equal(e.sent.length, 1); assert.deepEqual(e.matters().map(m => [m.status, m.number, m.noticeId, m.toldAt, 'toldAs' in m]), [['reported', 1, noticeId, toldAt, false]]);
+  assert.match(matterLines(e.db), /\n1\. TMS: @dev check A/); const asked = e.reply(e.ask(ASSISTANT_PROJECT_ID, 'stop that one'), 'ok');
+  assert.deepEqual(await e.reports.relay(asked, { item: 1, stop: true }), { stopped: [e.matters()[0].id] }); await assert.rejects(e.reports.relay(asked, { item: 2, stop: true }), /2/);
+  // Told again in full, it goes by the new number like any other.
+  ends('qa'); await e.pass(30); await e.pass(12); e.assistantReplies('\u2462 TMS: B is done.'); await e.pass(3);
+  assert.deepEqual([e.sent.length, e.matters()[0].number, 'toldAs' in e.matters()[0]], [2, 3, false]); assert.notEqual(e.matters()[0].noticeId, noticeId);
+});
+
 test('a scheduled task reaches WeChat when there is something to tell, and says nothing otherwise', async () => {
   const e = await env(), timed = (text, extra = {}) => e.ask(ASSISTANT_PROJECT_ID, text, { scheduledJobId: 'mail', ...extra });
   await e.pass(3);
