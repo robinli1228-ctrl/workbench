@@ -1,7 +1,7 @@
 import {conversationIdOf} from './group-conversations.mjs';
 import {tr} from './i18n.mjs';
 import {folderProjectIds} from './shared-folder.mjs';
-import {pausedForUser} from './execution-workspace.mjs';
+import {executionConflict,pausedForUser} from './execution-workspace.mjs';
 /** A project's manual switch lets several roles on one device work in it at once; a Worker that cannot honour it keeps the lock. */
 export const concurrentWritesAllowed=(project,worker)=>project?.allowConcurrentWrites===true&&worker?.capabilities?.concurrentWrites===1;
 /**
@@ -13,8 +13,7 @@ export const folderWriters=(db,projectId,nodeId,worker)=>{
   return folderProjectIds(db,projectId,nodeId).filter(id=>id!==projectId&&!(own&&concurrentWritesAllowed(db.get('projects',id),worker)));
 };
 /** What executionConflict needs to decide on Home whether a run of this project may start on this device. */
-export const lockRules=(db,projectId,nodeId,worker)=>({concurrent:concurrentWritesAllowed(db.get('projects',projectId),worker),
-  besidePaused:worker?.capabilities?.concurrentWrites===1,folderProjects:folderWriters(db,projectId,nodeId,worker)});
+export const lockRules=(db,projectId,nodeId,worker)=>({concurrent:concurrentWritesAllowed(db.get('projects',projectId),worker),folderProjects:folderWriters(db,projectId,nodeId,worker)});
 
 /**
  * Roles already admitted on this device in this project, named once so a starting run can say who else is working. The
@@ -33,15 +32,15 @@ export const concurrentPeers=(db,projectId,nodeId,self={})=>{
 };
 
 /**
- * What a starting run records when it may overlap others: always with the project's switch on, else when it starts beside a
- * turn paused for the user. The Worker's own start check follows the stamp, so an answer given meanwhile does not fail it.
+ * What a starting run records when it may overlap others: always with the project's switch on, else when only the pause of a
+ * turn waiting for the user lets it start. The Worker's own start check follows the stamp, so an answer that arrives
+ * meanwhile does not fail the start.
  */
 export const concurrentStamp=(db,{projectId,nodeId,execution=null},self)=>{
-  const worker=db.get('workers',nodeId);
-  if(!concurrentWritesAllowed(db.get('projects',projectId),worker)){
-    if(execution||worker?.capabilities?.concurrentWrites!==1)return {};
-    const projects=folderProjectIds(db,projectId,nodeId);
-    if(!db.activeRuns(nodeId).some(r=>projects.includes(r.projectId)&&pausedForUser(r)))return {};
+  const rules=lockRules(db,projectId,nodeId,db.get('workers',nodeId));
+  if(!rules.concurrent){
+    const candidate={projectId,nodeId,execution},active=db.activeRuns();
+    if(executionConflict(candidate,active,rules)||!active.some(r=>pausedForUser(r)&&executionConflict(candidate,[{...r,paused:false}],rules)))return {};
   }
   return {concurrentWrites:true,concurrentPeers:concurrentPeers(db,projectId,nodeId,self)};
 };

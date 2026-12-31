@@ -7,6 +7,7 @@ import { Store } from '../src/store.mjs';
 import { Rooms } from '../src/rooms.mjs';
 import { tr, runWithLanguage } from '../src/i18n.mjs';
 import { executionConflict } from '../src/execution-workspace.mjs';
+import { concurrentStamp } from '../src/concurrent-writes.mjs';
 import { executionEnvironmentHint } from '../src/run-input.mjs';
 import { sentText } from '../src/input-language.mjs';
 import { claimWorkspace, continuationSource, workspaceTakenByLaterRun } from '../src/worker-coordinator.mjs';
@@ -183,24 +184,25 @@ test('the role\'s own session in another chat is named as such to a starting run
   assert.equal(roleIdle(e.db, { id: 'done', roleId: 'a', projectId: P, conversationId: 'chat2', roleSessionId: 'other-session' }), false);
 });
 
-const asking = { ...chat, status: 'waiting_user' };
+const asking = { ...chat, status: 'waiting_user', paused: true };
 test('conflict matrix: an ordinary run may start beside a turn paused for the user, and nothing else changes', () => {
-  const beside = { besidePaused: true };
-  assert.equal(executionConflict(chat, [asking], beside), false);
-  assert.equal(executionConflict(chat, [asking]), true, 'only where the caller says so');
-  assert.equal(executionConflict(chat, [asking, { ...chat, status: 'running' }], beside), true, 'a working role still holds the folder');
-  assert.equal(executionConflict(chat, [{ ...chat, status: 'running' }], beside), true);
-  assert.equal(executionConflict(chat, [{ ...asking, cliRecoveryWait: true }], beside), true, 'a start that waits for its previous CLI has not paused');
-  assert.equal(executionConflict(chat, [{ ...stage({ exclusive: true }), status: 'waiting_user' }], beside), true, 'an exclusive stage keeps its window while it asks');
-  assert.equal(executionConflict(stage({ exclusive: true }), [asking], beside), true, 'and does not start beside a paused turn');
-  assert.equal(executionConflict(chat, [{ ...asking, projectId: 'other' }], { ...beside, folderProjects: ['other'] }), false, 'the same for a project sharing the folder');
-  assert.equal(executionConflict(chat, [{ ...chat, status: 'running', projectId: 'other' }], { ...beside, folderProjects: ['other'] }), true);
+  const working = { ...chat, status: 'running', paused: true };
+  assert.equal(executionConflict(chat, [asking]), false);
+  assert.equal(executionConflict(chat, [working]), true, 'answered: it holds the folder again');
+  assert.equal(executionConflict(chat, [asking, working]), true, 'a working role still holds the folder');
+  assert.equal(executionConflict(chat, [{ ...asking, paused: false }]), true, 'its subagents or background commands still work');
+  assert.equal(executionConflict(chat, [{ ...asking, paused: undefined }]), true, 'an older Worker, or a start waiting for its previous CLI, does not say it paused');
+  assert.equal(executionConflict(chat, [{ ...stage({ exclusive: true }), status: 'waiting_user', paused: true }]), true, 'an exclusive stage keeps its window while it asks');
+  assert.equal(executionConflict(stage({ exclusive: true }), [asking]), true, 'and does not start beside a paused turn');
+  const shared = { folderProjects: ['other'] };
+  assert.equal(executionConflict(chat, [{ ...asking, projectId: 'other' }], shared), false, 'the same for a project sharing the folder');
+  assert.equal(executionConflict(chat, [{ ...working, projectId: 'other' }], shared), true);
 });
 
 test('a role waiting for the user\'s answer lets the next role on the device start; the folder is held again once somebody works', () => {
   const e = env({ project: {} });
   const a = e.ask('a', 1), b = e.ask('b', 2), c = e.ask('c', 3);
-  const set = (id, status) => e.db.put('runs', { ...e.state(id).run, status });
+  const set = (id, status, paused = true) => e.db.put('runs', { ...e.state(id).run, status, paused });
   go(e); set(a, 'running'); go(e);
   assert.equal(e.state(b).run, undefined, 'the first role works: the others wait');
   set(a, 'waiting_user'); go(e);
@@ -219,9 +221,18 @@ test('a role waiting for the user\'s answer lets the next role on the device sta
   go(same); same.db.put('runs', { ...same.state(x).run, status: 'waiting_user' });
   const y = same.ask('a', 2); go(same);
   assert.equal(same.state(y).run, undefined, 'the role that asks still does one thing at a time');
-  const old = env({ project: {}, worker: { concurrentWrites: 0 } }), p = old.ask('a', 1), q = old.ask('b', 2);
-  go(old); old.db.put('runs', { ...old.state(p).run, status: 'waiting_user' }); go(old);
-  assert.equal(old.state(q).run, undefined, 'a Worker that would refuse the start keeps the lock');
+});
+
+test('only a start that the pause itself lets through is stamped', () => {
+  const e = env({ project: {} }), a = e.ask('a', 1);
+  go(e);
+  const stamp = extra => concurrentStamp(e.db, { projectId: P, nodeId: 'w1', ...extra }, { roleId: 'c', conversationId: P });
+  assert.deepEqual(stamp(), {}, 'the role works');
+  e.db.put('runs', { ...e.state(a).run, status: 'waiting_user', paused: true });
+  assert.deepEqual(stamp(), { concurrentWrites: true, concurrentPeers: ['Builder'] });
+  assert.deepEqual(stamp({ execution: { exclusive: true } }), {}, 'a plan stage');
+  e.db.put('runs', { id: 'busy', projectId: P, nodeId: 'w1', roleId: 'b', roleSnapshot: e.db.get('roles', 'b'), status: 'running' });
+  assert.deepEqual(stamp(), {}, 'started past Home\'s check while another role works: the Worker still refuses it');
 });
 
 test('worker: a paused turn can still deliver after another role worked in the folder meanwhile', () => {
@@ -229,11 +240,13 @@ test('worker: a paused turn can still deliver after another role worked in the f
   db.put('runs', { id: 'paused', projectId: P, roleId: 'a', status: 'waiting_user', workspace: '/xxxxx', concurrentWrites: false });
   db.put('runs', { id: 'elsewhere', projectId: P, roleId: 'c', status: 'running', workspace: '/yyyyy', concurrentWrites: false });
   db.put('runs', { id: 'ended', projectId: P, roleId: 'c', status: 'succeeded', workspace: '/xxxxx', concurrentWrites: false });
-  claimWorkspace(db, '/xxxxx', { id: 'beside', concurrentWrites: true });
+  claimWorkspace(db, '/xxxxx', { id: 'beside', concurrentWrites: true, name: 'Checker' });
+  claimWorkspace(db, '/xxxxx', { id: 'beside', concurrentWrites: true, name: 'Writer' });
+  assert.deepEqual(db.get('runs', 'paused').workedBeside, ['Checker', 'Writer'], 'its answer can name who came meanwhile');
   assert.equal(db.get('workspaceOwners', '/xxxxx').runId, 'beside');
   assert.equal(taken(), false);
   assert.equal(db.get('runs', 'elsewhere').concurrentWrites, false); assert.equal(db.get('runs', 'ended').concurrentWrites, false, 'an ended turn has lost the folder as before');
-  db.put('runs', { ...db.get('runs', 'paused'), concurrentWrites: false });
+  db.put('runs', { ...db.get('runs', 'paused'), concurrentWrites: false, workedBeside: undefined });
   claimWorkspace(db, '/xxxxx', { id: 'later' });
   assert.equal(taken(), true, 'an ordinary start takes the folder over as before');
 });

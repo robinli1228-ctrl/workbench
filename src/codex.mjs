@@ -255,7 +255,9 @@ export class CodexSession {
         const questions = m.params.questions.slice(0, 8).map((q, i) => ({ id: String(q.id || `q${i + 1}`), header: String(q.header || '').slice(0, 40), question: String(q.question || '').slice(0, 2000), multiSelect: false, allowOther: q.isOther !== false, secret: q.isSecret === true,
           options: (Array.isArray(q.options) ? q.options : []).slice(0, 8).map(o => ({ label: String(o?.label || '').slice(0, 200), description: String(o?.description || '').slice(0, 600) })) }));
         this.questions.set(id, { rpcId: m.id, questions });
-        this.emit('question', { id, questions }); this.emit('status', { status: 'waiting_user' });
+        this.emit('question', { id, questions });
+        // Paused: no command of the turn works on meanwhile (an approval, which expires in minutes, never says so).
+        this.emit('status', { status: 'waiting_user', paused: ![...this.items.values()].some(item => item?.type === 'commandExecution' && item.status === 'inProgress') });
         return;
       }
       if (['item/commandExecution/requestApproval', 'item/fileChange/requestApproval'].includes(m.method)) {
@@ -269,7 +271,7 @@ export class CodexSession {
         const timer = setTimeout(() => this.approve(id, 'decline'), 300000);
         this.approvals.set(id, { rpcId: m.id, timer });
         this.emit('approval', { id, method: m.method, params: { ...m.params, item: this.items.get(m.params.itemId) || null }, expiresAt });
-        this.emit('status', { status: 'waiting_user' });
+        this.emit('status', { status: 'waiting_user', paused: false });
       } else {
         this.write({ id: m.id, error: { code: -32601, message: tr('codex.interactionNotImplementedOnCurrent') } });
         this.emit('log', { text: tr('codex.unsupportedInteractionWasRejected', { method: m.method }) });
@@ -316,11 +318,12 @@ export class CodexSession {
     if (m.method === 'error') this.emit('log', { text: p.error?.message || tr('codex.runtimeError') });
   }
   /** The page's answers, keyed by question id (each a list of labels or the typed text); skip answers nothing and lets the turn continue. */
-  answerQuestion({ id, answers = {}, skip = false } = {}) {
+  answerQuestion({ id, answers = {}, skip = false, note = '' } = {}) {
     const q = id ? this.questions.get(String(id)) : [...this.questions.values()][0]; if (!q) throw new Error('This question is no longer waiting for an answer');
     const key = [...this.questions.entries()].find(([, value]) => value === q)[0]; this.questions.delete(key);
     const result = {};
     if (!skip) for (const question of q.questions) { const given = [].concat(answers[question.id] ?? []).map(String).filter(Boolean); if (given.length) result[question.id] = { answers: given }; }
+    const last = Object.keys(result).at(-1); if (note && last !== undefined) result[last].answers.push(note);
     this.write({ id: q.rpcId, result: { answers: result } });
     this.emit('question_resolved', { id: key });
     if (!this.done && !this.stopping) this.emit('status', { status: 'running' });

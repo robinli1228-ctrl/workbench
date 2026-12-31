@@ -273,6 +273,7 @@ export class CliPrintSession {
       this.track(message);
       if(!this.done&&(!(this.awaitingEcho||this.echoUuid)||this.tasks?.has(message.task_id)))this.task(message);
     }
+    this.backgroundChanged();
   }
   /**
    * Which model a subagent uses: the one the main session asked for when it called the Agent tool, until the subagent's own
@@ -453,7 +454,7 @@ export class CliPrintSession {
       for (const block of m.message.content) {
         if (block?.type === 'tool_use' || block?.name) this.emit('tool', { text: block.name || block.type || tr('cliPrintSession.working2'), item: block });
         if(ownerMessage&&type==='assistant'&&this.runtime==='claude'&&block?.type==='tool_use'&&block.name==='AskUserQuestion'&&block.id&&Array.isArray(block.input?.questions)&&block.input.questions.length)this.watchQuestion(block);
-        if(block?.type==='tool_result'&&block.tool_use_id){const output=boundedToolOutput(block.content);this.emit('tool',{text:tr('cliPrintSession.toolResult'),item:{id:block.tool_use_id,type:'tool_result',status:block.is_error?'failed':'completed',is_error:Boolean(block.is_error),output:output.value,...(output.truncated?{outputTruncated:true}:{})}});}
+        if(block?.type==='tool_result'&&block.tool_use_id){if(type==='user')this.questionReturned(block.tool_use_id);const output=boundedToolOutput(block.content);this.emit('tool',{text:tr('cliPrintSession.toolResult'),item:{id:block.tool_use_id,type:'tool_result',status:block.is_error?'failed':'completed',is_error:Boolean(block.is_error),output:output.value,...(output.truncated?{outputTruncated:true}:{})}});}
       }
     }
   }
@@ -532,7 +533,17 @@ export class CliPrintSession {
     clearTimeout(this.questionWatch?.timer);this.questionWatch=null;
     const id=requestId,questions=pageQuestions(request.input);
     this.question={id,requestId,toolUseId,input:request.input,questions};
-    this.emit('question',{id,questions});this.emit('status',{status:'waiting_user'});
+    this.emit('question',{id,questions});this.waitForUser();
+  }
+  /** The turn waits for the answer; `paused` says that none of its subagents or background commands work on meanwhile. */
+  waitForUser(){this.question.paused=!this.backgroundTasks.size&&!this.tasks?.size;this.emit('status',{status:'waiting_user',paused:this.question.paused});}
+  /** Background work ended (or began) while the question waits. */
+  backgroundChanged(){if(this.question&&!this.done&&!this.stopping&&this.question.paused!==(!this.backgroundTasks.size&&!this.tasks?.size))this.waitForUser();}
+  /** The question tool returned without asking (its input was refused, say): Claude goes on, so nothing waits for the user. */
+  questionReturned(toolUseId){
+    if(this.questionWatch?.toolUseId===toolUseId){clearTimeout(this.questionWatch.timer);this.questionWatch=null;}
+    if(!this.question||this.question.requestId||this.question.toolUseId!==toolUseId)return;
+    const {id}=this.question;this.question=null;this.emit('question_resolved',{id,status:'expired'});if(!this.done&&!this.stopping)this.emit('status',{status:'running'});
   }
   /** Diagnostics in the run log: which step of a question was reached, so a question that never shows can be traced. */
   questionTrace(text){this.emit('log',{text:`[question] ${text}`});}
@@ -550,13 +561,13 @@ export class CliPrintSession {
       if(this.done||this.stopping||this.question)return;
       this.questionTrace(`no permission request after ${QUESTION_FALLBACK_MS/1000} s; showing the question from the tool call`);
       this.question={id:block.id,requestId:null,toolUseId:block.id,input:block.input,questions:pageQuestions(block.input),fallback:true};
-      this.emit('question',{id:block.id,questions:this.question.questions});this.emit('status',{status:'waiting_user'});
+      this.emit('question',{id:block.id,questions:this.question.questions});this.waitForUser();
     },QUESTION_FALLBACK_MS)};
     watch.timer.unref?.();this.questionWatch=watch;
   }
   write(message){try{this.proc?.stdin?.write(`${JSON.stringify(message)}\n`);}catch{}}
-  /** Answers go back as the tool's updatedInput ("question" -> "label, label" or the typed text); skip denies with a reason so the turn carries on. */
-  answerQuestion({id,answers={},skip=false}={}){
+  /** Answers go back as the tool's updatedInput ("question" -> "label, label" or the typed text); skip denies with a reason so the turn carries on. A note from the platform follows the last answer. */
+  answerQuestion({id,answers={},skip=false,note=''}={}){
     const q=this.question;if(!q||(id&&q.id!==id))throw new Error('This question is no longer waiting for an answer');
     this.question=null;
     // Shown from the tool call and its request never came: the tool cannot take the answer, so this turn is interrupted and
@@ -565,13 +576,15 @@ export class CliPrintSession {
       const given=q.questions.map((question,i)=>[question.question,[].concat(answers[question.id]??answers[String(i)]??[]).map(String).filter(Boolean).join(', ')]).filter(([,a])=>a);
       this.pendingAnswer=skip||!given.length?'The user skipped your questions (the question tool could not return the answer, so this comes as a message). Continue without the answers, using your best judgement.'
         :`The user answered your questions (the question tool could not return the answer, so it comes as this message): ${given.map(([question,a])=>`"${question}"="${a}"`).join('; ')}. Continue with these answers.`;
+      if(note)this.pendingAnswer+=` ${note}`;
       this.questionTrace('answer cannot reach the tool; interrupting the turn to send it as the next message');
       this.write({type:'control_request',request_id:`interrupt-${Date.now()}`,request:{subtype:'interrupt'}});
       this.emit('question_resolved',{id:q.id});if(!this.done&&!this.stopping)this.emit('status',{status:'running'});return;
     }
     this.questionTrace(skip?'question skipped by the user':'answer sent back to the tool');
-    if(skip)this.write({type:'control_response',response:{subtype:'success',request_id:q.requestId,response:{behavior:'deny',message:'The user skipped these questions. Continue without the answers, using your best judgement.'}}});
+    if(skip)this.write({type:'control_response',response:{subtype:'success',request_id:q.requestId,response:{behavior:'deny',message:`The user skipped these questions. Continue without the answers, using your best judgement.${note?` ${note}`:''}`}}});
     else{const map={};q.questions.forEach((question,i)=>{const given=[].concat(answers[question.id]??answers[String(i)]??[]).map(String).filter(Boolean);if(given.length)map[q.input.questions[i].question]=given.join(', ');});
+      const last=Object.keys(map).at(-1);if(note&&last!==undefined)map[last]+=`\n${note}`;
       this.write({type:'control_response',response:{subtype:'success',request_id:q.requestId,response:{behavior:'allow',updatedInput:{...q.input,answers:map}}}});}
     this.emit('question_resolved',{id:q.id});if(!this.done&&!this.stopping)this.emit('status',{status:'running'});
   }

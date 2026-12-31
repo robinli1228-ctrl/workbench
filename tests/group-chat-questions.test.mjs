@@ -136,3 +136,47 @@ test('a permission request in time is the normal question; one arriving late is 
   late.session.answerQuestion({ id: 'toolu_ask1', answers: { q1: ['Yes'] } });
   assert.deepEqual(late.writes.at(-1).response.response, { behavior: 'allow', updatedInput: { ...ask.request.input, answers: { 'Deploy now?': 'Yes' } } }, 'the late request takes the answer');
 });
+
+const waits = events => events.filter(e => e.type === 'status' && e.status === 'waiting_user').map(e => e.paused);
+test('a waiting Claude says whether anything of its turn still works: the pause counts from when its background work ends', () => {
+  const { session, events } = claude(true);
+  session.sendTurn('hi'); session.echoUuid = null; session.awaitingEcho = false;
+  session.receive({ type: 'system', subtype: 'task_started', task_id: 'bg', task_type: 'local_bash', description: 'build' });
+  session.receive(ask);
+  assert.deepEqual(waits(events), [false], 'a background command is still running');
+  session.receive({ type: 'system', subtype: 'task_notification', task_id: 'bg', status: 'completed' });
+  assert.deepEqual(waits(events), [false, true]);
+  session.answerQuestion({ id: 'perm-ask', answers: { q1: ['No'] } });
+  session.receive({ type: 'system', subtype: 'background_tasks_changed', tasks: [{ task_id: 'later' }] });
+  assert.deepEqual(waits(events), [false, true], 'nothing is waiting any more');
+  const idle = claude(true); idle.session.sendTurn('hi'); idle.session.receive(ask);
+  assert.deepEqual(waits(idle.events), [true]);
+});
+
+test('a question whose tool returned without asking never becomes a waiting turn', t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const call = { type: 'assistant', message: { id: 'm1', content: [{ type: 'tool_use', id: 'tool-1', name: 'AskUserQuestion', input: ask.request.input }] } };
+  const refused = { type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'tool-1', is_error: true, content: 'invalid input' }] } };
+  const early = claude(true); early.session.sendTurn('hi'); early.session.echoUuid = null;
+  early.session.receive(call); early.session.receive(refused); t.mock.timers.tick(60000);
+  assert.deepEqual(waits(early.events), []); assert.ok(!early.events.some(e => e.type === 'question'));
+  const late = claude(true); late.session.sendTurn('hi'); late.session.echoUuid = null;
+  late.session.receive(call); t.mock.timers.tick(60000);
+  assert.deepEqual(waits(late.events), [true], 'no request and no result: the question is shown from the call, as before');
+  late.session.receive(refused);
+  assert.deepEqual(late.events.filter(e => e.type === 'question_resolved').map(e => e.status), ['expired']);
+  assert.equal(late.events.filter(e => e.type === 'status').at(-1).status, 'running');
+});
+
+test('the answer tells a role who started working in its folder while it waited', () => {
+  const note = '(Platform note)', a = claude(true); a.session.sendTurn('hi'); a.session.receive(ask);
+  a.session.answerQuestion({ id: 'perm-ask', answers: { q1: ['No'] }, note });
+  assert.deepEqual(a.writes.at(-1).response.response.updatedInput.answers, { 'Deploy now?': `No\n${note}` });
+  const skipped = claude(true); skipped.session.sendTurn('hi'); skipped.session.receive(ask);
+  skipped.session.answerQuestion({ id: 'perm-ask', skip: true, note });
+  assert.ok(skipped.writes.at(-1).response.response.message.endsWith(note));
+  const events = [], writes = [], codex = new CodexSession({ cwd: '/tmp', model: 'm', emit: (type, payload) => events.push({ type, ...payload }), askUser: true });
+  codex.write = m => writes.push(m); codex.questions.set('i1', { rpcId: 7, questions: [{ id: 'q1', question: 'Deploy now?' }] });
+  codex.answerQuestion({ id: 'i1', answers: { q1: ['No'] }, note });
+  assert.deepEqual(writes.at(-1).result.answers, { q1: { answers: ['No', note] } });
+});
