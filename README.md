@@ -133,7 +133,9 @@ Device availability, queues, failures, and supported Token or quota information 
 
 Install and log in to the CLIs on the devices where they will run. Workbench uses those native runtimes and their tool environments. GitHub and Gitee repository hosting are supported.
 
-In Project Settings, edit **Current group chat** to rename only that chat. Each chat inherits the shared project description until you uncheck **Use the project description** and save. A blank custom description clears the instructions for this chat. Check the box again to restore inheritance. Each role receives the effective notes (up to 4,000 characters) once per version, including when continuing a uniquely linked role session from Sessions. A running turn keeps its original instructions.
+On desktop, Settings uses a sidebar. Select a device to view its CLI tools, or expand an enabled plugin to see its options. Token Usage has optional device filters and 7, 14 and 30 day shortcuts. Changing a filter reads saved data. Only the refresh button requests a manual backfill.
+
+In Project Settings, **Current group chat** and **Shared project settings** have separate desktop entries. Narrow screens keep the shared settings under Basic information. Edit **Current group chat** to rename only that chat. Each chat inherits the shared project description until you uncheck **Use the project description**. Changes save automatically. A blank custom description clears the instructions for this chat. Check the box again to restore inheritance. Each role receives the effective notes (up to 4,000 characters) once per version, including when continuing a uniquely linked role session from Sessions. A running turn keeps its original instructions.
 
 Automatic organizing follows the chat's own setting or the project default. In a project with multiple chats, an automatic change creates or updates only the source chat's own notes. A single original chat with no override continues to update the project default.
 

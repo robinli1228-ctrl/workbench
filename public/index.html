@@ -138,6 +138,7 @@
             <div>
               <h2 id="settings-page-title">Settings</h2>
             </div>
+            <div class="desktop-settings-owner" hidden><span aria-hidden="true"></span><strong translate="no"></strong></div>
             <nav id="global-settings-tabs" class="settings-tabs" role="tablist" aria-label="Settings categories">
               <button type="button" role="tab" data-settings-tab="general">Basic Settings</button>
               <button type="button" role="tab" data-settings-tab="assistant">Assistant</button>
@@ -148,9 +149,12 @@
               <button type="button" role="tab" data-settings-tab="plugins">Plugins</button>
               <button type="button" role="tab" data-settings-tab="data">Data</button>
               <button type="button" role="tab" data-settings-tab="information">About</button>
+              <button type="button" role="tab" data-settings-tab="usage" hidden>Token Usage</button>
+              <button type="button" role="tab" data-settings-tab="timers" hidden>Scheduled Jobs</button>
             </nav>
             <nav id="project-settings-tabs" class="settings-tabs" role="tablist" aria-label="Project settings categories" hidden>
-              <button id="project-tab-basic" type="button" role="tab" data-project-settings-tab="basic" aria-controls="project-panel-basic" aria-selected="true">Basic information</button>
+              <button id="project-tab-basic" type="button" role="tab" data-project-settings-tab="basic" aria-controls="project-panel-basic" aria-selected="true"><span class="tab-title">Basic information</span></button>
+              <button id="project-tab-shared" type="button" role="tab" data-project-settings-tab="shared" aria-controls="project-panel-basic" aria-selected="false" tabindex="-1" hidden>Shared project settings</button>
               <button id="project-tab-workspace" type="button" role="tab" data-project-settings-tab="workspace" aria-controls="project-panel-workspace" aria-selected="false" tabindex="-1">Repositories and workspace</button>
               <button id="project-tab-sync" type="button" role="tab" data-project-settings-tab="sync" aria-controls="project-panel-sync" aria-selected="false" tabindex="-1">File sync</button>
               <button id="project-tab-coordination" type="button" role="tab" data-project-settings-tab="coordination" aria-controls="project-panel-coordination" aria-selected="false" tabindex="-1">Collaboration and scheduling</button>
@@ -159,6 +163,7 @@
             </nav>
             <button class="secondary" id="close-settings-page" type="button">Close</button>
           </div>
+          <div class="desktop-settings-bar" hidden><button type="button" class="icon-button" aria-label="Back"></button><h3></h3></div>
           <div class="settings-page-body">
             <section class="settings-panel" data-settings-panel="project" id="settings-project-panel" hidden>
               <div class="project-settings-body">
@@ -177,6 +182,7 @@
                 </section>
                 <details class="settings-list project-basic-settings" id="shared-project-settings">
                   <summary>Shared project settings</summary>
+                  <p class="settings-list-note shared-chat-names" hidden></p>
                   <p class="settings-list-note">The project description applies to chats without their own notes.</p>
                   <form id="project-settings-form" class="form-grid settings-list-form">
                     <label>Project name<input name="name" required maxlength="80"></label>
@@ -293,6 +299,7 @@
                 </form>
               </section>
               <p id="device-admin-feedback" class="form-feedback" role="status" hidden></p>
+              <div id="settings-device-picker" hidden></div>
               <div class="device-list" id="settings-device-list"></div>
             </section>
 
@@ -300,6 +307,11 @@
               <div class="settings-panel-heading"><h3>Token Usage</h3><p title="Reads the local ccusage daily summaries of every device. Online devices update on a schedule; data from offline periods is backfilled when they come back online.">Daily totals that ccusage keeps on each device</p></div>
               <form id="token-usage-form" class="form-grid">
                 <label class="usage-date"><span>Start</span><input type="date" name="from" aria-label="Start date" required></label><label class="usage-date"><span>End</span><input type="date" name="to" aria-label="End date" required></label>
+                <div class="usage-periods" hidden>
+                  <button type="button" data-days="7">7 days</button>
+                  <button type="button" data-days="14">14 days</button>
+                  <button type="button" data-days="30">30 days</button>
+                </div>
                 <button class="icon-button" id="token-usage-refresh" type="button" aria-label="Collect / backfill now"></button>
               </form>
               <p id="token-usage-feedback" class="form-feedback" hidden></p>

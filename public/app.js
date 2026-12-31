@@ -39,7 +39,7 @@ import {chatRoleModel,createGroupConversationUI} from './group-conversations.js'
 import {createProjectTeamCopyUI} from './project-team-copy.js';
 import { agentIconEl, agentWatermarkEl, machineIconEl, quotaForRole, roleActivity, roleNameQuota, UI_ICON, deviceIconEl, workerDisplayName, workerKind, setActionIcon, projectIconAssignments, projectIconEl, closeIcon, bindDescriptionNotes, stateBlock } from './role-icons.js';
 import {fastButton,fastNote,roleFast} from './fast-replies.js';
-import { activateSettingsTab, showSelectedTab, normalizeSettingsTab, settingsView, initProjectSettingsTabs } from './settings-page.js';
+import { desktopSettings, layoutSettings, activateSettingsTab, showSelectedTab, normalizeSettingsTab, settingsView, initProjectSettingsTabs } from './settings-page.js';
 import { supervisorSettings } from './supervisor-settings.js';
 import { roleTemplatesUI } from './role-templates.js';
 import { rememberSupervisorChoice, projectSetupUI } from './project-setup.js';
@@ -412,6 +412,8 @@ function openSettings(value = 'general') {
   dom.projectFormPanel.hidden = true;
   app.view = 'settings';
   app.settingsTab = activateSettingsTab(dom.settingsPage, tab);
+  if (desktopSettings.matches) dom.settingsPage.scrollTop = 0;
+  showSettingsOwner();
   if (dom.apiToken) dom.apiToken.value = app.token;
   renderSettingsDevices();
   platformUI.refresh(); spacesUI.refresh(); tokenUI.refresh();
@@ -429,6 +431,34 @@ function openSettings(value = 'general') {
   renderWorkspace();
   showSelectedTab(dom.settingsPage);
 }
+
+/** Label the owner or project without rebuilding the forms underneath the active tab. */
+function showSettingsOwner() {
+  const identity = dom.settingsPage.querySelector('.desktop-settings-owner');
+  const project = app.settingsTab === 'project' ? getCurrentProject() : null;
+  const name = project ? project.name : app.data?.settings?.ownerName;
+  identity.hidden = !desktopSettings.matches || !name;
+  if (!identity.hidden) {
+    identity.querySelector('span').innerHTML = UI_ICON[project ? 'project' : 'headset'];
+    identity.querySelector('strong').textContent = name;
+  }
+  const scope = dom.settingsPage.querySelector('.shared-chat-names');
+  scope.hidden = !desktopSettings.matches || !project;
+  if (!scope.hidden) {
+    const names = (app.data.conversations || []).filter(chat => chat.projectId === project.id).map(chat => chat.title || name);
+    scope.textContent = t('Chats in this project: {names}', { names: names.join(' · ') || name });
+  }
+}
+
+desktopSettings.addEventListener('change', () => {
+  if (app.view !== 'settings') return;
+  layoutSettings(dom.settingsPage, settingsView(app.settingsTab));
+  showSettingsOwner();
+  showSelectedTab(dom.settingsPage);
+  if (app.settingsTab === 'devices') renderSettingsDevices(true);
+  if (app.settingsTab === 'plugins') pluginsPage.render();
+  if (app.settingsTab === 'usage') tokenUI.layout();
+});
 
 function closeSettings() {
   app.view = 'workspace';
@@ -1432,11 +1462,14 @@ function openRoleTerminal(role) {
   render();if(!terminalDialog.open)terminalDialog.showModal();
 }
 
-function renderSettingsDevices() {
+function renderSettingsDevices(layoutChanged = false) {
   const list = dom.settingsDeviceList;
   if (!list || app.view!=='settings' || app.settingsTab!=='devices') return;
   // Redrawing would take the cursor out of a field being typed into (the CLI limit on a card).
-  if (list.contains(document.activeElement) && document.activeElement.matches('input, select, textarea')) return;
+  if (!layoutChanged && list.contains(document.activeElement) && document.activeElement.matches('input, select, textarea')) return;
+  const picker = document.querySelector('#settings-device-picker');
+  const refocus = picker.contains(document.activeElement);
+  picker.hidden = true;
   list.replaceChildren();
   const workers = [...app.data.workers].sort((a, b) => {
     const kind = Number(workerKind(a) !== 'local') - Number(workerKind(b) !== 'local');
@@ -1447,7 +1480,32 @@ function renderSettingsDevices() {
     list.append(stateBlock('desktop', 'No execution devices registered'));
     return;
   }
-  for (const entry of entries) {
+  // A device can move in the list on a heartbeat. Keep the selection by node ID, never by index.
+  let visible = entries;
+  if (desktopSettings.matches && entries.length > 1) {
+    const nodeId = entry => entry.worker?.id ?? entry.device.nodeId;
+    const selected = entries.find(entry => nodeId(entry) === picker.dataset.node) || entries[0];
+    picker.dataset.node = nodeId(selected);
+    const choices = entries.map(entry => {
+      const worker = entry.worker || { id: entry.device.nodeId, name: entry.device.name, nodeKind: 'cloud' };
+      const button = create('button', 'device-choice');
+      button.type = 'button';
+      button.setAttribute('aria-pressed', String(entry === selected));
+      button.append(deviceIconEl(worker), create('strong', '', workerDisplayName(worker)),
+        create('small', worker.online ? 'online' : '', t(worker.online ? 'Online' : entry.worker ? 'Offline' : 'Awaiting connection')));
+      button.addEventListener('click', () => {
+        if (picker.dataset.node === worker.id) return;
+        picker.dataset.node = worker.id;
+        renderSettingsDevices();
+      });
+      return button;
+    });
+    picker.replaceChildren(...choices);
+    picker.hidden = false;
+    if (refocus) picker.querySelector('[aria-pressed="true"]').focus({ preventScroll: true });
+    visible = [selected];
+  }
+  for (const entry of visible) {
     const { device } = entry;
     const worker = entry.worker || { id: device.nodeId, name: device.name, nodeKind: 'cloud', platform: 'linux', online: false };
     const card = create('article', 'worker-card device-card');
