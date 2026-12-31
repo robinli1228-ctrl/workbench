@@ -1,4 +1,4 @@
-const CACHE = 'agent-workbench-static-v285-crew-turn';
+const CACHE = 'agent-workbench-static-v286-desktop-layout';
 const STATIC = [
   '/render-budget.js', '/device-transport.js',
   '/native-side-ask.js', '/group-side-ask.js', '/source-sync-audit.js',

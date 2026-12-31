@@ -1,4 +1,5 @@
 import { getLanguage, t } from './i18n.js';
+import { desktopSettings } from './settings-page.js';
 import { timeText } from './time-text.js';
 import { setActionIcon, UI_ICON } from './role-icons.js';
 
@@ -46,6 +47,9 @@ export function pluginsUI({ api, create, getData, refreshState, remoteAccess, vi
     // Switched off for the moment, the control lost the keyboard focus.
     if (document.activeElement === document.body) own.querySelector(`[data-builtin-plugin="${id}"]`)?.focus({ preventScroll: true });
   }
+  // Keep each settings form (including its live status, QR code and event handlers) as a single node.
+  const expanded = new Set();
+  const cardsFor = id => id === 'wechat' ? ['#assistant-wechat-card', '#assistant-tell-card'] : BUILTIN[id].cards;
   function renderOwn() {
     if (!visible()) return;
     const data = getData(), on = id => (data.builtinPlugins || []).includes(id);
@@ -56,9 +60,46 @@ export function pluginsUI({ api, create, getData, refreshState, remoteAccess, vi
         note: !local ? 'Manage on the Home computer' : waits ? 'Set up the assistant first, on the Assistant tab' : '' };
     });
     // Redrawn only for a change, or a switch would lose the keyboard focus with every refresh of the page.
-    const key = JSON.stringify([getLanguage(), list]); if (key === drawn) return; drawn = key;
+    const desktop = desktopSettings.matches;
+    const key = JSON.stringify([getLanguage(), desktop, list]); if (key === drawn) return; drawn = key;
     const focused = own.contains(document.activeElement) ? document.activeElement.dataset.builtinPlugin : null;
-    own.replaceChildren(...list.map(ownRow));
+    const content = document.createDocumentFragment();
+    for (const plugin of list) {
+      const row = ownRow(plugin);
+      content.append(row);
+      const cards = cardsFor(plugin.id).map($);
+      if (!desktop) {
+        // Restore the original order when switching to the narrow layout.
+        if (cards.length && own.contains(cards[0])) dialog.before(...cards);
+        continue;
+      }
+      row.dataset.plugin = plugin.id;
+      if (!cards.length) continue;
+      const slot = create('div', 'builtin-options');
+      slot.id = 'options-' + plugin.id;
+      slot.append(...cards);
+      content.append(slot);
+      if (!plugin.checked || (plugin.id === 'wechat' && plugin.note)) continue;
+      const show = create('button', 'builtin-details');
+      show.type = 'button';
+      show.setAttribute('aria-controls', slot.id);
+      const main = row.querySelector('.settings-row-main');
+      main.replaceWith(show);
+      show.append(main);
+      const setOpen = open => {
+        slot.hidden = !open;
+        show.setAttribute('aria-expanded', String(open));
+      };
+      setOpen(expanded.has(plugin.id));
+      const arrow = create('span', 'details-chevron');
+      arrow.innerHTML = UI_ICON.next;
+      show.append(arrow);
+      show.addEventListener('click', () => {
+        if (slot.hidden) expanded.add(plugin.id); else expanded.delete(plugin.id);
+        setOpen(slot.hidden);
+      });
+    }
+    own.replaceChildren(content);
     if (focused) own.querySelector(`[data-builtin-plugin="${focused}"]`)?.focus({ preventScroll: true });
   }
   function ownRow({ id, icon, name, purpose, note, checked, disabled }) {

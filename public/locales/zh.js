@@ -4,6 +4,10 @@
  * Brand and product names (Codex, Gitee, GitHub, Windows App, iTerm, ...) are intentionally left as they are inside sentences.
  */
 export default {
+  '14 days': '14 天',
+  '30 days': '30 天',
+  'Total usage of selected devices': '所选设备总用量',
+  'Chats in this project: {names}': '本项目的群聊：{names}',
   "Branch into new project": "分支为新项目",
   "Choose a name and working folder": "设置新项目名称和工作目录",
   "New chat in this project": "在当前项目中新建群聊",

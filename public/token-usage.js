@@ -1,4 +1,5 @@
 import { t, dateLocale, getLanguage } from './i18n.js';
+import { desktopSettings } from './settings-page.js';
 import { stateBlock } from './role-icons.js';
 const TYPES=[
   {key:'inputTokens',label:'Input',color:'#0866ff'},
@@ -105,17 +106,51 @@ export function tokenUsageUI({api,getData,create}){
   form.elements.from.value ||= date(-29);form.elements.to.value ||= date(0);
   const workers=()=>{const all=getData().workers||[],usage=all.filter(worker=>worker.capabilities?.tokenUsage===1);return usage.length?usage:all;};
   const nodeIds=()=>workers().map(worker=>worker.id);
+  const periods=form.querySelector('.usage-periods');
+  let filtered=false,loading=false;
+  function rangeButtons(){
+    periods.hidden=!desktopSettings.matches;
+    if(periods.hidden)return;
+    const today=date(0);
+    for(const button of periods.children)button.setAttribute('aria-pressed',String(
+      form.elements.to.value===today && form.elements.from.value===date(1-Number(button.dataset.days))));
+  }
+  periods.addEventListener('click',event=>{
+    const button=event.target.closest('button[data-days]');
+    if(!button||button.getAttribute('aria-pressed')==='true')return;
+    form.elements.from.value=date(1-Number(button.dataset.days));form.elements.to.value=date(0);
+    void load(false);
+  });
+  // Do not query Home on window resize while another page is open.
+  function layout(){
+    rangeButtons();
+    if(filtered && !desktopSettings.matches && !loading)void load(false,nodeIds());
+    else if(report){statusDrawn='';deviceStatus();}
+  }
   // Online state follows the live device list; collection progress from the last report sits in the tooltip.
   function deviceStatus(){
     const host=document.querySelector('#token-usage-total .usage-total-devices');if(!host)return;
     const states=new Map((report?.devices||[]).map(device=>[device.id,device]));
     // State refreshes arrive often; redraw only when a device, its online state or its collection state changed.
-    const drawn=JSON.stringify([getLanguage(),...workers().map(worker=>[worker.id,worker.name,worker.online,states.get(worker.id)?.state])]);
+    const devices=workers();
+    const drawn=JSON.stringify([getLanguage(),desktopSettings.matches,...devices.map(worker=>[worker.id,worker.name,worker.online,states.get(worker.id)?.state])]);
     if(drawn===statusDrawn&&host.childElementCount)return;statusDrawn=drawn;
-    host.replaceChildren(...workers().map(worker=>{
-      const device=states.get(worker.id),item=create('span',`usage-device-status ${worker.online?'is-online':'is-offline'}`);
+    const selectable=desktopSettings.matches && devices.length>1;
+    host.replaceChildren(...devices.map(worker=>{
+      const device=states.get(worker.id),item=create(selectable?'button':'span',`usage-device-status ${worker.online?'is-online':'is-offline'}`);
       item.append(create('i',''),create('span','',`${worker.name} ${worker.online?t('Online'):t('Offline')}`));
       item.title=device?.state?.status==='ready'?t('Collected through {lastCollectedDate}',{lastCollectedDate:device.state.lastCollectedDate}):device?.state?.error||t('Not collected yet');
+      if(selectable){
+        if(!device)item.removeAttribute('title');
+        item.type='button';item.setAttribute('aria-pressed',String(Boolean(device)));
+        item.disabled=Boolean(device)&&states.size===1;
+        item.addEventListener('click',()=>{
+          if(loading||!form.reportValidity())return;
+          const selected=new Set(states.keys());
+          if(device)selected.delete(worker.id);else selected.add(worker.id);
+          void load(false,[...selected]);
+        });
+      }
       return item;
     }));
   }
@@ -175,9 +210,10 @@ export function tokenUsageUI({api,getData,create}){
   function chartCard(title,chart,list){const card=create('article','usage-chart-card'),body=create('div','usage-chart-body');body.append(chart,list);card.append(create('h4','',title),body);return card;}
   function render(data){
     report=data;chartLanguage=getLanguage();
+    rangeButtons();
     const model=usageChartModel(data),shares=usageShares(model),summary=document.querySelector('#token-usage-total');
     const value=create('div','usage-total-value');value.append(create('strong','',format(model.totalTokens)),create('span','usage-total-unit','tokens'));
-    summary.replaceChildren(create('span','usage-total-label',model.partial?'Total usage of collected devices (partial)':'Total usage of all devices'),create('small','',t('Input {v} · Output {v2} · Cache {v3}', { v: format(model.total.inputTokens), v2: format(model.total.outputTokens), v3: format(Number(model.total.cacheCreationTokens||0)+Number(model.total.cacheReadTokens||0)) })),value,create('div','usage-total-devices'));
+    summary.replaceChildren(create('span','usage-total-label',model.partial?'Total usage of collected devices (partial)':filtered?'Total usage of selected devices':'Total usage of all devices'),create('small','',t('Input {v} · Output {v2} · Cache {v3}', { v: format(model.total.inputTokens), v2: format(model.total.outputTokens), v3: format(Number(model.total.cacheCreationTokens||0)+Number(model.total.cacheReadTokens||0)) })),value,create('div','usage-total-devices'));
     deviceStatus();
     const named=item=>({...item,label:item.name==='Other'&&item.count?t('Other ({n} models)',{n:item.count}):item.name==='Other'||item.name==='Unclassified'?t(item.name):item.name});
     const devices=shares.devices.map(named),agents=shares.agents.map(named),models=shares.models.map(named);
@@ -198,23 +234,29 @@ export function tokenUsageUI({api,getData,create}){
     }
     renderRanks(data);
     showLatest();
+    return model;
   }
   let pending=0;
   /** A failure looks like one; a plain state is one quiet line. */
   const say=(text,failed=false)=>{feedback.hidden=false;feedback.textContent=text;feedback.classList.toggle('is-error',failed);};
-  async function load(refresh){
-    const values=Object.fromEntries(new FormData(form)),ids=nodeIds();
+  async function load(refresh,selection){
+    const values=Object.fromEntries(new FormData(form)),all=nodeIds();
+    // The same read returns the filtered totals, model stack and role/chat rankings. Only Refresh collects data.
+    const ids=selection || (filtered && desktopSettings.matches && requestedFor===all.join(',') ? report.devices.map(d=>d.id) : all);
     if(!ids.length){say('No device to read',true);return;}
     // A collect also locks the dates, so a quicker read cannot replace its result; a read only locks the button.
-    const ticket=++pending,locked=form.querySelectorAll(refresh?'button, input':'button');requestedFor=ids.join(',');
+    const ticket=++pending,locked=form.querySelectorAll(refresh?'button, input':'button');requestedFor=all.join(',');loading=true;
     form.querySelectorAll('button, input').forEach(control=>control.disabled=false);
     say(refresh?'Backfilling from online devices…':'Loading history…');locked.forEach(control=>control.disabled=true);
     try{
       const data=refresh?await api('/api/token-usage/refresh',{method:'POST',json:{from:values.from,to:values.to,nodeIds:ids}}):await api(`/api/token-usage?from=${encodeURIComponent(values.from)}&to=${encodeURIComponent(values.to)}&nodeIds=${encodeURIComponent(ids.join(','))}`);
       // A later query (a changed date while this one ran) wins.
       if(ticket!==pending)return;
-      render(data);say(refresh?refreshMessage(data):(usageChartModel(data).partial?t('Loaded {from} to {to}; some devices not collected yet', { from: data.from, to: data.to }):t('Loaded {from} to {to}', { from: data.from, to: data.to })));loaded=true;
-    }catch(error){if(ticket===pending)say(error.message,true);}finally{if(ticket===pending)form.querySelectorAll('button, input').forEach(control=>control.disabled=false);}
+      // A resize during an explicit collection must not cancel it or display a subset as a full report.
+      if(!desktopSettings.matches&&ids.length<all.length)return load(false,all);
+      filtered=ids.length<all.length;
+      const model=render(data);say(refresh?refreshMessage(data):(model.partial?t('Loaded {from} to {to}; some devices not collected yet', { from: data.from, to: data.to }):t('Loaded {from} to {to}', { from: data.from, to: data.to })));loaded=true;
+    }catch(error){if(ticket===pending)say(error.message,true);}finally{if(ticket===pending){loading=false;form.querySelectorAll('button, input').forEach(control=>control.disabled=false);}}
   }
   // Dates query on change; Enter in a date field does the same instead of reloading the page.
   form.addEventListener('submit',event=>{event.preventDefault();void load(false);});
@@ -223,5 +265,5 @@ export function tokenUsageUI({api,getData,create}){
   // A device added or removed reloads the shown range (once per device set, even if that read fails); a language switch redraws
   // the charts from the last report; a device going on or offline only repaints its status.
   const devicesChanged=()=>{if(loaded&&nodeIds().join(',')!==requestedFor)void load(false);else if(report&&chartLanguage!==getLanguage())render(report);else deviceStatus();};
-  return {refresh:devicesChanged,show({resetScroll=false}={}){if(!loaded)void load(false);else{devicesChanged();if(resetScroll)showLatest();}}};
+  return {refresh:devicesChanged,layout,show({resetScroll=false}={}){rangeButtons();if(!loaded||(filtered&&!desktopSettings.matches))void load(false);else{devicesChanged();if(resetScroll)showLatest();}}};
 }

@@ -5683,3 +5683,205 @@ dialog :is(#role-form, #supervisor-form) > .form-actions { margin-right: calc(-1
 .ai-row[data-pose=portal] .ai-text { animation: crew-hello 3.2s ease-in-out var(--d,0s) infinite; }
 @keyframes crew-hello { 0%,12%,22%,33%,45%,100% { transform: none; } 16%,27%,38% { transform: translateX(2px); } }
 .ai-row[data-bridge] .ai-text, .ai-row.is-airborne .ai-text { animation: none; }
+
+/* Desktop workspace. Keep the three header/footer rails, their raised edges and the
+   chat-tray motion. The native transcript and group messages have different actions. */
+.desktop-tab-icon { display: none; }
+@media (min-width: 1001px) and (pointer: fine) {
+  :root {
+    --accent: #0674e8; --accent-dark: #075dbe; --accent-soft: #e3f1ff; --accent-line: #cadff9;
+    --accent-tint: rgb(4 117 240 / 6%); --accent-tint-strong: rgb(0 122 255 / 11%);
+    --accent-fill: linear-gradient(175deg, #2088fa, #076ce0);
+    --ink: #1b2331; --text-strong: #151d29; --text-body: #273448; --text-muted: #5a697e;
+    --muted: #5f6d80; --text-faint: #788698; --line: #dfe6ef; --surface-chat: #f8fafd; --surface-sunken: #eef2f8;
+    --card-hairline: rgb(27 60 103 / 9%); --card-shadow: 0 1px 2px rgb(26 54 87 / 4%), 0 3px 10px rgb(22 50 86 / 2%);
+    --focus-ring: 0 0 0 3px rgb(0 122 255 / 14%); --r-lg: 14px;
+    --desktop-rail: linear-gradient(160deg, #e6f0ff, #eff6fe 38%, #e3eefc);
+    --desktop-selection: linear-gradient(120deg, #2085f7, #076fe5 65%, #056adb);
+  }
+  body, button, input, textarea, select { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", sans-serif; }
+  #project-sidebar { background: var(--desktop-rail); border-color: #d6dfeb; }
+  .app-shell :is(.topbar, .brand, .inspector-header, .sidebar-footer, .inspector-tabs, #chat-form, .native-session-footer > .chat-composer) {
+    background: #fafcff; border-color: #d6dfeb; -webkit-backdrop-filter: none; backdrop-filter: none;
+  }
+  #project-sidebar :is(.brand, .sidebar-footer) { background: rgb(250 252 255 / 62%); }
+  .brand strong, #workspace-title, .inspector-header h2 { color: var(--text-strong); font-weight: 640; letter-spacing: -.025em; }
+  .brand .assistant-entry:not(.is-running, .is-asking, .is-unread) { border-radius: 50%; color: var(--accent); background: #fff; box-shadow: var(--card-shadow); }
+  .sidebar-footer button svg, .inspector-tabs button svg { width: 19px; height: 19px; }
+  .inspector-tabs button[aria-selected="true"] { color: var(--accent); background: var(--accent-tint-strong); border-radius: 12px; }
+  #project-sidebar .sidebar-heading { border-color: transparent; }
+  #navigation-mode { background: rgb(67 90 125 / 9%); padding: 3px; gap: 2px; border-radius: 11px; }
+  #navigation-mode button { flex: 1; justify-content: center; min-height: 0; height: 31px; padding: 0; border-radius: 9px; gap: 5px; }
+  #navigation-mode button::after { display: none; }
+  #navigation-mode button[aria-pressed="true"] { color: var(--accent-dark); background: #fff; box-shadow: 0 1px 4px rgb(19 48 83 / 12%); }
+  #project-sidebar :is(#project-list, #native-session-list) .project-item {
+    border-color: transparent; border-radius: 14px; box-shadow: none; background: transparent; --card-surface: transparent;
+  }
+  #project-sidebar #project-list .project-item:not(.active):not(.is-running):not(.is-asking) { background: transparent; }
+  #project-sidebar .project-list:is(#project-list, #native-session-list) .project-item:not(.active):hover {
+    background: rgb(255 255 255 / 78%); border-color: var(--card-hairline); transform: none;
+  }
+  #project-sidebar .project-list:is(#project-list, #native-session-list) .project-item.active {
+    color: #fff; background: var(--desktop-selection); box-shadow: 0 2px 6px rgb(11 105 223 / 15%);
+  }
+  #project-sidebar :is(#project-list, #native-session-list) .project-item.active::before { background: rgb(255 255 255 / 52%); }
+  #project-sidebar :is(#project-list, #native-session-list) .project-item.active :is(strong, small, .list-device-slot, .native-session-device svg, .list-run-status) { color: #fff; }
+  #project-sidebar #project-list .project-item.active .project-item-icon { color: #fff; background: rgb(255 255 255 / 20%); }
+  #project-sidebar .project-item.active.is-running .list-run-status::before { border-color: rgb(255 255 255 / 40%); border-right-color: #fff; }
+  #project-sidebar .project-item.is-asking:not(.active) .list-run-status { color: #b96000; }
+
+  #node-sidebar, .native-session-sidebar, .inspector-panel { background: var(--surface-sunken); border-color: #d6dfeb; }
+  .inspector-panel :is(.role-card, .native-side-card, .inspector-devices, .artifact-row:not(.task-list-row)) { border-radius: 16px; }
+  .inspector-panel .role-card { padding: 11px 14px; }
+  .role-card .role-card-watermark { opacity: .033; }
+  .inspector-devices.role-device-management { padding: 15px 16px; }
+  .role-device-management .inspector-device-row { min-height: 40px; }
+  .role-badge.is-idle, .settings-chip.ok { color: #077350; background: #e2f7ee; }
+  .native-mode-switch .native-mode.is-on { background: #fff; color: var(--accent-dark); box-shadow: var(--card-shadow); }
+  .native-session-scroll, .native-session-content { background: var(--surface-chat); }
+  .chat-message-header .chat-model-label { color: var(--text-muted); background: var(--surface-sunken); border-radius: 6px; }
+  .chat-avatar, .chat-avatar .role-icon, .chat-avatar .role-icon svg { border-radius: 12px; }
+  .chat-row .chat-bubble { border-radius: 5px 17px 17px; box-shadow: var(--card-shadow); }
+  .chat-row.human:not(.is-reminder) .chat-bubble:where(:not(.is-error-card, .is-waiting-card, .is-running-card, .is-latest-card)), .native-session-content .nt-user .nt-body {
+    color: #193762; background: linear-gradient(165deg, #e6f2ff, #deedff); border: 1px solid #c6defd; border-radius: 17px 5px 17px 17px;
+  }
+  .chat-row.human .chat-card-footer { border-color: rgb(6 116 232 / 15%); }
+  :is(.chat-card-actions, .nt-reply-foot, .nt-prompt-tools) button { border-radius: 8px; }
+  :is(.chat-card-actions, .nt-reply-foot, .nt-prompt-tools) button svg { width: 15px; height: 15px; stroke-width: 1.75; }
+  .chat-bubble .role-mention-token { color: var(--accent-dark); background: var(--accent-tint-strong); border-radius: 6px; }
+  .chat-message-text li::marker { color: var(--accent); }
+  .chat-composer .chat-input-field { border-color: #cbd5e2; border-radius: 17px; box-shadow: var(--card-shadow); }
+  .chat-composer .chat-input-field:focus-within { border-color: #80bafa; box-shadow: var(--focus-ring); }
+  .chat-tray { border-color: var(--line); box-shadow: none; }
+  .chat-tray .native-ask .native-ask-head { color: var(--accent-dark); background: transparent; border-bottom: 0; min-height: 41px; margin-bottom: 4px; }
+  .native-ask .native-ask-text { color: var(--ink); font-size: 16px; font-weight: 600; }
+  :is(.chat-tray, .native-ask-dialog) .native-ask-option { min-height: 38px; padding-block: 7px; border-radius: 10px; }
+  :is(.chat-tray, .native-ask-dialog) .native-ask-option:not(.is-picked) { background: var(--surface-chat); border-color: var(--card-hairline); }
+  .native-ask .native-ask-option.is-picked { background: var(--accent-soft); border-color: #72b2f7; color: var(--accent-dark); }
+  .native-ask-option.is-picked .native-ask-key { color: #fff; background: var(--accent); }
+  .native-ask .native-ask-foot :is(button, input) { border-radius: 10px; }
+  :is(.desktop-attention-dialog, .native-ask-dialog, .message-queue-dialog, .settings-edit-dialog, .device-edit-dialog, #role-dialog, #run-dialog) {
+    border-radius: 21px; box-shadow: var(--elev-float);
+  }
+  .desktop-attention-dialog article { padding: 12px 0; gap: 10px; }
+  .desktop-attention-dialog article > div { flex: 1; min-width: 0; }
+  .desktop-attention-dialog article p { font-size: 13px; color: var(--muted); }
+  .desktop-attention-dialog article .secondary { padding: 6px 10px; border-radius: 10px; }
+  .desktop-attention-dialog article .secondary:first-of-type { color: var(--accent-dark); background: var(--accent-soft); border-color: transparent; }
+  .chat-approval { padding: 13px 15px; border-radius: 13px; font-size: 13px; }
+  .chat-approval-actions button { border-radius: 10px; }
+  .task-detail-dialog, .native-settings-dialog { border-radius: 20px; }
+  .conversation-task-card .task-card-heading { padding-block: 11px; }
+
+  /* One sticky rail; the existing settings page remains the only scroll container for forms. */
+  body[data-workspace-view="settings"] #settings-page {
+    display: grid; grid-template-columns: clamp(218px, 19vw, 286px) minmax(0, 1fr);
+    grid-template-rows: 62px 1fr; align-items: start; padding: 0; background: #f6f7fa;
+  }
+  #settings-page > .settings-page-heading {
+    grid-area: 1 / 1 / 3 / 2; height: var(--app-height, 100dvh); min-height: 0;
+    flex-direction: column; align-items: stretch; justify-content: flex-start; gap: 14px; padding: 22px 12px 16px;
+    background: var(--desktop-rail); border: 0; border-right: 1px solid #d6dfeb; box-shadow: none;
+  }
+  #settings-page > .settings-page-heading h2 { padding: 0 38px 0 9px; font-size: 21px; letter-spacing: -.02em; }
+  #settings-page > .settings-page-heading > #close-settings-page { position: absolute; top: 21px; right: 13px; }
+  #settings-page > .settings-page-heading > .settings-tabs {
+    flex-direction: column; gap: 3px; padding: 4px 0; min-height: 0; overflow: hidden auto; background: transparent;
+  }
+  #settings-page .settings-tabs button {
+    display: flex; flex: 0 0 auto; align-items: center; gap: 11px; padding: 8px 11px; min-height: 41px;
+    white-space: normal; text-align: left; border-radius: 11px; color: var(--ink);
+  }
+  #settings-page .settings-tabs button:hover { background: rgb(255 255 255 / 58%); }
+  #settings-page .settings-tabs button[aria-selected="true"] { color: #fff; background: var(--desktop-selection); box-shadow: none; }
+  .desktop-tab-icon { display: inline-grid; flex: none; place-items: center; width: 24px; height: 24px; color: white; border-radius: 7px; background: #167df3; }
+  .desktop-tab-icon svg { width: 16px; height: 16px; }
+  [data-settings-tab="general"] > .desktop-tab-icon, [data-settings-tab="data"] > .desktop-tab-icon { background: #778495; }
+  [data-settings-tab="plugins"] > .desktop-tab-icon, [data-settings-tab="hosting"] > .desktop-tab-icon { background: #7463da; }
+  [data-settings-tab="assistant"] > .desktop-tab-icon, [data-settings-tab="timers"] > .desktop-tab-icon { background: #e68a24; }
+  [data-settings-tab="memory"] > .desktop-tab-icon { background: #ed5574; }
+  [data-settings-tab="usage"] > .desktop-tab-icon { background: #14a28b; }
+  #project-settings-tabs .desktop-tab-icon { color: var(--accent); background: transparent; }
+  #settings-page [aria-selected="true"] > .desktop-tab-icon { color: #fff; background: rgb(255 255 255 / 19%); }
+  .desktop-settings-bar {
+    position: sticky; top: 0; z-index: 2; grid-area: 1 / 2; display: flex; gap: 12px;
+    align-items: center; padding: 0 24px; height: 62px; background: #f6f7fa;
+  }
+  .desktop-settings-bar h3 { color: var(--ink); font-size: 19px; margin: 0; }
+  .desktop-settings-bar .icon-button { border: 1px solid var(--card-hairline); background: #fff; color: var(--muted); border-radius: 50%; }
+  #settings-page .settings-page-body { grid-area: 2 / 2; width: calc(100% - 72px); max-width: 980px; margin: 12px auto 40px; }
+  #settings-page .settings-list, #settings-page #settings-devices-panel .device-card { border-radius: 16px; border-color: var(--card-hairline); box-shadow: var(--card-shadow); }
+  #settings-page .settings-list input:not([type=checkbox]), #settings-page .settings-list textarea { border-radius: 10px; background-color: #f6f7fa; }
+  #settings-page .settings-switch input:checked + span { background: var(--accent); }
+  #settings-page:not([data-project-shared]) :is(#shared-project-settings, .project-danger-zone),
+  #settings-page[data-project-shared] :is([aria-labelledby="chat-info-heading"], #project-group-actions, #shared-project-settings > summary) { display: none; }
+  #settings-page #project-panel-basic > [aria-labelledby="chat-info-heading"] .settings-list-head {
+    background: var(--accent-soft); color: var(--accent-dark); border-bottom: 0;
+  }
+  #settings-page #shared-project-settings > .settings-list-note:first-of-type { background: #fff3de; color: #864a0d; padding: 16px 20px; margin: 0; }
+  #settings-device-picker { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(min(190px, 100%), 1fr)); }
+  #settings-device-picker .device-choice {
+    display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; text-align: left;
+    gap: 4px 12px; padding: 14px; background: #fff; border: 1px solid var(--line); border-radius: 15px; color: var(--ink);
+  }
+  #settings-device-picker .device-choice[aria-pressed="true"] { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+  .device-choice strong { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 15px; }
+  .device-choice .device-glyph { grid-row: span 2; width: 42px; height: 42px; display: grid; place-items: center; border-radius: 12px; background: var(--accent-soft); color: var(--accent); }
+  .device-choice .device-glyph svg { width: 24px; height: 24px; }
+  .device-choice small { color: var(--muted); font-size: 12px; }
+  .device-choice small.online { color: #077350; }
+  #settings-page .plugin-row .settings-row-icon svg { width: 18px; height: 18px; }
+  #settings-page .desktop-settings-owner {
+    display: flex; align-items: center; gap: 11px; padding: 5px 10px 12px; min-width: 0; color: var(--ink); font-size: 14px;
+  }
+  .desktop-settings-owner span { display: grid; place-items: center; flex: none; width: 39px; height: 39px; border-radius: 13px; background: #d4e6fe; color: var(--accent); }
+  .desktop-settings-owner svg { width: 21px; height: 21px; }
+  .desktop-settings-owner strong { text-overflow: ellipsis; overflow: hidden; white-space: nowrap; }
+  #global-settings-tabs [data-settings-tab="usage"] { margin-top: 12px; }
+  #settings-page #project-settings-tabs [data-project-settings-tab="shared"] { margin-top: 12px; }
+  #settings-page .shared-chat-names { overflow-wrap: anywhere; }
+  #settings-page .plugin-row .builtin-details {
+    min-width: 0; flex: 1; display: flex; align-items: center; gap: 8px; padding: 0; border: 0;
+    border-radius: 8px; background: transparent; text-align: left; color: var(--ink); white-space: normal;
+  }
+  .builtin-details:hover strong { color: var(--accent); }
+  .builtin-details .details-chevron { display: flex; margin-left: auto; color: var(--muted); }
+  .builtin-details .details-chevron svg { width: 14px; height: 14px; }
+  .builtin-details[aria-expanded="true"] .details-chevron { transform: rotate(90deg); }
+  #settings-page .builtin-options .settings-list:not([hidden]) { box-shadow: none; background: var(--surface-chat); margin: 0 12px 12px; }
+  #settings-page .plugin-row .settings-row-icon { width: 30px; height: 30px; display: grid; place-items: center; border-radius: 9px; background: var(--accent); color: white; }
+  #settings-page [data-plugin="wechat"] .settings-row-icon { background: #17b66d; }
+  #settings-page [data-plugin="push"] .settings-row-icon { background: #f15160; }
+  #settings-page [data-plugin="remote-desktop"] .settings-row-icon { background: #7163dc; }
+
+  /* Keep dates, manual backfill, both breakdowns and the role/chat rankings available. */
+  #settings-page #settings-usage-panel:not([hidden]) {
+    display: flex; flex-direction: column; background: none; border: 0; box-shadow: none; padding: 0;
+  }
+  #settings-page #token-usage-form { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; background: transparent; border: 0; }
+  #token-usage-form .usage-periods { display: flex; gap: 3px; margin-left: auto; background: #e9edf3; border-radius: 11px; padding: 3px; }
+  #token-usage-form .usage-periods button {
+    font-size: 13px; padding: 4px 12px; min-height: 30px; background: none; color: var(--text-muted); border: none; border-radius: 8px;
+  }
+  #token-usage-form .usage-periods button[aria-pressed="true"] { background: #fff; color: var(--ink); box-shadow: var(--card-shadow); }
+  #settings-page #token-usage-total {
+    background: white; border: 1px solid var(--line); border-bottom: 0; margin: 12px 0 0;
+    border-radius: 16px 16px 0 0; padding: 20px 22px 12px;
+  }
+  #settings-page .usage-total strong { color: var(--text-strong); font-size: 32px; letter-spacing: -.04em; }
+  #settings-page .usage-device-status { border-radius: 22px; font-size: 12px; min-height: 28px; min-width: 0; padding: 4px 10px; background: #fff; border: 1px solid var(--line); }
+  #settings-page .usage-device-status[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent-dark); border-color: var(--accent-line); }
+  #settings-page .usage-total-devices { gap: 6px; }
+  #settings-page #settings-usage-panel .usage-daily-block {
+    border: 1px solid var(--line); border-top: 0; border-radius: 0 0 16px 16px;
+    margin: 0; padding: 8px 22px 18px; box-shadow: var(--card-shadow);
+  }
+  #settings-page .usage-daily { gap: 4px; }
+  #settings-page .usage-day { flex-basis: 27px; min-width: 27px; }
+  #settings-page .usage-stack { width: 17px; border-radius: 4px 4px 0 0; }
+  #settings-page .usage-pies, #settings-page .usage-ranks, #token-usage-ranks-note { order: 1; }
+  #settings-page .usage-pies { grid-template-columns: repeat(auto-fit, minmax(min(100%, 430px), 1fr)); }
+  #settings-page .usage-chart-body { grid-template-columns: minmax(115px, 34%) minmax(0, 1fr); gap: 18px; min-height: 166px; }
+  #settings-page .usage-chart-body .usage-donut { width: 100%; height: auto; max-width: 190px; }
+
+}
