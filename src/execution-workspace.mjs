@@ -156,12 +156,20 @@ export async function prepareExecutionWorkspace(root,run,repositories) {
 }
 
 /**
+ * An ordinary chat turn that stopped at a question or an approval for the user: it changes nothing until the answer, which
+ * may take hours. Not a plan stage, and not a start still waiting for its role's previous CLI.
+ */
+export const pausedForUser=run=>run.status==='waiting_user'&&!run.cliRecoveryWait&&!run.execution;
+
+/**
  * Runs not approved by the supervisor keep using the project lock; isolated parallel runs share a device only with isolated runs of the same batch.
  * With the project's concurrent-writes switch on, a pair that includes an ordinary chat run (one outside any plan stage) may overlap,
  * exclusive stages included; two plan stages keep their rules.
+ * With besidePaused, an ordinary chat run does not wait for one that is paused for the user (pausedForUser).
  */
-export function executionConflict(candidate,active,{concurrent=false,folderProjects=[]}={}) {
+export function executionConflict(candidate,active,{concurrent=false,folderProjects=[],besidePaused=false}={}) {
   return active.some(other => {
+    if (besidePaused && !candidate.execution && pausedForUser(other)) return false;
     // Another project bound to the same folder on the same device writes the same files: an ordinary run of each takes
     // turns there (runs in their own isolated folders do not touch it). folderProjects already leaves out the projects
     // whose runs may overlap (both sides allow concurrent writes; concurrent-writes.mjs folderWriters).

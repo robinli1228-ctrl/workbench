@@ -2356,8 +2356,8 @@ wss.on('connection', ws => {
         // Output only (reply text, commentary, tool steps, logs, subagent and background tasks): the runs' live views follow it.
         if(!stateChanged&&RUN_OUTPUT_EVENTS.has(m.event.type))runOutput(m.event.runId,m.event.seq);
         else if(!stateChanged&&['usage','context_usage'].includes(m.event.type))usageChanged();else change();
-        // A run that ended (or a delivery that settled) can let the next turn, a wake or a queued message start now.
-        if(m.event.type==='delivery'||m.event.type==='status'&&terminal.has(db.get('runs',m.event.runId)?.status))scheduleChatSoon();
+        // A run that ended or paused for the user (or a delivery that settled) can let the next turn, a wake or a queued message start now.
+        if(m.event.type==='delivery'||m.event.type==='status'&&(status=>terminal.has(status)||status==='waiting_user')(db.get('runs',m.event.runId)?.status))scheduleChatSoon();
       }
       if (nativeTurns.message(nodeId,m)) return;
       if (m.type === 'command_ack') { const c = db.get('commands', m.id); if (c?.nodeId === nodeId&&!c.acked) {db.put('commands', { ...c, acked: true,ackedAt:new Date().toISOString() });ordinaryChange();} }

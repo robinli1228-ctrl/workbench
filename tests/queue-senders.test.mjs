@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { Store } from '../src/store.mjs';
 import { RoleCalls } from '../src/role-calls.mjs';
 import { queuedSenders } from '../src/queue-senders.mjs';
+import { orderRoleQueue } from '../src/rooms.mjs';
 import { workspaceState } from '../src/workspace-state.mjs';
 import { shortName, queueRoute } from '../public/queue-route.js';
 
@@ -54,6 +55,30 @@ test('work handed over by a role names that role, also after it moved to another
   assert.deepEqual(e.senders(), { handed: lead, moved: lead, stage: lead, loop: [{ kind: 'me' }] });
   e.db.put('roles', { ...e.db.get('roles', 'a'), name: 'Lead' });
   assert.equal(e.senders().handed[0].name, 'Lead', 'a renamed role shows its current name');
+});
+
+test('work handed out in a chain a timer began names the role, and takes its turn in arrival order; only the timer\'s own message is a reminder', () => {
+  const e = env(), calls = new RoleCalls(e.db);
+  e.message('m1', { scheduledJobId: 'j1', taskIds: ['timer'] }); e.task('timer', 'a', { sourceMessageId: 'm1', scheduledJobId: 'j1' });
+  calls.adoptTask('timer');
+  assert.deepEqual(e.senders().timer, [{ kind: 'reminder' }], 'Home gives every queued message a request; a timer stays a timer');
+  const { requestId } = e.db.get('tasks', 'timer');
+  e.db.put('runs', { id: 'r1', projectId: P, roleId: 'a', roleSnapshot: e.db.get('roles', 'a'), nodeId: 'w1', status: 'running', taskId: 'timer', requestId });
+  e.db.put('tasks', { ...e.db.get('tasks', 'timer'), status: 'in_progress', currentRunId: 'r1' });
+  e.db.put('workspaces', { id: `${P}:w1`, projectId: P, nodeId: 'w1', localRoot: '/xxxxx' });
+  const request = calls.create({ id: 'q1', projectId: P, parentRequestId: requestId, sourceRunId: 'r1', targetRoleId: 'b', kind: 'direct', summary: 'check it' });
+  assert.equal(request.scheduledJobId, 'j1', 'the chain still knows which timer began it');
+  e.task('handed', 'b', { requestId: 'q1', scheduledJobId: request.scheduledJobId, createdAt: '2026-12-31T05:00:00.000Z' });
+  assert.deepEqual(e.senders().handed, [{ kind: 'role', id: 'a', name: 'Supervisor', runtime: 'claude' }]);
+  e.message('m2', { scheduledJobId: 'j2' }); e.task('early', 'b', { sourceMessageId: 'm2', scheduledJobId: 'j2', createdAt: '2026-12-31T04:00:00.000Z' });
+  calls.adoptTask('early');
+  e.message('m3'); e.task('mine', 'b', { sourceMessageId: 'm3', createdAt: '2026-12-31T06:00:00.000Z' });
+  assert.deepEqual(orderRoleQueue(['mine', 'early', 'handed'].map(id => e.db.get('tasks', id))).map(t => t.id), ['handed', 'mine', 'early'],
+    'handed out work queues like any other; a reminder still lets it go first');
+  // A reminder moved to another role before it started keeps its origin.
+  e.db.put('coordinationRequests', { id: 'moved', projectId: P, targetRoleId: 'c', targetSnapshot: e.db.get('roles', 'c'), kind: 'direct', status: 'queued', reassignedFrom: e.db.get('tasks', 'early').requestId, createdAt: now() });
+  e.task('moved', 'c', { requestId: 'moved', sourceMessageId: 'm2', scheduledJobId: 'j2' });
+  assert.deepEqual(e.senders().moved, [{ kind: 'reminder' }]);
 });
 
 test('a wake comes from the roles whose results it carries, or from the platform when it reports a stop', () => {

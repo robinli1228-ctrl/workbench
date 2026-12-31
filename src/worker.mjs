@@ -49,7 +49,7 @@ import { writeHandoff } from './wb-tools.mjs';
 import {handoffReadPaths} from './handoff-paths.mjs';
 import { resolveNodeKind } from './node-kind.mjs';
 import { normalizeRemoteDesktopUrl, windowsDesktopUrl } from './remote-desktop.mjs';
-import { launchPreparation, launchDirectoryReads, traceFileWait, validateLaunch, afterProcessExit, recordDeliveryResult, recoverDeliveryCommands, continuationSource, workspaceTakenByLaterRun } from './worker-coordinator.mjs';
+import { launchPreparation, launchDirectoryReads, traceFileWait, validateLaunch, afterProcessExit, recordDeliveryResult, recoverDeliveryCommands, continuationSource, claimWorkspace, workspaceTakenByLaterRun } from './worker-coordinator.mjs';
 import {CliSessionRecovery,driverIdentity} from './cli-session-recovery.mjs';
 import { publishDelivery } from './git-delivery.mjs';
 import { composeAgentInstructions, englishExecutionRules, executionRules, projectNotesText } from './platform-prompts.mjs';
@@ -442,7 +442,7 @@ async function command(m) {
         assertExecutionInputVersions(inputRepositoryVersions,inputBaselines);
       }
       const repositoryRoots = executionRepositories.filter(r=>r.localRoot).map(r=>r.localRoot);
-      if (!source || m.task.mode !== 'read-only') db.put('workspaceOwners', { id: folder, runId: c.runId });
+      if (!source || m.task.mode !== 'read-only') claimWorkspace(db,folder,{id:c.runId,concurrentWrites:m.run.concurrentWrites});
       if(m.run.sourceInputs?.length||m.run.sourceConflictId)emit(c.runId,'status',{sourceInputs:m.run.sourceInputs||[],sourceInputReceipts,sourceConflictId:m.run.sourceConflictId||null,sourceConflictGeneration:m.run.sourceConflictGeneration,sourceConflictAssignmentId:m.run.sourceConflictAssignmentId});
       if (reservation.stopRequested || homeDisconnected || ws?.readyState !== 1) { emit(c.runId, 'status', { status: 'interrupted', error: tr('worker.interruptedByStopDisconnectBefore') }); return; }
       const runtimeType = m.run.roleSnapshot?.runtime || 'codex';
