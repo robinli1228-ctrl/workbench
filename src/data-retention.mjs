@@ -105,16 +105,34 @@ export function compactSyncCommand(db,id){
  if(changed)db.recordChanged?.('sourceSyncCommands');
  return changed;
 }
-/** The same for records acknowledged before this existed, five rows at a time so requests keep being served. */
+/** The same for records acknowledged before this existed, five rows at a time so requests keep being served; then their transfers are settled. */
 export async function compactAcknowledgedCommands(db,{chunk=5}={}){
  let last=0,count=0;
  for(;;){
   const rows=db.db.prepare(`SELECT c.rowid AS r,c.id FROM records c JOIN records t ON t.kind='sourceSyncTransport' AND t.id=c.id
    WHERE c.kind='sourceSyncCommands' AND c.rowid>? AND json_extract(t.data,'$.acknowledgedAt') IS NOT NULL ORDER BY c.rowid LIMIT ?`).all(last,chunk);
-  if(!rows.length)return count;
+  if(!rows.length){settleAcknowledgedCaptures(db);return count;}
   for(const row of rows){last=row.r;if(compactSyncCommand(db,row.id))count++;}
   await new Promise(resolve=>setImmediate(resolve));
  }
+}
+
+/**
+ * Captures Home acknowledged while their last upload attempt still counted as unfinished. Their lists are dropped and nothing
+ * is left to send, but nothing marked the transfer finished either, so it held every later blob cleanup. A receipt written
+ * again for the very result Home acknowledged goes too; any other receipt still waits for Home. Returns how many were settled.
+ */
+export function settleAcknowledgedCaptures(db){
+ const rows=db.db.prepare(`SELECT t.id FROM records t CROSS JOIN records c WHERE t.kind='sourceSyncTransport' AND json_extract(t.data,'$.ready')=0
+  AND json_extract(t.data,'$.acknowledgedAt') IS NOT NULL AND c.kind='sourceSyncCommands' AND c.id=t.id AND json_extract(c.data,'$.compacted')=1`).all();
+ let count=0;
+ for(const {id} of rows){
+  const transport=db.get('sourceSyncTransport',id),receipt=db.get('sourceSyncReceipts',id);
+  if(receipt&&contentHash(JSON.stringify(receipt.result))!==transport.receiptHash)continue;
+  db.transaction(()=>{if(receipt)db.remove('sourceSyncReceipts',id);db.put('sourceSyncTransport',{...transport,ready:true,recoveryAttempts:0,nextRecoveryAt:0});});
+  count++;
+ }
+ return count;
 }
 
 /** Which records and blobs the policy lets go right now. Pure: nothing is deleted. `files`: the stored blobs, when just read. */
@@ -135,7 +153,8 @@ export async function retentionPlan(db,{policy=RETENTION_DEFAULTS,blobRoot=null,
  const commandFields=["!json_type(data,'$.command')='object'",'result.status','batchId','receivedAt','ackedAt','status'];
  for await(const r of read('sourceSyncCommands',commandFields)){
   const id=r.id,worker=r.f0===1,t=transports.get(id);
-  if(worker&&!TERMINAL.has(r.f1))blobsBusy=true;
+  // A command told to wait has a finished transfer and no result: it holds no blobs. An attempt under way is a transfer not ready.
+  if(worker&&!TERMINAL.has(r.f1)&&!t?.ready)blobsBusy=true;
   if(r.f5!=='reconciling'&&commandExpired({resultStatus:r.f1,worker,transport:t,pendingReceipt:receipts.has(id),
     batch:batches.get(r.f2),receivedAt:r.f3,ackedAt:r.f4},p,now)){
    drop('sourceSyncCommands',id,recordBytes(db,r));
