@@ -682,8 +682,9 @@ export class Store {
       }
       if(roleSession)new RoleSessions(this).claim(roleSession.id,run.id);
       this.put('runs', run);
-      // A message whose addition to the previous turn never settled starts as its own run.
-      {const {supplementing:_supplementing,...startedTask}=storedTask;this.put('tasks', { ...startedTask, status: 'in_progress', currentRunId: run.id });}
+      // A new run ends both the queue wait and any attempt to add this message to the previous turn.
+      const {supplementing,waitingReason,blockedKind,blockedSince,...startedTask}=storedTask;
+      this.put('tasks', { ...startedTask, status: 'in_progress', currentRunId: run.id });
       if (task.requestId) {
         const request = this.get('coordinationRequests', task.requestId);
         if (!request || request.status !== 'queued') throw new Error(tr('store.callWasCancelledItsStatus'));

@@ -1391,6 +1391,8 @@ export default {
   'Recorded': '已记录',
   'Original task stopped': '原任务已停止',
   'Queue · {v}': '等待队列 · {v} 条',
+  'Queued {queued} · Replies pending {waiting}': '排队 {queued} · 等回复 {waiting}',
+  'Awaiting replies · {v}': '等回复 · {v} 条',
   'Role': '角色',
   'Continuing with the new instruction first': '优先按新指令继续',
   'Waiting to run': '等待执行',
