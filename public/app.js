@@ -77,6 +77,7 @@ const dom = {
   promptsUpdated: document.querySelector('#platform-prompts-updated'),
   promptsFeedback: document.querySelector('#platform-prompts-feedback'),
   workspaceTitle: document.querySelector('#workspace-title'),
+  mobileDeviceCount: document.querySelector('#mobile-device-count'),
   versionLabel: document.querySelector('#version-label'),
   globalError: document.querySelector('#global-error'),
   desktopDialog: document.querySelector('#remote-desktop-dialog'),
@@ -343,6 +344,7 @@ initWorkspaceColumns();
 const mobilePanel = drawers.set;
 document.querySelector('#mobile-projects').innerHTML = UI_ICON.folder;
 document.querySelector('#mobile-roles').innerHTML = UI_ICON.roles;
+dom.mobileDeviceCount.innerHTML = `${UI_ICON.monitor}<span></span>`;
 function viewportHeight() { document.documentElement.style.setProperty('--app-height', `${window.visualViewport?.height || window.innerHeight}px`); }
 window.visualViewport?.addEventListener('resize', viewportHeight); window.addEventListener('resize', viewportHeight); viewportHeight();
 
@@ -969,7 +971,8 @@ function renderOnlineDevices() {
   const list = document.querySelector('#sidebar-online-devices');
   const online = (app.data.workers || []).filter(w => w.online)
     .sort((a, b) => Number(workerKind(a) !== 'local') - Number(workerKind(b) !== 'local'));
-  document.querySelector('#mobile-device-count').textContent = t(online.length===1?'{count} device online':'{count} devices online', { count: online.length });
+  dom.mobileDeviceCount.querySelector('span').textContent = online.length;
+  dom.mobileDeviceCount.setAttribute('aria-label', t(online.length===1?'{count} device online':'{count} devices online', { count: online.length }));
   if (!list) return;
   list.replaceChildren();
   if (!online.length) {
