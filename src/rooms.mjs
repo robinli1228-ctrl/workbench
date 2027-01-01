@@ -637,6 +637,8 @@ export class Rooms {
       const kind=task.discussionDeliveryId?'discussionDeliveries':'discussionIntents',recordId=task.discussionDeliveryId||task.discussionIntentId;
       const role = effectiveExecutionRole(this.db,task), worker = this.db.get('workers', role.nodeId);
       const active = this.db.activeRuns();
+      // A role has a single session in this chat, even when other roles may write at the same time.
+      const previous = active.find(r => r.roleId === role.id && conversationIdOf(r) === conversationIdOf(task));
       const reason = !discussion&&!task.steering&&this.db.get('chatQueuePauses',conversationIdOf(task))?.paused ? tr('rooms.queuePaused')
         : this.db.get('projects',task.projectId)?.setupStatus==='copy_pending' ? tr('teamCopy.notReady')
         : roleSwitchWaitReason(this.db,task) ? roleSwitchWaitReason(this.db,task)
@@ -655,9 +657,7 @@ export class Rooms {
         : task.execution && worker.capabilities.executionScheduling !== 1 ? tr('rooms.upgradeWorkerRunSupervisorSchedules')
         : task.requiresCoordination && worker?.capabilities?.coordinationVersion !== 1 ? tr('rooms.upgradeWorkerSupportCrossDevice')
         : runtimeIssue(worker, role.runtime, role.model) ? runtimeIssue(worker, role.runtime, role.model)
-        // One role keeps one session per group chat: turns in the same chat run in order, other chats' sessions run alongside
-        // (device capacity and the project work window below still apply).
-        : active.some(r => r.roleId === role.id && conversationIdOf(r) === conversationIdOf(task)) ? tr('rooms.waitingForRoleFinishIts')
+        : previous ? tr(previous.status==='waiting_user' && !previous.cliRecoveryWait ? 'rooms.waitingForRoleAnswer' : 'rooms.waitingForRoleFinishIts')
         : executionConflict({...task,nodeId:role.nodeId},active,lockRules(this.db,task.projectId,role.nodeId,worker)) ? (task.execution?.exclusive ? tr('rooms.waitingForExclusiveOperationWindow') : tr('rooms.waitingForProjectWorkspaceExclusive'))
         : this.fsFenced?.(role.nodeId) ? tr('worker.fsStalled')
         : active.some(r => r.nodeId === role.nodeId && r.status === 'reconciling') ? tr('rooms.nodeHasRunsAwaitingReconciliation')

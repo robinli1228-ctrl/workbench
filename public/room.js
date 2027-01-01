@@ -325,7 +325,12 @@ function createMessageQueue({api,refreshState,create,setError,cliRecoveryUI,onUp
     // The same title bar in the tray and, while it is open, in the "View all" dialog: icon, title, pause, then View all or Close.
     const titleBar=inDialog=>{
     const icon=create('span','message-queue-icon');icon.innerHTML=UI_ICON.queue;
-    const title=create('span','message-queue-title',t('Queue · {v}', { v: items.length })),head=[icon,title];
+    // A role waiting for a reply has a slot here, but no message pending dispatch.
+    const queued=items.length-waits.length;
+    const label=!waits.length?t('Queue · {v}',{v:queued})
+      :queued?t('Queued {queued} · Replies pending {waiting}',{queued,waiting:waits.length})
+      :t('Awaiting replies · {v}',{v:waits.length});
+    const title=create('span','message-queue-title',label),head=[icon,title];
     if(paused)head.push(create('span','message-queue-paused',t('Paused')));
     if(data.capabilities?.queuePause&&tasks.length){
       const toggle=create('button',`icon-button message-queue-pause${paused?' is-paused':''}`),label=t(paused?'Resume the queue':'Pause the queue: keep these messages after the current replies end');
@@ -379,7 +384,10 @@ function createMessageQueue({api,refreshState,create,setError,cliRecoveryUI,onUp
       if(data.capabilities?.queueOrder&&!task.steering&&!supplementing&&!steeringPending.has(task.id)){row.dataset.orderId=task.id;row.title=t('Long press to drag and reorder');}
       const text=fullView?fullText.get(task.id)||task.prompt||task.title:task.title||task.prompt;
       const {info,title}=queueRow(create,senders.get(task.id)||[],[target(task)],text||'',recipients.get(task.sourceMessageId));
-      title.title=task.prompt||task.title||'';
+      // Keep the tray compact. The full list also exposes the reason on a touch screen.
+      const reason=task.status==='ready'&&!task.currentRunId&&!supplementing&&task.waitingReason;
+      title.title=[task.prompt||task.title,reason].filter(Boolean).join('\n');
+      if(fullView&&reason)info.append(create('span','queue-reason',reason));
       row.append(info);
       // Supervisor plans/consultations are not messages the user just sent and must not pose as a manual steering entry.
       const human=!task.planId&&!task.scheduledJobId&&!task.continuationRunId&&!task.requiresCoordination;

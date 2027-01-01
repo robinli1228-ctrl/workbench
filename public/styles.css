@@ -4925,6 +4925,13 @@ body[data-workspace-view="settings"] #native-session-content { display: none; }
   .native-card-head .role-fast { width: 44px; height: 44px; margin: -11px 0 -11px -6px; }
 }
 
+/* Keep both counters readable next to the controls, even in a narrow, paused group queue. */
+:is(#message-queue summary, .message-queue-dialog:not(.native-queue) .message-queue-dialog-head) .message-queue-title {
+  flex: 0 1 auto; min-width: 0; white-space: normal; overflow-wrap: anywhere; text-wrap: balance;
+}
+@media (max-width: 480px) {
+  :is(#message-queue summary, .message-queue-dialog:not(.native-queue) .message-queue-dialog-head) .message-queue-pause { margin-right: 0; }
+}
 /* Group queue rows (2026-12-22): sender > recipient as one capsule, then the text. The sender's half has a faint tint
    of the sender's colour, deepening toward the point that runs into the recipient's half. On a phone and in "View all" the text
    sits below the capsule. */
@@ -4963,6 +4970,7 @@ body[data-workspace-view="settings"] #native-session-content { display: none; }
 .queue-face.is-guest .is-hair { fill: #1f4d40; }
 .message-queue-dialog .message-queue-info.has-route { flex-wrap: wrap; gap: 6px 10px; }
 .message-queue-dialog .message-queue-info.has-route .queue-title { flex: 1 0 100%; max-width: 100%; font-size: 14px; }
+.message-queue-dialog .message-queue-info .queue-reason { flex: 1 0 100%; white-space: normal; overflow-wrap: anywhere; }
 @media (max-width: 760px) {
   .message-queue-info.has-route { flex-wrap: wrap; gap: 5px 10px; }
   .message-queue-info.has-route .queue-title { flex: 1 0 100%; max-width: 100%; }

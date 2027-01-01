@@ -1408,6 +1408,7 @@ Assistance results (context only):
   'rooms.upgradeWorkerReceiveAttachments': 'Upgrade the Worker to receive attachments',
   'rooms.upgradeWorkerRunSupervisorSchedules': 'Upgrade the Worker to run manager schedules',
   'rooms.upgradeWorkerSupportCrossDevice': 'Upgrade the Worker to support cross-device role collaboration',
+  'rooms.waitingForRoleAnswer': 'This role is waiting for your answer in its current turn',
   'rooms.waitingForRoleFinishIts': 'Waiting for the role to finish its current run',
   'rooms.waitingForExclusiveOperationWindow': 'Waiting for the exclusive operation window of this project',
   'rooms.waitingForProjectWorkspaceExclusive': 'Waiting for the project workspace or exclusive operation to be released',
