@@ -84,3 +84,40 @@ test('blobs of files in the Worker\'s current snapshot stay referenced after the
   const names = plan.blobs.map(b => b.name).join(' ');
   assert.ok(names.includes(stale), 'an unreferenced old blob goes');assert.ok(!names.includes(current), 'the snapshot keeps its file\'s blob');
 });
+
+test('a capture Home acknowledges after a failed upload attempt is settled, then and for earlier records, so blob cleanup is not held', async t => {
+  const { retentionPlan } = await import('../src/data-retention.mjs'), { utimes, writeFile } = await import('node:fs/promises');
+  const dir = await mkdtemp(join(tmpdir(), 'wb-compact-settle-'));t.after(() => rm(dir, { recursive: true, force: true }));
+  const db = new Store(':memory:'), stale = contentHash('stale'), id = n => contentHash(`settle-${n}`);
+  await writeFile(join(dir, stale), 'x');await utimes(join(dir, stale), new Date(0), new Date(0));
+  const client = new SourceSyncClient({ db, data: dir, home: 'http://127.0.0.1:9', send: () => {}, resolveBinding: async () => null });
+  const failed = (n, extra = {}) => db.put('sourceSyncTransport', { ...db.get('sourceSyncTransport', id(n)), ready: false, recoveryAttempts: 1, nextRecoveryAt: 5, recoveryError: 'transfer_failed', ...extra });
+  const receipt = n => ({ status: 'completed', captureId: id(n) }), ready = n => db.get('sourceSyncTransport', id(n)).ready;
+  const blobs = async () => (await retentionPlan(db, { blobRoot: dir })).blobs.map(b => b.name);
+
+  // The upload's answer was lost, so the attempt counts as failed; Home has the capture and acknowledges its receipt.
+  record(db, id(1));failed(1);db.put('sourceSyncReceipts', { id: id(1), projectId: 'p1', result: receipt(1) });
+  assert.deepEqual(await blobs(), [], 'an unfinished transfer holds blob cleanup');
+  client.acknowledge(id(1), { receiptHash: contentHash(JSON.stringify(receipt(1))) });
+  assert.deepEqual([ready(1), db.get('sourceSyncTransport', id(1)).recoveryAttempts, db.get('sourceSyncCommands', id(1)).compacted], [true, 0, true]);
+  assert.deepEqual(await blobs(), [stale]);
+  // Anything else acknowledged that way keeps its own recovery.
+  record(db, id(2), { action: 'apply' });failed(2);db.put('sourceSyncReceipts', { id: id(2), projectId: 'p1', result: { status: 'completed', files: [] } });
+  client.acknowledge(id(2), { receiptHash: contentHash(JSON.stringify({ status: 'completed', files: [] })) });
+  assert.equal(ready(2), false);db.remove('sourceSyncTransport', id(2));db.remove('sourceSyncCommands', id(2));
+
+  // Acknowledged before this existed: one with no receipt, one whose receipt was written again for the acknowledged result.
+  for (const n of [3, 4, 5]) { record(db, id(n), { acknowledged: true });failed(n, { receiptHash: contentHash(JSON.stringify(receipt(n))) });compactSyncCommand(db, id(n)); }
+  db.put('sourceSyncReceipts', { id: id(4), projectId: 'p1', result: receipt(4) });
+  // A different result still waits for Home, and so does a capture Home has not acknowledged.
+  db.put('sourceSyncReceipts', { id: id(5), projectId: 'p1', result: { status: 'blocked', reason: 'quota' } });
+  record(db, id(6));failed(6);
+  assert.deepEqual(await blobs(), []);
+  await compactAcknowledgedCommands(db);
+  assert.deepEqual([3, 4, 5, 6].map(ready), [true, true, false, false]);
+  assert.equal(db.get('sourceSyncReceipts', id(4)), null, 'the copy of an acknowledged receipt is dropped');
+  assert.ok(db.get('sourceSyncReceipts', id(5)), 'another result keeps its receipt');
+  assert.deepEqual(await blobs(), [], 'the two still unfinished hold cleanup');
+  for (const n of [5, 6]) db.put('sourceSyncTransport', { ...db.get('sourceSyncTransport', id(n)), ready: true });
+  assert.deepEqual(await blobs(), [stale]);
+});

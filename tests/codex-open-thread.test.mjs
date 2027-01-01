@@ -28,6 +28,10 @@ test('every way to open a saved thread leaves the turns out, a new thread is ask
   const page = new NativeCodexSession({ ...base, writableRoots: [tmpdir()], resumeSessionId: ID }), pageCalls = recorded(page);
   await page.openThread();
   assert.equal(pageCalls[0].params.excludeTurns, true);
+  // With a bridge the shell gets `wb`, in the Worker's language when it is known.
+  const shell = async env => { const s = new NativeCodexSession({ ...base, env, writableRoots: [tmpdir()], resumeSessionId: ID }), calls = recorded(s);await s.openThread();return calls[0].params.config; };
+  assert.equal((await shell({ WB_BRIDGE: '/b', PATH: '/p', WB_LANGUAGE: 'zh' }))['shell_environment_policy.set.WB_LANGUAGE'], 'zh');
+  assert.equal('shell_environment_policy.set.WB_LANGUAGE' in await shell({ WB_BRIDGE: '/b', PATH: '/p' }), false);
 
   const side = new SideCodexSession({ ...base, writableRoots: [], forkFrom: ID }), sideCalls = recorded(side);
   assert.equal((await side.openThread()).id, 'forked');

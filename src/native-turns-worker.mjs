@@ -10,6 +10,7 @@ import { runtimeGitEnvironment, nativeGitConfigKey } from './hosting.mjs';
 import { nativeTerminalProject, projectTerminalLock, terminalProcessIdentity, processIdentityKey, checkTerminalSession, stopTerminalSession } from './terminal-resume.mjs';
 import {nativeAgentSessionWorkspace} from './native-agent-switch-worker.mjs';
 import { agentProcessEnv, startNativeBridges } from './agent-bridge.mjs';
+import { getLanguage } from './i18n.mjs';
 
 const WB_BIN=join(dirname(fileURLToPath(import.meta.url)),'..','bin');
 
@@ -105,7 +106,7 @@ export function createWorkerNativeTurns({db,send,data,homeHttp,token,projectRoot
       const gitEnv=await runtimeGitEnvironment({directory:join(data,'git-auth'),key:nativeGitConfigKey(m.runtime,m.sessionId),repositories:credential?[{id:'session',repoUrl:credential.repoUrl}]:[],credentials:credential?{session:credential}:{}});
       // The CLI gets `wb` (memory search only) and never the Worker's own token.
       // `wb` goes first; the Worker's node only last, as a fallback for its #!/usr/bin/env node, so the user's own tools still win.
-      const env=agentProcessEnv(gitEnv,{PATH:[WB_BIN,gitEnv.PATH||'',dirname(process.execPath)].filter(Boolean).join(delimiter),WB_BRIDGE:await bridges.open(m.runtime,m.sessionId),WB_NATIVE:'1'});
+      const env=agentProcessEnv(gitEnv,{PATH:[WB_BIN,gitEnv.PATH||'',dirname(process.execPath)].filter(Boolean).join(delimiter),WB_BRIDGE:await bridges.open(m.runtime,m.sessionId),WB_NATIVE:'1',WB_LANGUAGE:getLanguage()});
       return {files,images,env,handoffText};
     },
     // A message added to a running reply brings only its own files; the rest of the turn's inputs are already in place.

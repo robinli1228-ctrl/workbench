@@ -168,3 +168,21 @@ test('concurrent writes do not stop command retirement, and a reopened batch kee
   assert.deepEqual(sent, [ack]);
   await assert.rejects(home.message('n2', receipt), { code: 'receipt_owner_mismatch' });
 });
+
+test('a Worker command told to wait does not hold blob cleanup; one under way, or with no transfer record, does', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'wb-retention-parked-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const db = new Store(':memory:'), old = (NOW - 10 * DAY) / 1000;
+  for (const n of [1, 2]) { writeFileSync(join(dir, hash(n)), 'x'); utimesSync(join(dir, hash(n)), old, old); }
+  // Received, answered "wait" and never sent again: no result, its transfer finished. Blob 1 is in its baseline.
+  db.put('sourceSyncCommands', { id: 'parked', projectId: 'p1', command: { action: 'capture', baselineEntries: { 'a.txt': { hash: hash(1), size: 1 } } }, fingerprint: 'f', status: 'pending' });
+  const transfer = ready => ready === null ? db.remove('sourceSyncTransport', 'parked') : db.put('sourceSyncTransport', { id: 'parked', projectId: 'p1', ready, recoveryAttempts: 0, nextRecoveryAt: 0 });
+  const blobs = async () => (await retentionPlan(db, { blobRoot: dir, now: NOW })).blobs.map(b => b.name);
+  transfer(true);
+  assert.deepEqual(await blobs(), [hash(2)], 'the unreferenced blob goes, the one the waiting command names stays');
+  assert.deepEqual((await retentionPlan(db, { blobRoot: dir, now: NOW })).records, [], 'the command itself stays');
+  transfer(false);
+  assert.deepEqual(await blobs(), [], 'an attempt under way');
+  transfer(null);
+  assert.deepEqual(await blobs(), [], 'no transfer record');
+});

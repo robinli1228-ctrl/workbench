@@ -695,7 +695,8 @@ export class SourceSyncClient {
     const transport=this.db.get('sourceSyncTransport',id);
     if(transport)this.db.put('sourceSyncTransport',{...transport,acknowledgedAt:new Date().toISOString(),receiptDisposition:message.disposition||'accepted',receiptHash:message.receiptHash});
     this.db.remove('sourceSyncReceipts',id);this.sent.delete(id);
-    if(transport)compactSyncCommand(this.db,id);
+    // Home holds this capture whatever the last upload attempt reported: with its lists dropped, nothing is left to send.
+    if(transport){compactSyncCommand(this.db,id);if(transport.ready!==true&&this.db.get('sourceSyncCommands',id)?.compacted)this.settleCompacted(id);}
   }
   /** An acknowledged, compacted capture leaves no transfer pending, so recovery and blob cleanup are not held by it. */
   settleCompacted(id){const transport=this.db.get('sourceSyncTransport',id);if(transport&&transport.ready!==true)this.db.put('sourceSyncTransport',{...transport,ready:true,recoveryAttempts:0,nextRecoveryAt:0});}
