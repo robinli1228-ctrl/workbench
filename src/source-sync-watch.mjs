@@ -28,9 +28,19 @@ export class SourceSyncWatch {
     for(const scope of config.scopes){if(scope.scopeKind!=='directory')throw syncError('invalid_watch_config');}
     const previous=this.db.get('sourceSyncWatchConfig','main')?.scopes||[];
     for(const scope of previous)if(!config.scopes.some(s=>key(s)===key(scope)&&JSON.stringify(s)===JSON.stringify(scope))){const id=key(scope);this.invalidate(id);for(const w of this.watches.get(id)?.values()||[])w.close();this.watches.delete(id);this.hints.delete(id);this.checked.delete(id);this.retryAt.delete(id);this.failures.delete(id);this.degraded.delete(id);}
-    this.db.put('sourceSyncWatchConfig',{...config,id:'main'});
-    const current=new Set(config.scopes.map(key));for(const [id,group] of this.watches)if(!current.has(id)){for(const w of group.values())w.close();this.watches.delete(id);}
-    for(const record of this.db.list('sourceSyncWatchNotices'))if(!current.has(record.id))this.db.remove('sourceSyncWatchNotices',record.id);
+    const current=new Set(config.scopes.map(key));
+    this.db.transaction(()=>{
+      this.db.put('sourceSyncWatchConfig',{...config,id:'main'});
+      // Pause removes a scope. Remember only outstanding changes, keyed by generation, so resuming can
+      // report the next successful scan even if its digest is identical to the last offline observation.
+      for(const record of this.db.list('sourceSyncWatchNotices'))if(!current.has(record.id)){
+        const state=this.db.get('sourceSyncWatchStates',record.id);
+        if(state)this.db.put('sourceSyncWatchStates',{...state,noticeDue:true});
+        this.db.remove('sourceSyncWatchNotices',record.id);
+        this.sent.delete(record.noticeId);
+      }
+    });
+    for(const [id,group] of this.watches)if(!current.has(id)){for(const w of group.values())w.close();this.watches.delete(id);}
     this.send({type:'source_sync_watch_ack',version:config.version});
   }
   /** Unknown/structural events require traversal; known file changes retain their exact paths. */
@@ -100,7 +110,7 @@ export class SourceSyncWatch {
         const degraded=this.install({...scope,root:binding.root},manifest.entries,observation.directories);this.degraded.set(id,degraded);const state={id,projectId:scope.projectId,repositoryId:scope.repositoryId,generation:scope.generation,entries:manifest.entries,digest:manifest.digest,checkedAt:new Date().toISOString(),status:degraded?'reconciling':'watching'};
         this.db.transaction(()=>{
           this.db.put('sourceSyncWatchStates',state);
-          if(old?.digest!==manifest.digest)this.db.put('sourceSyncWatchNotices',{id,noticeId:randomUUID(),projectId:scope.projectId,repositoryId:scope.repositoryId,generation:scope.generation,digest:manifest.digest,observedAt:state.checkedAt});
+          if(old?.noticeDue||old?.digest!==manifest.digest)this.db.put('sourceSyncWatchNotices',{id,noticeId:randomUUID(),projectId:scope.projectId,repositoryId:scope.repositoryId,generation:scope.generation,digest:manifest.digest,observedAt:state.checkedAt});
         });
         this.send({type:'source_sync_watch_status',...state,entries:undefined});
         if(periodic)periodicScans++;
@@ -112,7 +122,13 @@ export class SourceSyncWatch {
     }this.flush();}finally{this.running=false;}
   }
   flush(){for(const notice of this.db.list('sourceSyncWatchNotices')){const sent=this.sent.get(notice.noticeId);if(sent!==undefined&&this.clock()-sent<5000)continue;this.send({type:'source_sync_dirty',...notice});this.sent.set(notice.noticeId,this.clock());}}
-  acknowledge(noticeId){for(const n of this.db.list('sourceSyncWatchNotices'))if(n.noticeId===noticeId)this.db.remove('sourceSyncWatchNotices',n.id);this.sent.delete(noticeId);}
+  /** An obsolete reply can beat the pause config. Leave the notice for configure(), or the usual retry
+   * if the project resumed before Home even sent a new config. Only a matching acceptance settles it. */
+  acknowledge(noticeId,disposition){
+    if(disposition==='obsolete')return;
+    for(const n of this.db.list('sourceSyncWatchNotices'))if(n.noticeId===noticeId)this.db.remove('sourceSyncWatchNotices',n.id);
+    this.sent.delete(noticeId);
+  }
   /** Verified receipts advance observation hashes; other edits remain detectable without timestamp arbitration. */
   received(command,result){
     if(command.scopeKind!=='directory'||command.action!=='apply')return;const id=key(command),old=this.db.get('sourceSyncWatchStates',id);if(!old?.entries)return;
