@@ -14,6 +14,14 @@ function timeoutAttemptKey(job) {
   const instructions=!prompt || isMessage(prompt.trim(),'conversationOrganizer.youOnlyOrganizeConversationSpecified')?null:prompt;
   return digest([job.snapshot.fingerprint,nodeId,runtime,model,effort||'',instructions]);
 }
+// Accepted work lives in conversationContexts. Ordinary failures rebuild from messages on retry.
+// Keep provenance without duplicating the previous summary and source bodies on every attempt.
+// Running jobs, timeout recovery and the exact input of a skipped batch retain their full snapshot.
+function finishedAttempt(job) {
+  const {fingerprint,lastMessageId,partialThrough,prior,delta}=job.snapshot;
+  return {...job,snapshot:{fingerprint,lastMessageId,partialThrough,priorVersion:prior?.version||null,
+    sources:delta.map(({id,range})=>({id,range}))}};
+}
 const now=()=>new Date().toISOString();
 const idFor=(projectId,conversationId)=>`${projectId}:${conversationId}`;
 
@@ -147,14 +155,14 @@ export class ConversationContext {
         warnings:validRoleSummaries.length===output.roleSummaries.length?[]:[tr('conversationContext.modelReferencedUnknownRoleSession')],
         sourceMessageIds,coveredThroughMessageId:snapshot.lastMessageId,partialThrough:snapshot.partialThrough||null,updatedAt:now()};
       this.db.put('conversationContexts',value);
-      this.db.put('summaryJobs',{...job,status:'succeeded',updatedAt:now()});
+      this.db.put('summaryJobs',{...finishedAttempt(job),status:'succeeded',updatedAt:now()});
       return value;
     });
   }
 
   fail(jobId,error) {
     const job=this.db.get('summaryJobs',jobId);
-    if(job?.status==='running')this.db.put('summaryJobs',{...job,status:'failed',error:String(error||tr('conversationContext.organizingFailed')).slice(0,300),updatedAt:now()});
+    if(job?.status==='running')this.db.put('summaryJobs',{...(isTimeout(error)?job:finishedAttempt(job)),status:'failed',error:String(error||tr('conversationContext.organizingFailed')).slice(0,300),updatedAt:now()});
   }
 
   /** Register the background queue only for conversations actually in use; do not organize all historical projects automatically on upgrade. */
@@ -213,23 +221,30 @@ export class ConversationContext {
     return true;
   }
 
-  /** The background handles one batch at a time; capacity goes to working roles first, and a failure is retried at most twice on the same input. */
+  /** Working roles have priority. A failed batch backs off even when new messages land beyond its input window. */
   async drainOne({config,canRun,query,change=()=>{}}) {
     if(this.processing || !config?.nodeId || !canRun(config.nodeId))return;
     this.processing=true;
     try {
+      const configKey=digest(config);
       for(const queue of this.db.list('summaryQueues').sort((a,b)=>String(a.updatedAt).localeCompare(String(b.updatedAt)))) {
-        if(!this.db.get('projects',queue.projectId))continue;
+        if(!this.db.has('projects',queue.projectId))continue;
         const latest=this.db.latestConversationMessageId(queue.projectId,queue.conversationId);
-        const configKey=digest(config),changed=queue.targetMessageId!==latest || queue.configKey!==configKey;
+        const changed=queue.targetMessageId!==latest || queue.configKey!==configKey;
         if(!changed && (queue.status==='idle' || queue.failures>=3))continue;
-        if((!changed || queue.timeoutSegment && queue.configKey===configKey) && Date.parse(queue.retryAt)>Date.now())continue;
+        const backingOff=queue.configKey===configKey && Date.parse(queue.retryAt)>Date.now();
+        if(backingOff && (!changed || queue.timeoutSegment || queue.deferredLatest===latest))continue;
         let job;
         try {
           const snapshot=this.snapshot(queue.projectId,queue.conversationId,null,queue.timeoutSegment?.throughMessageId);
           if(!snapshot.delta.length){this.db.put('summaryQueues',{...queue,status:'idle',targetMessageId:latest,configKey,failures:0,error:null,timeoutSegment:null,retryAt:null,updatedAt:now()});continue;}
+          // A later message can be outside the bounded input. It must not bypass the failed
+          // batch's backoff. Remember that tail so idle scheduler ticks do not rebuild the batch.
+          if(backingOff && queue.failedFingerprint===snapshot.fingerprint){
+            this.db.put('summaryQueues',{...queue,deferredLatest:latest});continue;
+          }
           job=this.start(snapshot,config);
-          const working={...queue,status:'running',targetMessageId:latest,configKey,failures:changed?0:queue.failures,error:null,retryAt:null,updatedAt:now()};
+          const working={...queue,status:'running',targetMessageId:latest,configKey,failedFingerprint:null,deferredLatest:null,failures:changed?0:queue.failures,error:null,retryAt:null,updatedAt:now()};
           this.db.put('summaryQueues',working);change();
           const output=await query(job.snapshot,config);
           // The project may be deleted during the query; a late result must not revive it.
@@ -242,7 +257,7 @@ export class ConversationContext {
           if(!this.db.get('projects',queue.projectId))return;
           if(job && isMessage(error.message,'conversationOrganizer.conversationOrganizingYieldedWorkTask')) {
             this.db.put('summaryJobs',{...job,status:'interrupted',error:error.message,updatedAt:now()});
-            this.db.put('summaryQueues',{...queue,status:'queued',targetMessageId:latest,configKey,error:null,retryAt:new Date(Date.now()+5000).toISOString(),updatedAt:now()});
+            this.db.put('summaryQueues',{...queue,status:'queued',targetMessageId:latest,configKey,failedFingerprint:null,deferredLatest:null,error:null,retryAt:new Date(Date.now()+5000).toISOString(),updatedAt:now()});
             change();return;
           }
           const message=String(error.message),timedOut=job && isTimeout(message);
@@ -261,9 +276,10 @@ export class ConversationContext {
               segment={...segment,count:0};
             }
             if(job)this.fail(job.id,message);
-            const failures=timedOut?0:(changed?0:queue.failures||0)+1;
+            const sameBatch=job && queue.configKey===configKey && queue.failedFingerprint===job.snapshot.fingerprint;
+            const failures=timedOut?0:Math.min(3,(changed&&!sameBatch?0:queue.failures||0)+1);
             this.db.put('summaryQueues',{...queue,status:'failed',targetMessageId:latest,configKey,timeoutSegment:segment||null,
-              failures,error:message.slice(0,300),retryAt:new Date(Date.now()+((segment?.count||failures)<=1?60000:300000)).toISOString(),updatedAt:now()});
+              failures,failedFingerprint:timedOut?null:job?.snapshot.fingerprint||null,deferredLatest:null,error:message.slice(0,300),retryAt:new Date(Date.now()+((segment?.count||failures)<=1?60000:300000)).toISOString(),updatedAt:now()});
           });
         }
         change();return;

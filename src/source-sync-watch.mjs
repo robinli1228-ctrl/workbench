@@ -37,7 +37,7 @@ export class SourceSyncWatch {
         const state=this.db.get('sourceSyncWatchStates',record.id);
         if(state)this.db.put('sourceSyncWatchStates',{...state,noticeDue:true});
         this.db.remove('sourceSyncWatchNotices',record.id);
-        this.sent.delete(record.noticeId);
+        this.sent.delete(record.id);
       }
     });
     for(const [id,group] of this.watches)if(!current.has(id)){for(const w of group.values())w.close();this.watches.delete(id);}
@@ -121,13 +121,22 @@ export class SourceSyncWatch {
       finally{this.scanning=null;}
     }this.flush();}finally{this.running=false;}
   }
-  flush(){for(const notice of this.db.list('sourceSyncWatchNotices')){const sent=this.sent.get(notice.noticeId);if(sent!==undefined&&this.clock()-sent<5000)continue;this.send({type:'source_sync_dirty',...notice});this.sent.set(notice.noticeId,this.clock());}}
+  /** A disconnected scope may change many times. Only its newest durable notice can still need a retry. */
+  flush(){
+    for(const notice of this.db.list('sourceSyncWatchNotices')){
+      const sent=this.sent.get(notice.id);
+      if(sent&&sent.noticeId===notice.noticeId&&this.clock()-sent.at<5000)continue;
+      this.sent.set(notice.id,{noticeId:notice.noticeId,at:this.clock()});
+      this.send({type:'source_sync_dirty',...notice});
+    }
+  }
   /** An obsolete reply can beat the pause config. Leave the notice for configure(), or the usual retry
    * if the project resumed before Home even sent a new config. Only a matching acceptance settles it. */
   acknowledge(noticeId,disposition){
     if(disposition==='obsolete')return;
-    for(const n of this.db.list('sourceSyncWatchNotices'))if(n.noticeId===noticeId)this.db.remove('sourceSyncWatchNotices',n.id);
-    this.sent.delete(noticeId);
+    for(const n of this.db.list('sourceSyncWatchNotices'))if(n.noticeId===noticeId){
+      this.db.remove('sourceSyncWatchNotices',n.id);this.sent.delete(n.id);
+    }
   }
   /** Verified receipts advance observation hashes; other edits remain detectable without timestamp arbitration. */
   received(command,result){

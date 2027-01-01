@@ -684,9 +684,24 @@ export class SourceSyncClient {
       const transport=this.db.get('sourceSyncTransport',message.commandId),attempts=(transport?.recoveryAttempts||0)+1;
       if(this.retainQuotaResult(transport,message.commandId,error))return;
       if(!transportFailure(error)&&this.db.get('sourceSyncCommands',message.commandId)?.command?.detection==='metadata'){const result={status:'blocked',reason:error.code};this.db.put('sourceSyncTransport',{...transport,ready:true,terminalResult:result});this.db.put('sourceSyncReceipts',{id:message.commandId,projectId:transport.projectId,result});this.send(receiptEnvelope(message.commandId,result));return;}
-      if(transport)this.db.put('sourceSyncTransport',{...transport,recoveryAttempts:attempts,nextRecoveryAt:Date.now()+retryDelay(attempts),recoveryError:transportFailure(error)?'transfer_failed':error.code});
+      if(transport&&!this.dropUnstartedTransfer(transport))this.db.put('sourceSyncTransport',{...transport,recoveryAttempts:attempts,nextRecoveryAt:Date.now()+retryDelay(attempts),recoveryError:transportFailure(error)?'transfer_failed':error.code});
       this.send({type:'source_sync_receipt',commandId:message.commandId,result:{status:transportFailure(error)?'reconciling':'blocked',reason:transportFailure(error)?'transfer_failed':error.code,...(error.limit?{limit:error.limit}:{})}});
     }finally{this.inFlight.delete(message.commandId);}
+  }
+  /** At startup no downloads are running. A crashed first download has no durable command to replay. */
+  recoverUnstartedTransfers(){
+    for(const {id} of this.db.db.prepare("SELECT id FROM records WHERE kind='sourceSyncTransport' AND json_extract(data,'$.ready')=0").all()){
+      if(!this.inFlight.has(id))this.dropUnstartedTransfer(this.db.get('sourceSyncTransport',id));
+    }
+  }
+  /** A failed download can precede the command and its receipt. No Worker retry can pick
+   * this marker up. Home resends the plan, and every retry pins blobs before reading them. */
+  dropUnstartedTransfer(transport){
+    const {id}=transport;
+    if(transport.ready!==false||transport.message?.commandId!==id||transport.terminalResult||transport.acknowledgedAt||
+       this.db.has('sourceSyncCommands',id)||this.db.has('sourceSyncReceipts',id))return false;
+    this.db.remove('sourceSyncTransport',id);
+    return true;
   }
   acknowledge(id,message={}){
     const receipt=this.db.get('sourceSyncReceipts',id);
@@ -704,6 +719,7 @@ export class SourceSyncClient {
     this.db.put('sourceSyncCancellations',{id});
     if(this.inFlight.has(id))return;
     const record=this.db.get('sourceSyncCommands',id),transport=this.db.get('sourceSyncTransport',id);
+    if(!record&&transport)this.dropUnstartedTransfer(transport);
     if(record?.compacted){this.settleCompacted(id);return;}
     if(record&&!record.result){
       // Restart loses the in-memory flight, not the journal. Recover before claiming cancellation.

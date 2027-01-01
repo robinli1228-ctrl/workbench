@@ -206,6 +206,21 @@ export class Store {
   activeRuns(nodeId) {
     return this.db.prepare(`SELECT data FROM records INDEXED BY records_active_runs WHERE kind='runs' AND ${activeRun}${nodeId===undefined?'':" AND json_extract(data,'$.nodeId')=?"} ORDER BY rowid`).all(...(nodeId===undefined?[]:[nodeId])).map(r=>this.decodeRecord('runs',r.data));
   }
+  /** Keep insertion order without decoding old page entries that will be discarded. */
+  recentRecords(kind,limit) {
+    return this.db.prepare('SELECT data FROM records WHERE kind=? ORDER BY rowid DESC LIMIT ?').all(kind,limit).reverse().map(r=>this.decodeRecord(kind,r.data));
+  }
+  /** The scheduler needs pending work only. Query current rows, including writes outside this Store. */
+  runningExecutionPlans() {
+    return this.db.prepare("SELECT data FROM records WHERE kind='executionPlans' AND json_extract(data,'$.status')='running' ORDER BY rowid").all().map(r=>JSON.parse(r.data));
+  }
+  waitingDeliveries() {
+    return this.db.prepare("SELECT data FROM records WHERE kind='deliveries' AND json_extract(data,'$.status') IN ('waiting_source','awaiting_approval') ORDER BY rowid").all().map(r=>JSON.parse(r.data));
+  }
+  /** Unknown lease states continue to reserve the workspace, just as in terminalOwnsProject. */
+  openTerminalSessions() {
+    return this.db.prepare("SELECT data FROM records WHERE kind='terminalSessions' AND COALESCE(json_extract(data,'$.status'),'') NOT IN ('released','cancelled') ORDER BY rowid").all().map(r=>JSON.parse(r.data));
+  }
   /** Only open alerts participate in progress monitoring; closed history stays persisted. */
   openRunAlerts() {
     return this.db.prepare("SELECT data FROM records WHERE kind='runAlerts' AND json_extract(data,'$.status')='open' ORDER BY rowid").all().map(r=>JSON.parse(r.data));
@@ -567,7 +582,9 @@ export class Store {
       this.remove('rooms', id);
       for(const room of this.listProject('rooms',id))this.remove('rooms',room.id);
       for(const kind of ['discussionThreads','discussionMessages','discussionDeliveries','discussionActions','discussionIntents'])for(const record of this.list(kind).filter(r=>r.projectId===id))this.remove(kind,record.id);
-      for(const kind of ['conversationContexts','summaryJobs','summaryQueues'])for(const record of this.list(kind).filter(r=>r.projectId===id))this.remove(kind,record.id);
+      // Even a small project may share Home with hundreds of MB of other projects' organizer inputs.
+      const projectIds=this.db.prepare("SELECT id FROM records INDEXED BY records_kind_project WHERE kind=? AND json_extract(data,'$.projectId')=?");
+      for(const kind of ['conversationContexts','summaryJobs','summaryQueues'])for(const row of projectIds.all(kind,id))this.remove(kind,row.id);
       this.remove('projects', id);
       for(const op of this.list('roleSwitches').filter(op=>op.projectId===id))this.remove('roleSwitches',op.id);
       for(const history of this.list('roleSwitchHistory').filter(history=>history.projectId===id))this.remove('roleSwitchHistory',history.id);

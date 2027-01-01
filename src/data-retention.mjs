@@ -19,7 +19,7 @@ const TERMINAL_BATCH=new Set(['completed','partial_conflict','blocked','cancelle
 const HASH=/[a-f0-9]{64}/g;
 const COMMAND_PAYLOADS=['sourceSyncTransport','sourceSyncUploads','sourceSyncUploadReceipts'];
 // These are the plan's inputs. Store revisions also invalidate on direct SQL or another connection's writes.
-const RETENTION_KINDS=['sourceSyncBatches','sourceSyncCommands','sourceSyncTransport','sourceSyncReceipts','sourceSyncReceiptAcks','sourceSyncJournals','sourceSyncCancellations','workspaces','repositoryWorkspaces','sourceSyncConflicts','runs','sourceSyncVersions','sourceSyncWatchStates'];
+const RETENTION_KINDS=['sourceSyncBatches','sourceSyncCommands','sourceSyncTransport','sourceSyncReceipts','sourceSyncReceiptAcks','sourceSyncJournals','sourceSyncCancellations','workspaces','repositoryWorkspaces','sourceSyncConflicts','runs','sourceSyncVersions','sourceSyncWatchStates','sourceSyncWatchConfig','sourceSyncBindings','sourceSyncWatchNotices'];
 
 export function normalizeRetention(value={}){
  const days=(v,fallback,max)=>{const n=Number(v);return Number.isFinite(n)&&n>=0&&n<=max?Math.round(n*100)/100:fallback;};
@@ -162,7 +162,24 @@ export async function retentionPlan(db,{policy=RETENTION_DEFAULTS,blobRoot=null,
   }else if(blobRoot)remember(body(db,r));
  }
  // Compacted captures no longer name their files' blobs; the Worker's latest snapshot of each scope still does.
- if(blobRoot)for await(const r of read('sourceSyncWatchStates',[]))remember(body(db,r));
+ if(blobRoot){
+  // An absent scope can be paused. Only a newer permanent binding proves this generation
+  // cannot return. Keep active scopes, unsent notices and partial/legacy identities.
+  const scopes=db.get('sourceSyncWatchConfig','main')?.scopes;
+  const active=new Set((scopes||[]).map(s=>`${s.projectId}:${s.repositoryId}:${s.generation}`));
+  for await(const r of read('sourceSyncWatchStates',['projectId','repositoryId','generation','noticeDue'])){
+   const {id,f0:projectId,f1:repositoryId,f2:generation,f3:noticeDue}=r;
+   const key=`${projectId}:${repositoryId}`;
+   if(scopes&&projectId&&repositoryId&&Number.isSafeInteger(generation)&&generation>0&&id===`${key}:${generation}`&&
+      !active.has(id)&&!noticeDue&&!db.has('sourceSyncWatchNotices',id)){
+    const binding=db.get('sourceSyncBindings',key);
+    if(binding?.projectId===projectId&&binding.repositoryId===repositoryId&&Number.isSafeInteger(binding.generation)&&binding.generation>generation){
+     drop('sourceSyncWatchStates',id,recordBytes(db,r));continue;
+    }
+   }
+   remember(body(db,r));
+  }
+ }
  // Home-side receipt-ack cache and Worker-side journals/cancellations belong to their command.
  const dropped=new Set(plan.records.filter(x=>x.kind==='sourceSyncCommands').map(x=>x.id));
  for(const kind of ['sourceSyncReceiptAcks','sourceSyncJournals','sourceSyncCancellations','sourceSyncUploads','sourceSyncUploadReceipts']){
@@ -213,7 +230,7 @@ export async function dataStats(db,{policy,blobRoot=null,now=Date.now()}={}){
 }
 
 /**
- * Recheck commands and their dependents in the deletion transaction. Only versions and blobs still depend on the full
+ * Recheck commands and their dependents in the deletion transaction. Watch states, versions and blobs depend on the full
  * plan's revision, since their references may be spread across many records.
  */
 export async function cleanupData(db,{policy,blobRoot=null,now=Date.now(),batch=200,pause=()=>new Promise(resolve=>setImmediate(resolve)),log=()=>{}}={}){
@@ -227,13 +244,13 @@ export async function cleanupData(db,{policy,blobRoot=null,now=Date.now(),batch=
   const value=db.readRevision(RETENTION_KINDS);
   return dataVersion.get().data_version===observedVersion?value:null;
  };
- const commandIds=[],dependents=new Map(),versions=[];
+ const commandIds=[],dependents=new Map(),guarded=[];
  for(const x of plan.records){
   if(x.kind==='sourceSyncCommands')commandIds.push(x.id);
   else if(x.commandId&&!COMMAND_PAYLOADS.includes(x.kind)){
    if(!dependents.has(x.commandId))dependents.set(x.commandId,[]);
    dependents.get(x.commandId).push(x);
-  }else if(x.kind==='sourceSyncVersions')versions.push(x);
+  }else if(x.kind==='sourceSyncVersions'||x.kind==='sourceSyncWatchStates')guarded.push(x);
  }
  const rowSize=db.db.prepare('SELECT octet_length(data) AS bytes FROM records WHERE kind=? AND id=?');
  const remove=(kind,id)=>{
@@ -276,12 +293,12 @@ export async function cleanupData(db,{policy,blobRoot=null,now=Date.now(),batch=
   revision=keepPlan?refreshRevision(observedVersion):null;
   await pause();
  }
- for(let i=0;i<versions.length;i+=batch){
+ for(let i=0;i<guarded.length;i+=batch){
   const observedVersion=dataVersion.get().data_version;
   if(!current()){deferred=true;break;}
   db.transaction(()=>{
    if(dataVersion.get().data_version!==observedVersion){deferred=true;return;}
-   for(const x of versions.slice(i,i+batch))remove(x.kind,x.id);
+   for(const x of guarded.slice(i,i+batch))remove(x.kind,x.id);
   });
   if(deferred)break;
   revision=refreshRevision(observedVersion);
