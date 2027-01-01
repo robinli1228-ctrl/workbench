@@ -117,7 +117,7 @@ export function terminalOwnershipLookup(db) {
 /** A takeover of any project bound to the same folder on that device locks them all there (shared-folder.mjs). */
 export function projectTerminalLock(db, projectId, nodeId, ownership) {
   const projects=folderProjectIds(db,projectId,nodeId);
-  return db.list('terminalSessions').find(s => s.nodeId === nodeId && projects.some(id=>terminalOwnsProject(db,s,id,ownership))) || null;
+  return db.openTerminalSessions().find(s => s.nodeId === nodeId && projects.some(id=>terminalOwnsProject(db,s,id,ownership))) || null;
 }
 
 export function processAlive(pid) {

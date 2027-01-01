@@ -127,7 +127,7 @@ export class Deliveries {
 
   schedule() {
     const nodes = new Set();
-    for (let r of this.db.list('deliveries').filter(d => ['waiting_source', 'awaiting_approval'].includes(d.status))) {
+    for (let r of this.db.waitingDeliveries()) {
       const run = this.db.get('runs', r.sourceRunId);
       const request = run?.requestId ? this.db.get('coordinationRequests', run.requestId)
         : this.db.list('coordinationRequests').find(c => c.currentRunId === r.sourceRunId);

@@ -87,7 +87,7 @@ export class ExecutionPlans {
     if(this.busy) return false;
     this.busy=true; let changed=false;
     try {
-      for(let plan of this.db.list('executionPlans').filter(p=>p.status==='running')) {
+      for(let plan of this.db.runningExecutionPlans()) {
         const parent=this.db.get('coordinationRequests',plan.parentRequestId);
         if(parent?.steeringTaskId) {this.db.put('executionPlans',{...plan,status:'blocked',steeringTaskId:parent.steeringTaskId,error:tr('executionPlans.userHasChangedDirectionOld2'),updatedAt:now()});changed=true;continue;}
         if(parent?.status==='cancelled') { this.db.put('executionPlans',{...plan,status:'cancelled',stages:plan.stages.map(s=>s.status==='succeeded'?s:{...s,status:'cancelled'}),updatedAt:now()});changed=true;continue; }

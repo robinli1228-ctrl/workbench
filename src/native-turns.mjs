@@ -388,13 +388,20 @@ export class NativeTurnsHome{
    if(next.waitingReason==='device_capacity'&&!this.slotFree(nodeId,next))return;
    // Turned away by a device about to restart: it goes out over the next connection (reconnected), not into this one again.
    if(next.deferReason==='device_leaving')return;
+   // A pause, reorder or capacity refusal can arrive during credential lookup. An error from
+   // that lookup must pass the same checks as a successful result before consuming a turn.
+   let credential=null,lookupError;
+   try{if(!next.control&&this.gitCredential)credential=await this.gitCredential(this.settings(nodeId,runtime,sessionId),{nodeId,runtime,sessionId});}
+   catch(error){lookupError=error;}
+   if(this.fsFenced(nodeId)){await this.pump(nodeId,runtime,sessionId);return;}
+   if(!this.online(nodeId)||this.active(nodeId,runtime,sessionId)||this.waitsForExit(nodeId,runtime,sessionId))return;
+   const head=this.waiting(nodeId,runtime,sessionId)[0];
+   if(!head||head.id!==next.id||head.withdrawing)continue;
+   if(!head.steer&&this.queueState(nodeId,runtime,sessionId).paused)return;
+   if(head.deferReason==='device_leaving'||head.waitingReason==='device_capacity'&&!this.slotFree(nodeId,head))return;
    try{
-    const credential=next.control||!this.gitCredential?null:await this.gitCredential(this.settings(nodeId,runtime,sessionId),{nodeId,runtime,sessionId});
-    const fresh=this.db.get('nativeTurns',next.id);
-    if(this.fsFenced(nodeId)){await this.pump(nodeId,runtime,sessionId);return;}
-    if(!this.online(nodeId)||this.active(nodeId,runtime,sessionId)||this.waitsForExit(nodeId,runtime,sessionId))return;
-    if(!fresh||fresh.status!=='waiting'||fresh.withdrawing||this.waiting(nodeId,runtime,sessionId)[0]?.id!==next.id)continue;
-    this.dispatch(fresh,{gitCredential:credential});return;
+    if(lookupError)throw lookupError;
+    this.dispatch(head,{gitCredential:credential});return;
    }catch(error){
     const fresh=this.db.get('nativeTurns',next.id);
     // A cancelled or concurrently dispatched message must not be resurrected by a late credential error.
@@ -461,9 +468,26 @@ export class NativeTurnsHome{
  }
  /** Workers download only the attachments bound to an unfinished turn. */
  attachmentFor(turnId,attachmentId){const turn=this.db.get('nativeTurns',turnId);if(!turn||!(ACTIVE.has(turn.status)||turn.status==='stopping'||turn.status==='waiting'&&turn.supplementOf)||!turn.attachments?.some(a=>a.id===attachmentId))throw Error('Attachment does not belong to an unfinished takeover turn');return {owner:NativeTurnsHome.owner(turn.nodeId),id:attachmentId};}
+ /** The capacity wake-up is indexed by turn. Withdrawing the head must leave the next
+  * message reachable by the same wake-up, even if capacity is still full or the queue paused. */
+ cancelQueued(turn){
+  const {nodeId,runtime,sessionId}=turn;
+  const next=this.db.transaction(()=>{
+   const queue=this.waiting(nodeId,runtime,sessionId);
+   this.db.put('nativeTurns',{...turn,status:'cancelled',withdrawn:true,endedAt:now(),updatedAt:now()});
+   if(queue.length===1)this.db.remove('nativeQueues',sessionKey(nodeId,runtime,sessionId));
+   if(queue[0]?.id!==turn.id||!queue[1])return false;
+   if(turn.waitingReason==='device_capacity'||turn.deferReason==='device_leaving'){
+    this.db.put('nativeTurns',{...queue[1],waitingReason:turn.waitingReason,deferReason:turn.deferReason,deferredAt:turn.deferredAt,updatedAt:now()});
+   }
+   return true;
+  });
+  this.change();if(next)void this.pump(nodeId,runtime,sessionId);
+  return nativeTurnView(this.db.get('nativeTurns',turn.id));
+ }
  stop(nodeId,id){
   const turn=this.db.get('nativeTurns',id);if(!turn||turn.nodeId!==nodeId)throw Error('Takeover turn not found');
-  if(turn.status==='waiting'){if(turn.supplementOf)throw Error('This message is being added to the current reply');this.db.put('nativeTurns',{...turn,status:'cancelled',withdrawn:true,endedAt:now(),updatedAt:now()});this.change();return nativeTurnView(this.db.get('nativeTurns',id));}
+  if(turn.status==='waiting'){if(turn.supplementOf)throw Error('This message is being added to the current reply');return this.cancelQueued(turn);}
   if(!ACTIVE.has(turn.status))return nativeTurnView(turn);
   this.db.put('nativeTurns',{...turn,status:'stopping',updatedAt:now()});this.send(nodeId,{type:'native_turn_stop',id});this.change();return nativeTurnView(this.db.get('nativeTurns',id));
  }
@@ -493,8 +517,7 @@ export class NativeTurnsHome{
    if(!turn.withdrawing){this.db.put('nativeTurns',{...turn,withdrawing:true,updatedAt:now()});this.send(nodeId,{type:'native_turn_supplement_cancel',id:turn.supplementOf,supplementId:turn.id});this.change();}
    return nativeTurnView(this.db.get('nativeTurns',id));
   }
-  this.db.put('nativeTurns',{...turn,status:'cancelled',withdrawn:true,endedAt:now(),updatedAt:now()});this.queueState(turn.nodeId,turn.runtime,turn.sessionId);this.change();
-  return nativeTurnView(this.db.get('nativeTurns',id));
+  return this.cancelQueued(turn);
  }
  /** Ending takeover closes the resident CLI; an unfinished turn is stopped first by the Worker. */
  release(nodeId,{runtime,sessionId}={}){

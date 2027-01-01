@@ -1380,6 +1380,7 @@ async function query(m,emit=send) {
   finally {queryDone?.();if(modifies)db.remove('sourceSyncOperations',m.id);}
 }
 // Reconcile saved startup identities after restart; PID reuse never authorizes a signal or native resume.
+sourceSync.recoverUnstartedTransfers();
 recoverDeliveryCommands(db);
 for (const r of db.activeRuns()) {
   if(r.cliRecoveryWait){emit(r.id,'status',{status:'waiting_user',cliRecoveryWait:true});continue;}

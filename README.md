@@ -85,6 +85,8 @@ When a role's turn in a group chat stops because its CLI's quota ran out, the pl
 
 When Codex delegates work to subagents, Workbench tracks the main turn through their reviews and shows the main agent’s final reply when it finishes.
 
+Pausing a session queue also holds messages still waiting for Git credentials. If you remove a message waiting for a device slot, the next message can use the next free slot.
+
 The Sessions view lets you browse and continue supported native CLI conversations. Read replies, expand tool calls on demand, and queue follow-up messages while a reply is running. With Claude and Codex, Steer on a queued message adds it to the running reply without interrupting it, on the Sessions page and in group chats.
 
 Workbench can reopen a registered Codex conversation after Codex compresses its history to `.jsonl.zst`. It checks the original thread ID and lets Codex resume in the same workspace. Use a Codex CLI with compressed history support and a Node.js build with Zstandard (verified with Node 22.22.1). If the history is unavailable, Workbench keeps the existing binding and stops before sending the prompt.
