@@ -1419,7 +1419,7 @@ function connect() {
       }
       if(m.type==='source_sync_command'){if(fsBlocked()||quitting)return;const done=traceFileWait(m.commandId,'source_sync',m.projectId);void sourceSync.execute(m).finally(done);return;}
       if(m.type==='source_sync_watch_config'){if(!fsBlocked()&&!quitting)await sourceSync.watch.configure(m);return;}
-      if(m.type==='source_sync_dirty_ack'){sourceSync.watch.acknowledge(m.noticeId);return;}
+      if(m.type==='source_sync_dirty_ack'){sourceSync.watch.acknowledge(m.noticeId,m.disposition);return;}
       if(m.type==='source_sync_cancel'){sourceSync.cancel(m.commandId);return;}
       if(m.type==='source_sync_receipt_ack'){sourceSync.acknowledge(m.commandId,m);return;}
       if (m.type === 'registered') {
