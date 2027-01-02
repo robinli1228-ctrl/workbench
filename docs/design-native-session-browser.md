@@ -4,8 +4,8 @@ Status: implemented. This is a native CLI entry, not another web chat implementa
 
 ## Interface
 
-- The left heading switches between Group chats and Sessions using two joined buttons without a surrounding frame. Only the outer ends are rounded; the middle seam is straight. Existing columns, header and mobile drawers are reused.
-- Sessions lists what was created in Workbench, across devices and CLIs, using the bounded catalogue reads without starting a CLI. Entries retain their titles and last-update times, using the group-list card style. There are no filters and no search box; the assistant finds sessions and opens them. Failed refreshes retain the entries of the device that failed.
+- The same two buttons switch between Group chats and Sessions in the desktop sidebar and in the bottom bar of the mobile list.
+- Sessions lists what was created in Workbench, across devices and CLIs, using the bounded catalogue reads without starting a CLI. Entries retain their titles and last-update times, using the group-list card style. On phones the status buttons beside the heading narrow the visible rows using their existing marks. The assistant finds sessions and opens them. Failed refreshes retain the entries of the device that failed.
 - A session opened from elsewhere on the page that is not in the list (a group-chat role's, a taken-over one) stays in it while it is open.
 - The list has a right-aligned transparent scrollbar track. A double-chat-bubble plus icon is the new-entry button in both modes. There is no manual session-refresh button: operations, returning to the page and a foreground-only 30-second check refresh automatically. Concurrent refresh intents are coalesced, and selection/scroll positions are retained.
 - Selecting a conversation shows read-only user/assistant history in the middle, rendered with the group-chat row/bubble structure, and grouped device/tool and native ID/folder cards in the right pane; the ID and folder have copy buttons.

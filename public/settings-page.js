@@ -66,6 +66,12 @@ function moveTab(event, tabs) {
   tabs[next].click();
 }
 
+/** 手机设置目录和桌面侧栏共用同一组栏目图标。 */
+const symbols = { general:'gear', assistant:'headset', devices:'desktop', hosting:'git', prompts:'edit', memory:'memory',
+  plugins:'plugin', data:'save', information:'notice', usage:'chart', timers:'history', basic:'replied', shared:'project',
+  workspace:'folder', sync:'refresh', coordination:'roles', share:'link', history:'history' };
+export const settingsIcon = key => UI_ICON[symbols[key]];
+
 /** Reuse the real tabs and forms so changing width never reloads settings or discards an edit. */
 export function layoutSettings(root, view) {
   const desktop = desktopSettings?.matches;
@@ -99,14 +105,11 @@ export function layoutSettings(root, view) {
     global.addEventListener('keydown', event => {
       if (desktopSettings.matches) moveTab(event, [...global.children]);
     });
-    const symbols = { general:'gear', assistant:'headset', devices:'desktop', hosting:'git', prompts:'edit', memory:'memory',
-      plugins:'plugin', data:'save', information:'notice', usage:'chart', timers:'history', basic:'replied', shared:'project',
-      workspace:'folder', sync:'refresh', coordination:'roles', share:'link', history:'history' };
     for (const tab of [...global.children, ...project.children]) {
       const glyph = document.createElement('span');
       glyph.className = 'desktop-tab-icon';
       glyph.setAttribute('aria-hidden', 'true');
-      glyph.innerHTML = UI_ICON[symbols[tab.dataset.settingsTab || tab.dataset.projectSettingsTab]];
+      glyph.innerHTML = settingsIcon(tab.dataset.settingsTab || tab.dataset.projectSettingsTab);
       tab.prepend(glyph);
     }
   }

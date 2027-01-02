@@ -3,8 +3,8 @@ import { clockText as hourText, dayText, timeText } from './time-text.js';
 
 /**
  * The phone's AI overview: how many sessions work, how many ended today, and the newest eight, in Workbench and outside it.
- * It only shows; nothing in the list can be tapped. Its entry takes the remote desktop button's place in the left panel's
- * bottom bar on a phone and counts from the marks the page already has. Home is asked only while the overview is open and
+ * It only shows; nothing in the list can be tapped. Its entry in the phone settings index counts
+ * from the marks the page already has. Home is asked only while the overview is open and
  * on screen: when it opens, when Workbench's own work changes, and every 15 seconds for the sessions outside.
  */
 /** An end is cheered when it is this fresh; one that happened long before the page was opened again is simply shown. */

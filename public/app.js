@@ -39,7 +39,7 @@ import {chatRoleModel,createGroupConversationUI} from './group-conversations.js'
 import {createProjectTeamCopyUI} from './project-team-copy.js';
 import { agentIconEl, agentWatermarkEl, machineIconEl, quotaForRole, roleActivity, roleNameQuota, UI_ICON, deviceIconEl, workerDisplayName, workerKind, setActionIcon, projectIconAssignments, projectIconEl, closeIcon, bindDescriptionNotes, stateBlock } from './role-icons.js';
 import {fastButton,fastNote,roleFast} from './fast-replies.js';
-import { desktopSettings, layoutSettings, activateSettingsTab, showSelectedTab, normalizeSettingsTab, settingsView, initProjectSettingsTabs } from './settings-page.js';
+import { desktopSettings, settingsIcon, layoutSettings, activateSettingsTab, showSelectedTab, normalizeSettingsTab, settingsView, initProjectSettingsTabs } from './settings-page.js';
 import { supervisorSettings } from './supervisor-settings.js';
 import { roleTemplatesUI } from './role-templates.js';
 import { rememberSupervisorChoice, projectSetupUI } from './project-setup.js';
@@ -253,7 +253,7 @@ function swipePanel(panel, dx, dy, elapsed) {
 
 /** Drawers reuse the existing DOM; closing does not rebuild the chat, so drafts and reading position are kept. */
 function createMobileDrawers() {
-  const media = window.matchMedia('(max-width: 1000px)');
+  const media = phone;
   const workspace = document.querySelector('.workspace');
   const panels = { projects: document.querySelector('.project-sidebar'), roles: document.querySelector('.node-sidebar') };
   const buttons = { projects: document.querySelector('#mobile-projects'), roles: document.querySelector('#mobile-roles') };
@@ -333,12 +333,13 @@ function createMobileDrawers() {
   resize();
   return { set, isMobile: () => media.matches };
 }
+const phone = matchMedia('(max-width: 1000px)');
 const drawers = createMobileDrawers();
 const inspector=createWorkspaceInspector({api,documentPreview,refreshState,onError:setError,getConversationId:()=>app.selectedConversationId||app.selectedProjectId,onSideAskOpen:()=>{setInspectorMode('shown');mobilePanel('roles');},getProject:getCurrentProject,getData:()=>app.data,openDevices:()=>openSettings('devices'),openProjectFolder});
 const conversationTaskUI=createConversationTaskUI({api,getActivity:()=>({requests:app.data.requests||[],runs:app.data.runs||[]}),getScope:()=>({projectId:app.selectedProjectId,conversationId:app.selectedConversationId||app.selectedProjectId}),getRoles:()=>[...app.data.roles,...app.data.supervisorRoles],openMessage:async(scope,id)=>{mobilePanel('chat');await room.jumpMessage(scope,id);}});
 const unread=createUnreadMarks();
 const aiOverview=createAiOverview({api,getData:()=>app.data,agentIcon:agentIconEl,onError:setError});
-const nativeSessionUI=createNativeSessionUI({api,documentPreview,getData:()=>app.data,onModeChange:()=>{app.view='workspace';render();},onPreview:()=>mobilePanel('chat'),onStateRefresh:()=>refreshState({quiet:true}),pushed:()=>live.connected(),unread,reading:()=>reading('sessions'),onSelect:()=>setTimeout(()=>{desktopAttention.viewed();presence.changed();})});
+const nativeSessionUI=createNativeSessionUI({api,documentPreview,getData:()=>app.data,onModeChange:()=>{app.view='workspace';render();},onPreview:automatic=>{if(!automatic || document.body.dataset.mobilePanel!=='projects')mobilePanel('chat');},onStateRefresh:()=>refreshState({quiet:true}),pushed:()=>live.connected(),unread,reading:()=>reading('sessions'),onSelect:()=>setTimeout(()=>{desktopAttention.viewed();presence.changed();})});
 sessionProjectId=()=>nativeSessionUI.currentProjectId();
 initWorkspaceColumns();
 const mobilePanel = drawers.set;
@@ -387,13 +388,14 @@ for(const type of ['visibilitychange','workbench:mobile-panel'])document.addEven
 // Home skips notifying the group chat or session this page shows while it is visible; a share link never reports.
 const presence=startPresence({api,configured:()=>!document.documentElement.dataset.share&&(notificationUI.configured()||assistantPage.wechatBound()),
   chat:()=>{
-    if(app.view==='settings')return null;
+    if(app.view==='settings' || (phone.matches && document.body.dataset.mobilePanel === 'projects'))return null;
     if(nativeSessionUI.active()){const session=nativeSessionUI.current();return session?{session:{nodeId:session.nodeId,runtime:session.runtime,sessionId:session.sessionId}}:null;}
     return app.selectedProjectId?{projectId:app.selectedProjectId,conversationId:app.selectedConversationId||app.selectedProjectId}:null;
   }});
+document.addEventListener('workbench:mobile-panel', () => { if (phone.matches) presence.changed(); });
 // The Android app's Back button asks the page first: close the top layer; at the main chat the app goes to the background.
 const backNavigation=createBackNavigation({layers:[
-  {open:()=>app.view==='settings',close:closeSettings},
+  {open:()=>app.view==='settings',close:backFromSettings},
   {open:()=>!dom.projectFormPanel.hidden&&dom.projectFormPanel.getClientRects().length>0,close:()=>showProjectForm(false)}]});
 window.workbenchBack=()=>backNavigation.back();
 // Phone browsers and older versions of the app take Back as a step in the history; each open layer holds one.
@@ -405,9 +407,16 @@ document.addEventListener('workbench:sheet',backStep.sync);
 backStep.sync();
 // A link to a section leads nowhere in a message or document here; followed, it would only add a step to the history.
 document.addEventListener('click',event=>{if(event.target.closest?.('a[href^="#"]'))event.preventDefault();});
+// 从手机目录打开的设置退回原目录。消息中的设置链接和项目设置沿原路返回。
+let fromPhoneIndex = false;
+function backFromSettings() {
+  if (fromPhoneIndex && phone.matches) mobilePanel('projects');
+  closeSettings();
+}
 function openSettings(value = 'general') {
   // A share link has no settings page (it is hidden), so entries that would open it do nothing there.
   if (document.documentElement.dataset.share) return;
+  if (app.view !== 'settings') fromPhoneIndex = phone.matches && document.body.dataset.mobilePanel === 'projects' && document.querySelector('#project-sidebar').hasAttribute('data-settings-index');
   let tab = normalizeSettingsTab(value);
   if (tab === 'project' && isAssistant(getCurrentProject())) tab = 'assistant';
   if (tab === 'project' && !projectsUI.prepareSettings()) tab = 'general';
@@ -920,7 +929,10 @@ function render() {
 function renderProjects() {
   assistantPage.renderEntry();
   if(projectOrder.active())return;
-  dom.projectList.replaceChildren();
+  // 手机上的列表常驻。有的状态更新只影响一行，不重建其余行的图标、文字和交互。
+  const list = dom.projectList, compact = phone.matches;
+  if (!compact) list.replaceChildren();
+  let index = 0;
   const projects = ordinaryProjects(app.data.projects), icons = projectIconAssignments(projects);
   // Running wins over asking: a chat with one run working and another waiting for an answer shows the spinner.
   const marks=app.data.sidebarExecutions||[],executing=new Set(marks.filter(item=>!item.waiting).flatMap(item=>item.conversationIds||item.projectIds)),asking=new Set(marks.filter(item=>item.waiting).flatMap(item=>item.conversationIds||item.projectIds));
@@ -929,12 +941,17 @@ function renderProjects() {
   for (const chat of projectOrder.ordered(conversations)) {
     const project=projects.find(p=>p.id===chat.projectId);if(!project)continue;
     const active=chat.id===(app.selectedConversationId||app.selectedProjectId),running=executing.has(chat.id),waiting=!running&&asking.has(chat.id),done=!running&&!waiting&&unread.has(chat.id);
+    const count = project.supervisorRoleId ? (app.data.repositories || []).filter(r => r.projectId === project.id).length : (app.data.workspaces || []).filter(w => w.projectId === project.id).length;
+    const old = compact ? list.children[index++] : null;
+    const row = compact && JSON.stringify([chat.id, project.id, chat.title, project.name, chat.isDefault, !!project.supervisorRoleId,
+      count, icons[project.id], active, running, waiting, done, getLanguage()]);
+    if (row && old?.displayKey === row) continue;
     const button = create('button', `project-item${active ? ' active' : ''}${running?' is-running':''}${waiting?' is-asking':''}${done?' is-unread':''}`);
     button.type = 'button';
     button.dataset.orderId=chat.id;
     // Names, titles and accessible labels are user data; the count below is translated explicitly.
     button.translate = false;
-    const count = project.supervisorRoleId ? (app.data.repositories || []).filter(r => r.projectId === project.id).length : (app.data.workspaces || []).filter(w => w.projectId === project.id).length;
+    button.displayKey = row;
     const icon = projectIconEl(icons[project.id]);
     // Same right column as the session list: nothing beside the name, the running spinner beside the second line.
     const copy = create('span', 'project-item-copy has-status'), status = create('span', 'list-run-status');
@@ -952,8 +969,10 @@ function renderProjects() {
       render();
       await refreshState({quiet:true});
     });
-    dom.projectList.append(button);
+    if (old) old.replaceWith(button);
+    else list.append(button);
   }
+  if (compact) while (list.children.length > index) list.lastElementChild.remove();
 }
 
 
@@ -2534,7 +2553,11 @@ function setProjectSidebarMode(mode) {
     toggle.setAttribute('aria-pressed', String(next !== 'expanded'));
     toggle.textContent = next === 'hidden' ? 'Show projects' : 'Hide projects';
   }
-  if (brandMark) {
+  if (brandMark && phone.matches) {
+    brandMark.removeAttribute('aria-pressed');
+    brandMark.setAttribute('aria-label', t('Close'));
+    brandMark.title = t('Close');
+  } else if (brandMark) {
     const collapsed = next === 'collapsed';
     brandMark.setAttribute('aria-label', collapsed ? 'Expand project menu' : 'Collapse project menu');
     brandMark.title = collapsed ? 'Expand' : 'Collapse';
@@ -2616,7 +2639,6 @@ window.addEventListener('storage', event => {
   connectUpdates();void refreshState();
 });
 
-document.querySelector('#show-app-settings')?.addEventListener('click', () => openSettings('general'));
 document.querySelector('#show-remote-desktop')?.addEventListener('click', () => openDesktopDialog());
 document.querySelector('#start-remote-desktop')?.addEventListener('click', () => void startDesktopChain());
 document.querySelector('#remote-desktop-device')?.addEventListener('change',selectDesktop);
@@ -2629,7 +2651,7 @@ dom.desktopDialog.addEventListener('close', invalidateDesktopChain);
 document.querySelector('#show-token-usage')?.addEventListener('click', () => openSettings('usage'));
 document.querySelector('#show-scheduled-jobs')?.addEventListener('click', () => openSettings('timers'));
 document.querySelector('#open-project-timers')?.addEventListener('click', () => { schedulesUI.select(getCurrentProject()?.id || ''); openSettings('timers'); });
-document.querySelector('#close-settings-page')?.addEventListener('click', closeSettings);
+document.querySelector('#close-settings-page')?.addEventListener('click', backFromSettings);
 initProjectSettingsTabs(dom.settingsPage,()=>{
   renderTasks();
   void refreshState({quiet:true});
@@ -2798,6 +2820,101 @@ function syncLanguage() {
   }).then(showLanguageChoice);
 }
 
+/**
+ * 手机上沿用原来的按钮、列表和设置表单。只在跨过宽度分界时移位，保持未读标记、草稿和键盘操作。
+ * 手机设置目录只负责跳转，打开具体栏目时才走原来的加载逻辑。
+ */
+function initPhoneNavigation() {
+  if (document.documentElement.dataset.share) return;
+  const sidebar = document.querySelector('#project-sidebar'), brand = sidebar.querySelector('.brand');
+  const title = sidebar.querySelector('.sidebar-heading'), mark = brand.querySelector('.brand-mark-wrap');
+  const modes = sidebar.querySelector('#navigation-mode'), assistant = sidebar.querySelector('#assistant-entry');
+  const footer = sidebar.querySelector('.sidebar-footer'), tabs = sidebar.querySelector('#phone-tabs');
+  const settings = sidebar.querySelector('#show-app-settings'), filters = title.querySelector('#phone-states');
+  const lists = { groups: dom.projectList, sessions: sidebar.querySelector('#native-session-list') };
+  const buttons = [...modes.querySelectorAll('[data-mode]')];
+  const icons = {'is-running': UI_ICON.spinner, 'is-asking': UI_ICON.question, 'is-unread': UI_ICON.check};
+  for (const tab of filters.querySelectorAll('button:not([data-mark=""])')) {
+    const symbol = create('span', 'phone-symbol');
+    symbol.setAttribute('aria-hidden', 'true');
+    symbol.innerHTML = icons[tab.dataset.mark];
+    tab.prepend(symbol);
+  }
+
+  function showIndex(open) {
+    refreshMarks();
+    sidebar.toggleAttribute('data-settings-index', open);
+    settings.setAttribute('aria-pressed', String(open));
+    for (const button of buttons) button.setAttribute('aria-pressed', String(!open && button.dataset.mode === document.body.dataset.navigationMode));
+  }
+  settings.addEventListener('click', () => {
+    if (!phone.matches || document.body.dataset.mobilePanel !== 'projects') return openSettings('general');
+    if (!footer.querySelector('.phone-category')) {
+      // 用导航原有的栏目名，复用底栏原有的用量和定时入口。
+      for (const tab of document.querySelectorAll('#global-settings-tabs [data-settings-tab]')) {
+        const key = tab.dataset.settingsTab;
+        if (key === 'usage' || key === 'timers') continue;
+        const row = create('button', 'phone-category');
+        row.type = 'button';
+        row.dataset.section = key;
+        row.innerHTML = settingsIcon(key);
+        row.append(create('span', '', tab.textContent));
+        row.addEventListener('click', () => openSettings(key));
+        footer.append(row);
+      }
+    }
+    showIndex(true);
+  });
+  // 两份列表各自保留所选项，使用同一个标题栏。
+  function refreshMarks() {
+    const list = lists[document.body.dataset.navigationMode];
+    for (const tab of filters.children) tab.setAttribute('aria-pressed', String(tab.dataset.mark === (list.dataset.mark || '')));
+  }
+  function selectMark(mark) {
+    const list = lists[document.body.dataset.navigationMode];
+    if (list.classList.contains('is-reordering')) return;
+    if (mark) list.dataset.mark = mark;
+    else delete list.dataset.mark;
+    refreshMarks();
+    list.scrollTop = 0;
+  }
+  filters.addEventListener('click', event => {
+    const tab = event.target.closest('button');
+    if (tab) selectMark(tab.dataset.mark);
+  });
+  document.addEventListener('workbench:mobile-panel', () => {
+    if (phone.matches && document.body.dataset.mobilePanel !== 'projects' && app.view !== 'settings' && sidebar.hasAttribute('data-settings-index')) showIndex(false);
+  });
+  modes.addEventListener('click', () => { if (phone.matches) showIndex(false); });
+  modes.addEventListener('keydown', event => {
+    if (phone.matches && ['ArrowRight', 'ArrowLeft', 'Home', 'End'].includes(event.key)) showIndex(false);
+  });
+  function layout() {
+    if (phone.matches) {
+      title.prepend(mark);
+      tabs.append(modes, assistant, settings);
+      settings.setAttribute('aria-pressed', 'false');
+      setProjectSidebarMode(document.body.dataset.projectSidebar);
+    } else if (tabs.contains(modes)) {
+      fromPhoneIndex = false;
+      showIndex(false);
+      settings.removeAttribute('aria-pressed');
+      footer.append(settings);
+      brand.prepend(mark);
+      brand.append(assistant);
+      title.prepend(modes);
+      for (const list of Object.values(lists)) delete list.dataset.mark;
+      refreshMarks();
+      setProjectSidebarMode(document.body.dataset.projectSidebar);
+    }
+  }
+  phone.addEventListener('change', layout);
+  layout();
+  // 没有上次位置的新窗口从列表进入，通知、分享和再次打开仍直达原来的内容。
+  if (phone.matches && !app.selectedProjectId && !sessionStorage.getItem('agent-workbench.native-session')) mobilePanel('projects');
+}
+
+initPhoneNavigation();
 window.addEventListener('focus', refreshAfterActivation);
 window.addEventListener('online', refreshAfterActivation);
 window.addEventListener('pageshow', refreshAfterActivation);

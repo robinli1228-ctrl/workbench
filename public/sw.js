@@ -1,4 +1,4 @@
-const CACHE = 'agent-workbench-static-v287-queue-waits';
+const CACHE = 'agent-workbench-static-v288-phone-navigation';
 const STATIC = [
   '/render-budget.js', '/device-transport.js',
   '/native-side-ask.js', '/group-side-ask.js', '/source-sync-audit.js',
