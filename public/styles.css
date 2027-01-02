@@ -1556,9 +1556,10 @@ button.action-icon-button { display: inline-flex; align-items: center; justify-c
   .mobile-panel-button { display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; padding: 10px; border: 0; background: transparent; color: var(--accent); }
   .mobile-panel-button svg { width: 23px; height: 23px; }
   .topbar { display: grid; grid-template-columns: 44px minmax(0, 1fr) 44px; min-height: 66px; padding: 8px 10px; gap: 8px; background: #fff; }
-  .workspace-heading { text-align: center; }
-  .topbar h1 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 16px; line-height: 1.5; }
-  #mobile-device-count { display: block; color: var(--text-muted); font-size: 11px; margin-top: 2px; }
+  .workspace-heading { grid-column: 2; display: flex; align-items: center; justify-content: center; gap: 8px; }
+  .topbar h1 { min-width: 0; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 16px; line-height: 1.5; }
+  #mobile-device-count { display: inline-flex; flex: none; align-items: center; gap: 3px; color: var(--text-muted); font-size: 13px; font-weight: 500; line-height: 1; font-variant-numeric: tabular-nums; }
+  #mobile-device-count svg { width: 16px; height: 16px; }
   /* Phones have no top-bar actions (refresh, project settings, hide right panel). */
   .topbar .topbar-actions { display: none; }
   body[data-project-sidebar] .brand { flex-direction: row; justify-content: flex-start; gap: 10px; min-height: 72px; padding: 12px 0; margin: 0 0 16px; border-bottom: 1px solid var(--line); flex-shrink: 0; }
