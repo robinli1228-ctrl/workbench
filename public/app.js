@@ -23,7 +23,7 @@ import stepZh from './locales/native-takeover-zh.js';
 import {renderMarkdown} from './markdown.js';
 import {simplifiedCliOutput} from './output-language.js';
 import {createNativeSessionUI} from './native-sessions.js';
-import {createListOrder} from './list-order.js';
+import {connectListOrders,createListOrder,syncListOrders} from './list-order.js';
 import {installSelectControls} from './select-controls.js';
 import {renderModelUsageNotice} from './model-usage.js';
 
@@ -143,6 +143,8 @@ bindDescriptionNotes(document.querySelector('#inspector-title'),[document.queryS
 const projectOrder=createListOrder({container:dom.projectList,scope:'projects',onEnd:()=>renderProjects(),onError:message=>{groupListNote.textContent=message;groupListNote.hidden=false;setError(message);}});
 let nextRoleClockChange=Infinity;
 const roleOrder=createListOrder({container:dom.roleList,scope:()=>`roles:${app.selectedProjectId||''}`,onEnd:()=>renderRoles(),onError:setError});
+// The dragged orders are the owner's; a share-link guest keeps its own in the browser.
+if(!document.documentElement.dataset.share)connectListOrders({api,onChange:()=>{renderProjects();renderRoles();nativeSessionUI.renderList();}});
 
 const statusLabels = {
   draft: 'Draft', ready: 'Ready', in_progress: 'In progress', in_review: 'In review',
@@ -856,10 +858,12 @@ function adoptState() {
       attachmentTransfers:data.attachmentTransfers||[],
       repositories: data.repositories || [], repositoryWorkspaces: data.repositoryWorkspaces || [], setupProposals: data.setupProposals || [], projectGitVersions:data.projectGitVersions||[],
       hostingAccounts:data.hostingAccounts||[],devices:data.devices||[],repositoryOperations:data.repositoryOperations||[],
+      listOrders:data.listOrders,
       version: data.version || '', homePlatform: data.homePlatform || '', builtinPlugins: data.builtinPlugins || []
     };
     // The copy drawn while the page opens is old: only what Home says counts.
     if(app.opened&&!document.documentElement.dataset.share)unread.update(app.data.sidebarExecutions,app.data.workers);
+    if(app.opened)syncListOrders(app.data.listOrders);
     reconcileSelection();
     render();
 }
@@ -873,7 +877,7 @@ const saveStateLater = savedLater(() => {
 
 /** Polls with an identical Home cursor still retry live reads and update open independent views. */
 function refreshUnchangedWorkspace() {
-  renderSyncDot();
+  renderSyncDot();syncListOrders(app.data.listOrders);
   if(Date.now()>=nextRoleClockChange)renderRoles();
   inspector.render();
   if(!nativeSessionUI.active())void room.refresh(app.data,app.selectedProjectId,app.selectedConversationId,true).then(reportChatRead);

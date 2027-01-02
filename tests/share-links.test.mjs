@@ -98,7 +98,8 @@ test('a share link opens without the password, scoped page in the URL, and read-
     const before = h.seen.length;
     // Phone notifications are the owner's too: no settings, no phone token, and a guest's page does not count as watching.
     for (const [path, method, guest] of [['/api/shares?kind=group&projectId=p1', 'GET', cookie], ['/api/shares', 'POST', rwCookie], [`/api/shares/${ro.id}/revoke`, 'POST', rwCookie],
-      ['/api/notifications', 'GET', rwCookie], ['/api/notifications/subscription', 'POST', rwCookie], ['/api/notifications/presence', 'POST', rwCookie], ['/api/ai-overview', 'GET', rwCookie]]) {
+      ['/api/notifications', 'GET', rwCookie], ['/api/notifications/subscription', 'POST', rwCookie], ['/api/notifications/presence', 'POST', rwCookie], ['/api/ai-overview', 'GET', rwCookie],
+      ['/api/list-orders', 'GET', rwCookie], ['/api/list-orders', 'POST', rwCookie]]) {
       assert.equal((await h.request(path, { method, cookie: guest, body: method === 'POST' ? '{}' : undefined })).status, 403);
     }
     assert.equal(h.seen.length, before);

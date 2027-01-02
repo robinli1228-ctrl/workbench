@@ -90,6 +90,7 @@ import { archiveHistoricalReceipts, wakeCallOutcomes } from './result-receipts.m
 import {placeEarlierTurns} from './turn-calls.mjs';
 import { wakeTaskReturns } from './task-return.mjs';
 import { ScheduledJobs } from './scheduled-jobs.mjs';
+import { ListOrders } from './list-orders.mjs';
 import { ConnectionNotices } from './connection-notices.mjs';
 import {ProactiveFollowup} from './proactive-followup.mjs';
 import {CliRecoveryHome} from './cli-session-recovery-home.mjs';
@@ -207,6 +208,7 @@ conversationContext.recover();
 const platformMemory = new PlatformMemory(db);
 platformMemory.recover();
 for(const task of db.list('tasks').filter(task=>task.origin==='chat'&&task.status==='ready'&&task.contextState==='pending'))db.put('tasks',{...task,contextState:null});
+const listOrders = new ListOrders(db);
 const scheduledJobs = new ScheduledJobs(db,rooms,{query:(target,action,input,timeout)=>workerQuery(target,action,input,timeout),online:id=>online(id),change:()=>change()});
 const proactiveFollowup=new ProactiveFollowup(db,rooms);
 const timerAgent = new TimerAgentActions(db,scheduledJobs);
@@ -613,7 +615,7 @@ function snapshot(scope=null) {
     promptDefaults: { platformPrompt: defaultPlatformPrompt(), supervisorPrompt: defaultSupervisorPrompt() },
     roleTemplates: listRoleTemplates(db), supervisors: db.list('supervisorConfigs'),
     executionPlans: db.list('executionPlans').map(({fingerprint,...p})=>p),
-    chatQueuePauses:db.list('chatQueuePauses'),
+    chatQueuePauses:db.list('chatQueuePauses'),listOrders:listOrders.stamp(),
     roleSessions:db.list('roleSessions').filter(session=>!session.historyClearedAt).map(({nativeSession,...session})=>session),
     // Sidebar decoration only needs active native identities, never complete tool logs.
     nativeTurnExecutions:db.db.prepare("SELECT id,json_extract(data,'$.nodeId') AS nodeId,json_extract(data,'$.runtime') AS runtime,json_extract(data,'$.sessionId') AS sessionId,json_extract(data,'$.status') AS status FROM records INDEXED BY native_turn_live WHERE kind='nativeTurns' AND json_extract(data,'$.status') IN ('starting','running','waiting_user','stopping')").all(),
@@ -2131,6 +2133,14 @@ const server = http.createServer(async (req, res) => {
       if ((m = pathname.match(/^\/api\/approvals\/([^/]+)$/)) && req.method === 'POST') {
         const b = await body(req);
         return json(res, db.get('approvals', m[1])?.kind === 'question' ? answerRunQuestion(m[1], b) : respondApproval(m[1], b.decision, b.commandId));
+      }
+      if (pathname === '/api/list-orders') {
+        if (res.guest) return json(res, { error: 'Not available to guests' }, 403);
+        if (req.method === 'GET') return json(res, listOrders.read());
+        if (req.method === 'PUT' || req.method === 'POST') {
+          const b = await body(req, 1000000), view = db.transaction(() => req.method === 'PUT' ? listOrders.move(b) : listOrders.seed(b));
+          change(); return json(res, view);
+        }
       }
       if (pathname === '/api/language' && req.method === 'GET') return json(res, { language: getLanguage() });
       if (pathname === '/api/language' && req.method === 'PUT') {

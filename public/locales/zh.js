@@ -2072,6 +2072,7 @@ export default {
   "Unavailable CLI removed. Software and history are kept.": "不可用的 CLI 已移除，软件和历史已保留。",
   "Drag to change the order. Release to save; Escape to cancel.": "拖动调整顺序，松开保存，按 Escape 取消。",
   "Order saved in this browser.": "顺序已保存在当前浏览器。",
+  "Order saved for all devices.": "顺序已保存，所有设备一致。",
   "Queue order saved.": "队列顺序已保存。",
   "Long press to drag and reorder": "长按拖动调整顺序",
   "Could not save the order in this browser.": "无法在当前浏览器保存顺序。",

@@ -3,8 +3,11 @@ import {t} from './i18n.js';
 const PREFIX='agent-workbench.list-order.v1.';
 const ids=values=>Array.isArray(values)?[...new Set(values.filter(value=>typeof value==='string'&&value.length>0&&value.length<=1000))]:[];
 
+const STAMP='agent-workbench.list-order-stamp';
+const readOrder=key=>{try{return ids(JSON.parse(localStorage.getItem(key)||'[]'));}catch{return [];}};
+
 /** Reuse the same saved presentation order when snapshotting a team from any project row. */
-export function readListOrder(scope){try{return ids(JSON.parse(localStorage.getItem(PREFIX+scope)||'[]'));}catch{return [];}}
+export function readListOrder(scope){return readOrder(PREFIX+scope);}
 
 /** Filtered-out sessions keep their slots; reordering one view never discards other devices' saved positions. */
 export function mergeListOrder(previous,before,after) {
@@ -18,11 +21,52 @@ export function orderedItems(items,order,key=item=>item.id) {
   return [...items].sort((a,b)=>(ranks.get(key(a))??Infinity)-(ranks.get(key(b))??Infinity));
 }
 
-/** Long press is local presentation unless `persist` hands the new order to Home. Pending gestures defer live rerenders; release never clicks a moved card. */
+/**
+ * Home keeps one order per list for every device; this browser's copy only draws the lists before Home answers. `sync` takes
+ * the stamp from the workspace state and reads the orders when it is a new one. Home starts without orders: a computer hands
+ * over the ones its browser kept, a phone never does and drops its own. Without `connectListOrders` the order stays local.
+ */
+const shared={api:null,stamp:undefined,drags:0,version:0,reading:null,onChange:()=>{}};
+const isComputer=()=>!window.WorkbenchApp&&Boolean(window.matchMedia?.('(hover: hover) and (pointer: fine)').matches);
+const localOrders=()=>Object.keys(localStorage).filter(key=>key.startsWith(PREFIX));
+export function connectListOrders({api,onChange}){Object.assign(shared,{api,onChange});}
+function adoptOrders({stamp,orders}) {
+  let changed=false;
+  try{
+    for(const key of localOrders())if(!Object.hasOwn(orders,key.slice(PREFIX.length))){localStorage.removeItem(key);changed=true;}
+    for(const [scope,order] of Object.entries(orders)){
+      const value=JSON.stringify(order);if(localStorage.getItem(PREFIX+scope)!==value){localStorage.setItem(PREFIX+scope,value);changed=true;}
+    }
+    localStorage.setItem(STAMP,String(stamp));
+  }catch{/* A full or blocked storage keeps the previous copy. */}
+  shared.stamp=stamp;if(changed)shared.onChange();
+}
+async function readOrders() {
+  const version=shared.version;let view=await shared.api('/api/list-orders');
+  if(isComputer()){
+    const missing=Object.fromEntries(localOrders().map(key=>[key.slice(PREFIX.length),readOrder(key)]).filter(([scope,order])=>order.length&&!Object.hasOwn(view.orders,scope)));
+    // Only the first visit hands orders over; afterwards a list missing in Home was removed there.
+    if(Object.keys(missing).length&&localStorage.getItem(STAMP)===null)view=await shared.api('/api/list-orders',{method:'POST',json:{orders:missing}});
+  }
+  // A drag since then makes this answer old; the drag's own answer is complete.
+  if(version===shared.version)adoptOrders(view);
+}
+/** Called with every workspace state and poll, so a failed or skipped read is made up for by the next one. */
+export function syncListOrders(stamp) {
+  if(!shared.api||stamp===undefined||shared.reading||shared.drags||stamp===shared.stamp)return;
+  shared.reading=readOrders().catch(()=>{}).finally(()=>{shared.reading=null;});
+}
+async function shareDrag(scope,before,after) {
+  shared.drags++;shared.version++;let view;
+  try{view=await shared.api('/api/list-orders',{method:'PUT',json:{scope,before,after}});}finally{shared.drags--;}
+  // With another drag still on its way, that one's answer holds this order too.
+  if(!shared.drags)adoptOrders(view);
+}
+
+/** Long press changes the shared order of this list; `persist` hands it to another owner instead (the waiting queue). Pending gestures defer live rerenders; release never clicks a moved card. */
 export function createListOrder({container,scope,onEnd=()=>{},onError=()=>{},persist=null,handle=null}) {
   let gesture=null,frame=0,suppressClickUntil=0;
   const storageKey=()=>PREFIX+(typeof scope==='function'?scope():scope);
-  const read=key=>{try{return ids(JSON.parse(localStorage.getItem(key)||'[]'));}catch{return [];}};
   const items=()=>[...container.children].filter(item=>item.dataset.orderId);
   const announce=document.createElement('p');announce.className='list-order-announcement';announce.setAttribute('role','status');announce.setAttribute('aria-live','polite');document.body.append(announce);
   // A list shown in a modal dialog (the queue's View all) draws its drag copy and speaks inside that dialog: the page behind
@@ -70,8 +114,16 @@ export function createListOrder({container,scope,onEnd=()=>{},onError=()=>{},per
         saved=true;host();announce.textContent=t('Queue order saved.');
         Promise.resolve().then(()=>persist(after,g.before)).catch(error=>onError(error?.message||String(error)));
       } else if(save&&inside&&g.key===storageKey()&&JSON.stringify(after)!==JSON.stringify(g.before)){
-        try{localStorage.setItem(g.key,JSON.stringify(mergeListOrder(read(g.key),g.before,after)));saved=true;host();announce.textContent=t('Order saved in this browser.');}
-        catch{host();announce.textContent=t('Could not save the order in this browser.');onError(announce.textContent);}
+        try{
+          const previous=localStorage.getItem(g.key),value=JSON.stringify(mergeListOrder(readOrder(g.key),g.before,after));
+          localStorage.setItem(g.key,value);saved=true;
+          if(shared.api)shareDrag(g.key.slice(PREFIX.length),g.before,after).then(()=>{host();announce.textContent=t('Order saved for all devices.');},error=>{
+            // Home did not take it: every device, this one included, keeps the order from before the drag.
+            if(localStorage.getItem(g.key)===value){if(previous===null)localStorage.removeItem(g.key);else localStorage.setItem(g.key,previous);}
+            if(!gesture)onEnd();onError(error?.message||String(error));
+          });
+          else{host();announce.textContent=t('Order saved in this browser.');}
+        }catch{host();announce.textContent=t('Could not save the order in this browser.');onError(announce.textContent);}
       }
       g.ghost.remove();g.item.classList.remove('list-order-placeholder');container.classList.remove('is-reordering');document.body.classList.remove('is-list-reordering');
       try{if(container.hasPointerCapture(g.pointerId))container.releasePointerCapture(g.pointerId);}catch{}
@@ -109,7 +161,7 @@ export function createListOrder({container,scope,onEnd=()=>{},onError=()=>{},per
   window.addEventListener('blur',()=>finish(false));
   document.addEventListener('visibilitychange',()=>{if(document.hidden)finish(false);});
   window.addEventListener('storage',event=>{if(event.key===storageKey()&&!gesture)onEnd();});
-  return {active:()=>Boolean(gesture),ordered:(values,key)=>orderedItems(values,read(storageKey()),key),seedInitialOrder(order){
+  return {active:()=>Boolean(gesture),ordered:(values,key)=>orderedItems(values,readOrder(storageKey()),key),seedInitialOrder(order){
     try{if(localStorage.getItem(storageKey())===null)localStorage.setItem(storageKey(),JSON.stringify(ids(order)));}catch{onError(t('Could not save the order in this browser.'));}
   }};
 }
