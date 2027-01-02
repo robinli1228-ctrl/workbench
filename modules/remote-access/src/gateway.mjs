@@ -203,6 +203,8 @@ export function createGateway({ config, auth, readHomeToken }) {
       if (shared && (pathname === '/api/notifications' || pathname.startsWith('/api/notifications/'))) return json(res, 403, { error: '访客不能使用通知设置' });
       // The AI overview names every session on every device, far beyond the one chat a link shares.
       if (shared && pathname === '/api/ai-overview') return json(res, 403, { error: '访客不能查看 AI 总览' });
+      // The order of the owner's lists names every group chat and session.
+      if (shared && pathname === '/api/list-orders') return json(res, 403, { error: '访客不能调整列表顺序' });
       // 只读分享只放行读取；页面另外藏起输入框，这里保证真的发不出去。
       if (shared?.share.mode === 'ro' && !['GET', 'HEAD'].includes(req.method)) return json(res, 403, { error: '这个分享是只读的' });
       if (pathname === '/_access/logout' && req.method === 'POST') {
