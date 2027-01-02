@@ -2883,7 +2883,10 @@ function initPhoneNavigation() {
     if (tab) selectMark(tab.dataset.mark);
   });
   document.addEventListener('workbench:mobile-panel', () => {
-    if (phone.matches && document.body.dataset.mobilePanel !== 'projects' && app.view !== 'settings' && sidebar.hasAttribute('data-settings-index')) showIndex(false);
+    if (!phone.matches) return;
+    // 助手和提醒可以直接切换会话，不一定经过底部按钮。再次展开时以当前列表为准。
+    if (document.body.dataset.mobilePanel === 'projects') refreshMarks();
+    else if (app.view !== 'settings' && sidebar.hasAttribute('data-settings-index')) showIndex(false);
   });
   modes.addEventListener('click', () => { if (phone.matches) showIndex(false); });
   modes.addEventListener('keydown', event => {

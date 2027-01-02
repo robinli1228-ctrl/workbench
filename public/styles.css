@@ -5914,12 +5914,14 @@ dialog :is(#role-form, #supervisor-form) > .form-actions { margin-right: calc(-1
   #project-sidebar[data-settings-index] #phone-title span:last-child { display: block; }
   #project-sidebar #show-project-form { border-radius: 50%; color: var(--blue); background: #f1f5fd; width: 42px; height: 42px; padding: 10px; }
   #project-sidebar #show-project-form svg { width: 22px; height: 22px; }
-  #phone-states { display: flex; align-items: center; min-width: 0; gap: 1px; padding: 0 3px; height: 36px; border-radius: 20px; background: #f1f2f5; overflow-x: auto; scrollbar-width: none; }
-  #phone-states button { position: relative; display: grid; place-items: center; white-space: nowrap; font-size: 13px; font-weight: 550; min-height: 0; height: 30px; padding: 0 7px; border: none; border-radius: 18px; color: #585b66; background: none; box-shadow: none; }
+  #phone-states { display: flex; align-items: center; min-width: 0; gap: 1px; position: relative; padding: 0 3px; height: 44px; overflow-x: auto; scrollbar-width: none; }
+  #phone-states::before { content: ''; position: absolute; inset: 4px 0; border-radius: 20px; background: #f1f2f5; }
+  #phone-states button { position: relative; display: grid; place-items: center; white-space: nowrap; font-size: 13px; font-weight: 550; min-height: 0; height: 44px; padding: 0 7px; isolation: isolate; touch-action: manipulation; border: none; border-radius: 18px; color: #585b66; background: none; box-shadow: none; }
   #phone-states button:focus-visible { outline-offset: -2px; }
   #project-sidebar #phone-states .phone-symbol { display: none; }
   #phone-states svg { width: 18px; height: 18px; display: block; animation: none; }
-  #phone-states button[aria-pressed=true] { color: #17171c; background: white; box-shadow: 0 1px 4px #19203025; }
+  #phone-states button[aria-pressed=true] { color: #17171c; }
+  #phone-states button[aria-pressed=true]::before { content: ''; position: absolute; z-index: -1; inset: 7px 0; border-radius: 18px; background: white; box-shadow: 0 1px 4px #19203025; }
   /* 直接使用当前行的状态标记，切换时不重建列表，收到实时变化时也无需重新查询。 */
   #project-sidebar .project-list[data-mark=is-running] > .project-item:not(.is-running),
   #project-sidebar .project-list[data-mark=is-asking] > .project-item:not(.is-asking),
@@ -5944,7 +5946,7 @@ dialog :is(#role-form, #supervisor-form) > .form-actions { margin-right: calc(-1
   body[data-navigation-mode=groups] #project-list[data-mark]:is([data-mark=is-running]:not(:has(.is-running)),[data-mark=is-asking]:not(:has(.is-asking)),[data-mark=is-unread]:not(:has(.is-unread))) ~ #phone-empty {
     display: block; position: absolute; top: 22%; inset-inline: 16px; pointer-events: none; text-align: center; font-size: 15px; color: #666a75;
   }
-  #phone-tabs { order: 3; display: flex; align-items: center; flex: none; padding: 5px; margin: 6px 0 0; background: #fff; box-shadow: 0 2px 14px #27345118; border: 1px solid #e8e9ee; border-radius: 34px; }
+  #phone-tabs { touch-action: manipulation; order: 3; display: flex; align-items: center; flex: none; padding: 5px; margin: 6px 0 0; background: #fff; box-shadow: 0 2px 14px #27345118; border: 1px solid #e8e9ee; border-radius: 34px; }
   #phone-tabs #navigation-mode { display: contents; }
   #phone-tabs :is(#navigation-mode button, #assistant-entry, #show-app-settings) {
     display: flex; flex-direction: column; justify-content: center; align-items: center; position: relative; flex: 1 1 0; min-width: 0; height: 52px; padding: 0;
@@ -5984,8 +5986,12 @@ dialog :is(#role-form, #supervisor-form) > .form-actions { margin-right: calc(-1
   #project-sidebar #show-ai-overview :is(.entry-wave,b) { display: none; }
   #project-sidebar[data-settings-index] .sidebar-footer [data-section=general], #project-sidebar .sidebar-footer #show-token-usage { border-radius: 18px 18px 0 0; }
   #project-sidebar[data-settings-index] .sidebar-footer [data-section=information] { border-radius: 0 0 18px 18px; margin-bottom: 16px; }
-  #project-sidebar .sidebar-footer #show-scheduled-jobs { border-radius: 0 0 18px 18px; }
+  #project-sidebar .sidebar-footer #show-remote-desktop,
+  #project-sidebar .sidebar-footer #show-scheduled-jobs:has(+ #show-remote-desktop[hidden]) { border-radius: 0 0 18px 18px; }
   #project-sidebar .sidebar-footer .icon-button:not(#show-ai-overview) { order: 1; }
+}
+@media (max-width: 760px) {
+  #project-sidebar .sidebar-footer #show-scheduled-jobs { border-radius: 0 0 18px 18px; }
 }
 @media (max-width: 374px) {
   body #project-sidebar .sidebar-heading { gap: 4px; }
