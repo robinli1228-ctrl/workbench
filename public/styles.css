@@ -5894,3 +5894,118 @@ dialog :is(#role-form, #supervisor-form) > .form-actions { margin-right: calc(-1
   #settings-page .usage-chart-body .usage-donut { width: 100%; height: auto; max-width: 190px; }
 
 }
+
+/* 手机沿用左右抽屉和原来的列表。导航只出现在左抽屉，不挤占会话正文或输入框。 */
+#phone-title, #phone-states, #phone-tabs, #phone-empty, .phone-category, #project-sidebar .phone-label { display: none; }
+@media (max-width: 1000px) {
+  html:not([data-share]) #project-sidebar {
+    --blue: #0869dc;
+    width: 100%; height: var(--app-height, 100dvh); padding: env(safe-area-inset-top) max(16px, env(safe-area-inset-right)) max(10px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+    overflow: hidden; background: #fff; font-family: -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+  }
+  #project-sidebar .brand, #project-sidebar .sidebar-footer { display: none; }
+  #project-sidebar .sidebar-heading { display: flex; align-items: center; flex: none; width: 100%; gap: 8px; padding: 10px 0; margin: 0; border: none; }
+  #project-sidebar .brand-mark { width: 36px; height: 44px; display: grid; place-items: center; border: 0; border-radius: 0; background: none; box-shadow: none; }
+  #project-sidebar .brand-mark img { width: 30px; height: 30px; }
+  #phone-title { display: block; margin: 0 auto 0 0; color: #17171c; text-transform: none; letter-spacing: -.025em; font-size: clamp(20px,6.3vw,28px); line-height: 1.3; font-weight: 700; white-space: nowrap; }
+  #project-sidebar #phone-title > span { display: none; }
+  body[data-navigation-mode="sessions"] #project-sidebar:not([data-settings-index]) #phone-title span:first-child,
+  body[data-navigation-mode="groups"] #project-sidebar:not([data-settings-index]) #phone-title span:nth-child(2),
+  #project-sidebar[data-settings-index] #phone-title span:last-child { display: block; }
+  #project-sidebar #show-project-form { border-radius: 50%; color: var(--blue); background: #f1f5fd; width: 42px; height: 42px; padding: 10px; }
+  #project-sidebar #show-project-form svg { width: 22px; height: 22px; }
+  #phone-states { display: flex; align-items: center; min-width: 0; gap: 1px; position: relative; padding: 0 3px; height: 44px; overflow-x: auto; scrollbar-width: none; }
+  #phone-states::before { content: ''; position: absolute; inset: 4px 0; border-radius: 20px; background: #f1f2f5; }
+  #phone-states button { position: relative; display: grid; place-items: center; white-space: nowrap; font-size: 13px; font-weight: 550; min-height: 0; height: 44px; padding: 0 7px; isolation: isolate; touch-action: manipulation; border: none; border-radius: 18px; color: #585b66; background: none; box-shadow: none; }
+  #phone-states button:focus-visible { outline-offset: -2px; }
+  #project-sidebar #phone-states .phone-symbol { display: none; }
+  #phone-states svg { width: 18px; height: 18px; display: block; animation: none; }
+  #phone-states button[aria-pressed=true] { color: #17171c; }
+  #phone-states button[aria-pressed=true]::before { content: ''; position: absolute; z-index: -1; inset: 7px 0; border-radius: 18px; background: white; box-shadow: 0 1px 4px #19203025; }
+  /* 直接使用当前行的状态标记，切换时不重建列表，收到实时变化时也无需重新查询。 */
+  #project-sidebar .project-list[data-mark=is-running] > .project-item:not(.is-running),
+  #project-sidebar .project-list[data-mark=is-asking] > .project-item:not(.is-asking),
+  #project-sidebar .project-list[data-mark=is-unread] > .project-item:not(.is-unread) { display: none; }
+  #project-sidebar:not([data-settings-index]) :is(#project-list,#native-session-list) {
+    margin: 0; padding: 0; gap: 0; background: none; border: 0; scrollbar-gutter: auto;
+  }
+  body #project-sidebar .project-list:is(#project-list,#native-session-list) .project-item[data-order-id] {
+    position: relative; grid-template-columns: 38px minmax(0,1fr); gap: 12px; margin: 0; padding: 12px 4px;
+    border: 0; border-radius: 0; background: transparent; box-shadow: none; transform: none; transition: none;
+  }
+  #project-sidebar .project-list:is(#project-list,#native-session-list) .project-item:active { background: #eef4ff; }
+  #project-sidebar :is(#project-list,#native-session-list) .project-item::before { content: none; }
+  #project-sidebar :is(#project-list,#native-session-list) .project-item::after { content: ''; position: absolute; inset: auto 0 0 54px; width: auto; height: 1px; border-radius: 0; background: #e7e8ed; transform: none; animation: none; }
+  #project-sidebar .project-item-copy.has-status { row-gap: 4px; }
+  #project-sidebar .project-item .project-item-copy strong { font-size: 16px; font-weight: 600; color: #18191d; }
+  #project-sidebar .project-item.active .project-item-copy strong { color: var(--blue); }
+  #project-sidebar .project-item .project-item-copy small { color: #717481; font-size: 13px; }
+  #project-sidebar #native-session-list .project-item > .role-agent { width: 36px; height: 36px; }
+
+  body[data-navigation-mode=sessions] #native-session-list[data-mark]:is([data-mark=is-running]:not(:has(.is-running)),[data-mark=is-asking]:not(:has(.is-asking)),[data-mark=is-unread]:not(:has(.is-unread))) ~ #phone-empty,
+  body[data-navigation-mode=groups] #project-list[data-mark]:is([data-mark=is-running]:not(:has(.is-running)),[data-mark=is-asking]:not(:has(.is-asking)),[data-mark=is-unread]:not(:has(.is-unread))) ~ #phone-empty {
+    display: block; position: absolute; top: 22%; inset-inline: 16px; pointer-events: none; text-align: center; font-size: 15px; color: #666a75;
+  }
+  #phone-tabs { touch-action: manipulation; order: 3; display: flex; align-items: center; flex: none; padding: 5px; margin: 6px 0 0; background: #fff; box-shadow: 0 2px 14px #27345118; border: 1px solid #e8e9ee; border-radius: 34px; }
+  #phone-tabs #navigation-mode { display: contents; }
+  #phone-tabs :is(#navigation-mode button, #assistant-entry, #show-app-settings) {
+    display: flex; flex-direction: column; justify-content: center; align-items: center; position: relative; flex: 1 1 0; min-width: 0; height: 52px; padding: 0;
+    font-size: 11px; font-weight: 550; line-height: 1.2; gap: 3px; color: #24262c; border: 0; border-radius: 26px; box-shadow: none; background: transparent;
+  }
+  #phone-tabs :is(#navigation-mode button, #show-app-settings)[aria-pressed=true] { color: var(--blue); background: #eff4fc; }
+  #phone-tabs #navigation-mode button::after { content: none; }
+  #phone-tabs :is(.navigation-mode-icon, .assistant-mark svg, #show-app-settings svg) { width: 22px; height: 22px; }
+  #project-sidebar #phone-tabs :is(.phone-label, .assistant-mark) { display: block; }
+  #phone-tabs #assistant-entry[hidden] { display: none; }
+  #phone-tabs .assistant-state { position: absolute; top: 0; left: calc(50% + 5px); display: none; place-items: center; width: 16px; height: 16px; border: 1px solid #fff; border-radius: 50%; color: white; }
+  #phone-tabs :is(.is-running,.is-asking,.is-unread) .assistant-state { display: grid; }
+  html:not([data-share]) #project-sidebar[data-settings-index] { background: #f2f2f7; }
+  #project-sidebar[data-settings-index] :is(.project-list, #phone-empty, #phone-states, #show-project-form, .native-session-note, #group-list-note) { display: none !important; }
+  #project-sidebar[data-settings-index] .brand { display: flex; order: 2; min-height: 0; height: auto; margin: 6px 0; padding: 0; width: 100%; border: 0; background: transparent; box-shadow: none; }
+  #project-sidebar[data-settings-index] .brand-copy { display: flex; gap: 6px; justify-content: center; align-items: center; }
+  #project-sidebar .brand-copy :is(strong,span) { font-size: 12px; font-weight: 400; color: #737581; }
+  #project-sidebar[data-settings-index] .sidebar-footer {
+    display: flex; flex-direction: column; justify-content: flex-start; align-items: stretch; flex: 1; overflow-y: auto; scrollbar-width: none; gap: 0; margin: 0; padding: 0; border: 0; box-shadow: none; min-height: 0; background: none;
+  }
+  #project-sidebar .sidebar-footer::before { content: none; }
+  #project-sidebar .sidebar-footer :is(.phone-category,.icon-button) {
+    position: relative; flex: none; justify-content: flex-start; align-items: center; gap: 12px; width: 100%; height: auto;
+    padding: 10px 16px; min-height: 52px; font-size: 16px; font-weight: 450; line-height: 1.35; text-align: left;
+    color: #16171c; border-radius: 0; border: 0; box-shadow: inset 0 -1px #ededf1; background: #fff;
+  }
+  #project-sidebar .phone-category { display: flex; }
+  #project-sidebar .sidebar-footer .icon-button::after { content: attr(title); white-space: normal; min-width: 0; }
+  #project-sidebar .sidebar-footer :is(.icon-button,.phone-category)::before { content: ''; flex: none; order: 1; width: 8px; height: 8px; margin-left: auto; border: solid #bfc1ca; border-width: 2px 2px 0 0; transform: rotate(45deg); }
+  #project-sidebar .sidebar-footer :is(.phone-category,.icon-button) > svg { flex: none; width: 30px; height: 30px; padding: 5px; border-radius: 8px; color: #fff; background: #818691; }
+  #project-sidebar .sidebar-footer :is([data-section=assistant],[data-section=prompts],#show-scheduled-jobs) svg { background: #e65379; }
+  #project-sidebar .sidebar-footer :is([data-section=devices],[data-section=information],#show-token-usage) svg { background: #2378eb; }
+  #project-sidebar .sidebar-footer :is([data-section=plugins],[data-section=hosting]) svg { background: #6557d9; }
+  #project-sidebar .sidebar-footer :is([data-section=memory],[data-section=data]) svg { background: #1aab7c; }
+  #project-sidebar .sidebar-footer #show-ai-overview { order: -2; min-height: 70px; border-radius: 18px; margin-bottom: 16px; background: linear-gradient(115deg,#fff 38%,#e3ebff); font-weight: 600; }
+  #project-sidebar #show-ai-overview > svg { color: #1465dd; background: none; padding: 0; }
+  #project-sidebar #show-ai-overview :is(.entry-wave,b) { display: none; }
+  #project-sidebar[data-settings-index] .sidebar-footer [data-section=general], #project-sidebar .sidebar-footer #show-token-usage { border-radius: 18px 18px 0 0; }
+  #project-sidebar[data-settings-index] .sidebar-footer [data-section=information] { border-radius: 0 0 18px 18px; margin-bottom: 16px; }
+  #project-sidebar .sidebar-footer #show-remote-desktop,
+  #project-sidebar .sidebar-footer #show-scheduled-jobs:has(+ #show-remote-desktop[hidden]) { border-radius: 0 0 18px 18px; }
+  #project-sidebar .sidebar-footer .icon-button:not(#show-ai-overview) { order: 1; }
+}
+@media (max-width: 760px) {
+  #project-sidebar .sidebar-footer #show-scheduled-jobs { border-radius: 0 0 18px 18px; }
+}
+@media (max-width: 374px) {
+  body #project-sidebar .sidebar-heading { gap: 4px; }
+  html:not([data-share]) #project-sidebar { padding-inline: 10px; }
+  #phone-states button { padding-inline: 4px; font-size: 12px; }
+}
+
+@media (max-width: 556px) {
+  html:lang(en) #project-sidebar #phone-states .phone-symbol { display: block; }
+  html:lang(en) #phone-states button > span:last-child { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  html:lang(en) #phone-states button { width: clamp(32px, 10vw, 42px); min-width: 32px; padding: 0; }
+  html:lang(en) #phone-title { font-size: clamp(16px, 4.7vw, 22px); }
+}
+@media (max-width: 369px) {
+  html:lang(en) #phone-title { display: none; }
+  html:lang(en) #phone-states button { width: 40px; }
+}

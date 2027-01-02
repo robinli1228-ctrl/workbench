@@ -23,7 +23,8 @@ export function createListOrder({container,scope,onEnd=()=>{},onError=()=>{},per
   let gesture=null,frame=0,suppressClickUntil=0;
   const storageKey=()=>PREFIX+(typeof scope==='function'?scope():scope);
   const read=key=>{try{return ids(JSON.parse(localStorage.getItem(key)||'[]'));}catch{return [];}};
-  const items=()=>[...container.children].filter(item=>item.dataset.orderId);
+  const rows=()=>[...container.children].filter(item=>item.dataset.orderId);
+  const items=()=>container.dataset.mark?rows().filter(item=>item.classList.contains(container.dataset.mark)):rows();
   const announce=document.createElement('p');announce.className='list-order-announcement';announce.setAttribute('role','status');announce.setAttribute('aria-live','polite');document.body.append(announce);
   // A list shown in a modal dialog (the queue's View all) draws its drag copy and speaks inside that dialog: the page behind
   // a modal is drawn below it and is inert.
@@ -50,7 +51,10 @@ export function createListOrder({container,scope,onEnd=()=>{},onError=()=>{},per
   }
   function begin() {
     const g=gesture;if(!g||!g.item.isConnected||!container.getClientRects().length||items().length<2)return finish(false);
-    const rect=g.item.getBoundingClientRect();g.started=true;g.before=items().map(item=>item.dataset.orderId);g.scroller=scrollParent();
+    const rect=g.item.getBoundingClientRect();g.started=true;g.before=items().map(item=>item.dataset.orderId);
+    // 只移动当前状态的可见行，其他行即使还没保存过排序也保留原位。
+    if(container.dataset.mark)g.slots=rows().map(item=>item.dataset.orderId);
+    g.scroller=scrollParent();
     g.initialScroll=g.scroller.scrollTop;
     g.offsetX=g.x-rect.left;g.offsetY=g.y-rect.top;
     g.ghost=g.item.cloneNode(true);g.ghost.removeAttribute('id');for(const el of g.ghost.querySelectorAll('[id]'))el.removeAttribute('id');
@@ -70,7 +74,8 @@ export function createListOrder({container,scope,onEnd=()=>{},onError=()=>{},per
         saved=true;host();announce.textContent=t('Queue order saved.');
         Promise.resolve().then(()=>persist(after,g.before)).catch(error=>onError(error?.message||String(error)));
       } else if(save&&inside&&g.key===storageKey()&&JSON.stringify(after)!==JSON.stringify(g.before)){
-        try{localStorage.setItem(g.key,JSON.stringify(mergeListOrder(read(g.key),g.before,after)));saved=true;host();announce.textContent=t('Order saved in this browser.');}
+        const ordered=g.slots?mergeListOrder(g.slots,g.before,after):after;
+        try{localStorage.setItem(g.key,JSON.stringify(mergeListOrder(read(g.key),g.slots||g.before,ordered)));saved=true;host();announce.textContent=t('Order saved in this browser.');}
         catch{host();announce.textContent=t('Could not save the order in this browser.');onError(announce.textContent);}
       }
       g.ghost.remove();g.item.classList.remove('list-order-placeholder');container.classList.remove('is-reordering');document.body.classList.remove('is-list-reordering');

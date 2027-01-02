@@ -541,7 +541,8 @@ export function createNativeSessionUI({api,documentPreview,getData,onModeChange,
    let wanted=null;try{wanted=sessionStorage.getItem(SELECTION_KEY);}catch{}
    // A share link shows only its own session, never the top row in its place.
    const next=(wanted&&items.find(item=>key(item)===wanted))||(settled&&!share?listOrder.ordered(groupNativeSessions(items),group=>group.id.startsWith('conversation:')?group.id:key(group.latest))[0]?.latest:null);
-   if(next)void read(next);};
+   // 列表在前台时后台恢复上次会话，不能抢走用户正看的列表。
+   if(next)void read(next,{automatic:true});};
   if(fromListCopy){fromListCopy=false;autoSelect();}
   // 首次先显示 Home 保存的目录；不等待远端，也不把预览当成新鲜的历史核验。
   if((!quiet||!previous.length)&&getData().capabilities?.nativeCatalogCache===1){
@@ -676,14 +677,14 @@ export function createNativeSessionUI({api,documentPreview,getData,onModeChange,
  function transcriptSkeleton(){const box=el('div','chat-skeleton');box.setAttribute('aria-hidden','true');for(const side of ['out','in','in']){const row=el('div',`chat-skeleton-row is-${side}`);row.append(el('span','chat-skeleton-avatar'),el('span','chat-skeleton-bubble'));box.append(row);}return box;}
  /** Opening a session's history shows the top bar; quiet re-reads of the one on screen do not. */
  function read(item,options={}){return options.quiet?readDetail(item,options):trackLoading(readDetail(item,options));}
- async function readDetail(item,{quiet=false}={}){
+ async function readDetail(item,{quiet=false,automatic=false}={}){
   if(visit&&!quiet&&!visiting(item)){visit=null;items=items.filter(listed);}
   if(item.conversationBinding){const group=groupNativeSessions(items).find(g=>g.id===`conversation:${item.conversationBinding.id}`);if(group)item=group.latest;}
   const ticket=++detailVersion;historyLoading={key:key(item),sessionId:nativeId(item),ticket};selected=item;try{sessionStorage.setItem(SELECTION_KEY,key(item));}catch{}rememberPlace();renderTitle();renderList();
   const group=groupNativeSessions(items).find(g=>[g.latest,...g.history].some(row=>key(row)===key(item))),chain=group?[group.latest,...group.history]:[item];
   const restart=()=>{timeline.reset(item,chain.slice(chain.findIndex(row=>key(row)===key(item))+1));detailSignature=detailMeta='';};
   // An opened session shows its latest turn and follows it while its history settles, until the reader scrolls up.
-  if(!quiet){onPreview?.();preview.close();takeover.detach();restart();scroll.replaceChildren(transcriptSkeleton());content.replaceChildren(scroll);jump?.follow();}
+  if(!quiet){onPreview?.(automatic);preview.close();takeover.detach();restart();scroll.replaceChildren(transcriptSkeleton());content.replaceChildren(scroll);jump?.follow();}
   const id=nativeId(item),readable=id&&item.hasHistory!==false,current=()=>ticket===detailVersion&&active()&&key(selected)===key(item)&&nativeId(selected)===id;
   /** Draw a page: a full one (opening, or a fallback) or rows appended since the last read (`delta`). */
   const present=(base,page,{quietly})=>{
